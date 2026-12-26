@@ -1,18 +1,25 @@
 //! Public certificate catalogue. Only the startup profile can activate a signer.
+use crate::config::Config;
 #[cfg(windows)]
 use crate::config::thumbprint;
-use crate::config::{Authentication, Config, Identity};
+#[cfg(target_os = "linux")]
+use crate::config::{Authentication, Identity};
 use anyhow::{Context, Result, bail, ensure};
 use aws_lc_rs::digest::{SHA256, SHA512, digest};
 use serde_json::{Map, Value};
-use std::{
-    fs,
-    io::Read,
-    path::{Path, PathBuf},
-};
-use tokio_rustls::rustls::pki_types::{CertificateDer, pem::PemObject};
+use std::path::Path;
+#[cfg(target_os = "linux")]
+use std::{fs, io::Read, path::PathBuf};
+use tokio_rustls::rustls::pki_types::CertificateDer;
+#[cfg(target_os = "linux")]
+use tokio_rustls::rustls::pki_types::pem::PemObject;
+mod create;
+mod export;
+pub use export::Export;
 #[cfg(target_os = "linux")]
 mod token;
+#[cfg(windows)]
+pub(crate) mod windows;
 #[cfg(target_os = "linux")]
 pub use token::Selection;
 
@@ -20,11 +27,13 @@ const MAX: usize = 128;
 type Values = Map<String, Value>;
 pub enum Edit {
     Info(Vec<String>),
+    Export(Export),
     Clear,
     Select(Values),
 }
 
 enum Kind {
+    #[cfg(target_os = "linux")]
     File(PathBuf, PathBuf),
     #[cfg(target_os = "linux")]
     Token(token::Object),
@@ -56,6 +65,7 @@ impl Entry {
     }
     fn provider(&self) -> &'static str {
         match self.kind {
+            #[cfg(target_os = "linux")]
             Kind::File(..) => "PEM",
             #[cfg(target_os = "linux")]
             Kind::Token(_) => "PKCS11",
@@ -78,10 +88,8 @@ impl Entry {
 pub struct Catalog {
     #[cfg(target_os = "linux")]
     root: Option<PathBuf>,
-    // An explicit Windows PEM profile can show its own fingerprint, but
-    // /cert list and /cert select operate only on the Personal store.
-    #[cfg(windows)]
-    configured_pem: Option<Entry>,
+    #[cfg(target_os = "linux")]
+    created: std::collections::HashMap<PathBuf, crate::linux::Password>,
     entries: Vec<Entry>,
     providers: Vec<String>,
 }
@@ -121,6 +129,7 @@ fn check_dir(dir: &Path) -> Result<()> {
     Ok(())
 }
 
+#[cfg(target_os = "linux")]
 fn read_cert(path: &Path) -> Result<CertificateDer<'static>> {
     let file = fs::File::open(path)?;
     ensure!(file.metadata()?.is_file(), "Expected certificate file");
@@ -144,6 +153,8 @@ fn private_file(path: &Path) -> Result<()> {
 
 impl Catalog {
     pub fn open(_base: &Path, config: &mut Config, notices: &mut Vec<String>) -> Result<Self> {
+        #[cfg(windows)]
+        let _ = config;
         let mut store = Self::default();
         #[cfg(target_os = "linux")]
         match folder(_base) {
@@ -154,6 +165,11 @@ impl Catalog {
                 if let Err(e) = store.scan(&dir) {
                     notices.push(format!("Certificate directory · {e}"));
                 }
+                for e in &store.entries {
+                    if let Kind::File(_, key) = &e.kind {
+                        config.linux.managed_keys.push(key.clone());
+                    }
+                }
             }
             Err(e) => notices.push(format!("Certificate creation unavailable · {e}")),
         }
@@ -161,6 +177,9 @@ impl Catalog {
         {
             use rustls_cng::store::{CertStore, CertStoreType};
             store.providers.push(r"Windows · CurrentUser\My".into());
+            store
+                .providers
+                .push("Creation options · software · vbs · hello · tpm · see /cert create".into());
             match CertStore::open(CertStoreType::CurrentUser, "MY")
                 .and_then(|store| store.find_all())
             {
@@ -168,7 +187,7 @@ impl Catalog {
                     for cert in certs.into_iter().take(MAX) {
                         store.entries.push(Entry {
                             der: cert.as_der().to_vec().into(),
-                            label: "Personal".into(),
+                            label: windows::label(&cert),
                             kind: Kind::Windows,
                         });
                     }
@@ -219,6 +238,7 @@ impl Catalog {
                 };
             }
         }
+        #[cfg(target_os = "linux")]
         if let Authentication::External {
             identity: Identity::Pem { cert, key },
             ..
@@ -233,11 +253,6 @@ impl Catalog {
                 der: read_cert(cert)?,
                 kind: Kind::File(cert.clone(), key.clone()),
             };
-            #[cfg(windows)]
-            {
-                store.configured_pem = Some(entry);
-            }
-            #[cfg(target_os = "linux")]
             store.entries.push(entry);
         }
         Ok(store)
@@ -290,8 +305,8 @@ impl Catalog {
     }
 
     #[cfg(target_os = "linux")]
-    fn create(&mut self, name: &str) -> Result<()> {
-        use rcgen::{CertificateParams, DnType, ExtendedKeyUsagePurpose, KeyPair, KeyUsagePurpose};
+    fn create(&mut self, name: &str, opts: &create::Options) -> Result<()> {
+        use rcgen::{CertificateParams, DnType, ExtendedKeyUsagePurpose, KeyUsagePurpose};
         use std::{
             io::Write,
             os::unix::fs::{DirBuilderExt, OpenOptionsExt},
@@ -308,9 +323,18 @@ impl Catalog {
             .join(name);
         let mut params = CertificateParams::default();
         params.distinguished_name = rcgen::DistinguishedName::new();
-        params
-            .distinguished_name
-            .push(DnType::CommonName, "rustik IRC client");
+        for (id, v) in &opts.subject {
+            let ty = match id {
+                3 => DnType::CommonName,
+                6 => DnType::CountryName,
+                7 => DnType::LocalityName,
+                8 => DnType::StateOrProvinceName,
+                10 => DnType::OrganizationName,
+                11 => DnType::OrganizationalUnitName,
+                _ => bail!("Unknown subject field"),
+            };
+            params.distinguished_name.push(ty, v.clone());
+        }
         let now = time::OffsetDateTime::now_utc();
         params.not_before = now - time::Duration::minutes(5);
         params.not_after = now + time::Duration::days(365);
@@ -318,8 +342,10 @@ impl Catalog {
             .extended_key_usages
             .push(ExtendedKeyUsagePurpose::ClientAuth);
         params.key_usages.push(KeyUsagePurpose::DigitalSignature);
-        let pair = KeyPair::generate_for(&rcgen::PKCS_ECDSA_P256_SHA256)?;
+        let pair = opts.algorithm.generate()?;
         let cert = params.self_signed(&pair)?;
+        let pem = zeroize::Zeroizing::new(pair.serialize_pem());
+        let protected = crate::linux::Password::new(&pem, true)?;
         fs::DirBuilder::new()
             .mode(0o700)
             .create(&dir)
@@ -337,7 +363,8 @@ impl Catalog {
         let key = dir.join("private-key.pem");
         let path = dir.join("certificate.pem");
         write(&path, &cert.pem())?;
-        write(&key, &zeroize::Zeroizing::new(pair.serialize_pem()))?;
+        write(&key, &pem)?;
+        self.created.insert(key.clone(), protected);
         self.entries.push(Entry {
             label: name.into(),
             der: cert.der().clone(),
@@ -351,15 +378,11 @@ impl Catalog {
             values.get("Sasl").and_then(Value::as_str) == Some("EXTERNAL"),
             "No certificate selected"
         );
+        #[cfg(windows)]
+        let _ = base;
+        #[cfg(target_os = "linux")]
         if let Some(file) = values.get("ClientCert").and_then(Value::as_str) {
             let path = base.join(file);
-            #[cfg(windows)]
-            return self
-                .configured_pem
-                .as_ref()
-                .filter(|e| matches!(&e.kind, Kind::File(c,_) if c==&path))
-                .context("Configured PEM certificate unavailable");
-            #[cfg(target_os = "linux")]
             return self.unique(|e| matches!(&e.kind,Kind::File(c,_) if c==&path));
         }
         #[cfg(target_os = "linux")]
@@ -400,12 +423,13 @@ impl Catalog {
         let rest = words.get(1..).unwrap_or_default();
         let rows = match (op.as_str(), rest) {
             ("", []) => vec![
+                "/cert create · /cert export [id] · encrypted PKCS#8 and certificate".into(),
                 #[cfg(windows)]
                 "/cert providers · /cert list · /cert show <number>".into(),
                 #[cfg(windows)]
                 "/cert select <number> · /cert fingerprint · /cert clear".into(),
                 #[cfg(target_os = "linux")]
-                "/cert providers · /cert list · /cert show <id> · /cert create".into(),
+                "/cert providers · /cert list · /cert show <id>".into(),
                 #[cfg(target_os = "linux")]
                 "/cert select <id> · /cert fingerprint · /cert clear".into(),
             ],
@@ -413,7 +437,7 @@ impl Catalog {
             ("list", []) if self.entries.is_empty() => {
                 #[cfg(windows)]
                 return Ok(Edit::Info(vec![
-                    r"No certificates in CurrentUser\My · use rustik-cert.exe to create one".into(),
+                    r"No certificates in CurrentUser\My · /cert create".into(),
                 ]));
                 #[cfg(target_os = "linux")]
                 vec!["No certificates · /cert create".into()]
@@ -424,31 +448,44 @@ impl Catalog {
                 .enumerate()
                 .map(|(i, e)| e.summary(i))
                 .collect(),
-            #[cfg(windows)]
-            ("create", _) => bail!(
-                r"/cert create is unsupported on Windows. Use rustik-cert.exe to create a certificate in CurrentUser\My"
-            ),
-            #[cfg(target_os = "linux")]
-            ("create", [] | [_]) => vec![
-                "Create a one-year P-256 client certificate and an unencrypted private PEM key."
-                    .into(),
-                "Confirm with /cert create <name> CREATE · existing files are never replaced"
-                    .into(),
-            ],
-            #[cfg(target_os = "linux")]
-            ("create", [name, "CREATE"]) => {
-                self.create(name)?;
+            ("create", [name, .., "CREATE"]) => {
+                ensure!(self.entries.len() < MAX, "Certificate limit reached");
+                let fields = args.trim()[words[0].len()..].trim_start()[name.len()..]
+                    .trim_end_matches("CREATE")
+                    .trim();
+                let options = create::Options::parse(name, fields)?;
+                #[cfg(windows)]
+                self.entries.push(windows::create(&options).map_err(|e| {
+                    anyhow::anyhow!(
+                        "{} {:?} enrollment failed · {e:#}",
+                        options.provider,
+                        options.algorithm
+                    )
+                })?);
+                #[cfg(target_os = "linux")]
+                self.create(name, &options)?;
                 vec![format!(
                     "Created {name} · /cert show {} · /cert select {}",
                     self.entries.len(),
                     self.entries.len()
                 )]
             }
+            ("create", _) => create::help(),
+            ("export", []) => return self.export(self.current(values, base)?),
+            ("show", []) => {
+                let e = self.current(values, base)?;
+                vec![
+                    e.label.clone(),
+                    e.protection(),
+                    format!("SHA-512 · {}", e.hash()),
+                    format!("SHA-256 · {}", hex(digest(&SHA256, &e.der).as_ref())),
+                ]
+            }
             ("clear", []) => return Ok(Edit::Clear),
             ("fingerprint", []) => {
                 vec![format!("SHA-512 · {}", self.current(values, base)?.hash())]
             }
-            ("show" | "select", [id]) => {
+            ("show" | "select" | "export", [id]) => {
                 #[cfg(windows)]
                 let i = id
                     .parse::<usize>()
@@ -469,6 +506,9 @@ impl Catalog {
                     i
                 };
                 let e = self.entries.get(i).context("Unknown certificate number")?;
+                if op == "export" {
+                    return self.export(e);
+                }
                 if op == "select" {
                     let mut fields = Values::new();
                     #[cfg(target_os = "linux")]
@@ -499,6 +539,7 @@ impl Catalog {
                 }
                 vec![
                     e.summary(i),
+                    e.protection(),
                     format!("SHA-512 · {}", e.hash()),
                     format!("SHA-256 · {}", hex(digest(&SHA256, &e.der).as_ref())),
                 ]

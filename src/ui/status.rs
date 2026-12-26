@@ -324,7 +324,7 @@ mod tests {
 
     fn login() -> Chat {
         let profile = test_profile(
-            r#"{"Server":"irc.example.org","Nick":"nick","Sasl":"EXTERNAL","SaslAuthzid":"private-id","ClientCert":"cert.pem","ClientKey":"key.pem"}"#,
+            r#"{"Server":"irc.example.org","Nick":"nick","Sasl":"EXTERNAL","SaslAuthzid":"private-id","ClientCertThumbprint":"abababababababababababababababababababababababababababababababab"}"#,
         );
         Chat::new("nick", profile.registration().unwrap().0)
     }

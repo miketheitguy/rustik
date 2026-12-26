@@ -35,6 +35,9 @@ export RUSTFLAGS="$RUSTFLAGS -C link-arg=-Wl,-z,now,-z,relro,-z,noexecstack,-z,s
 # A loader must also honor the ELF property. Never mark incompatible libraries by force.
 if [[ "$cfi" == 1 ]]; then
     RUSTFLAGS="$RUSTFLAGS -Z unstable-options -C linker-features=+lld -C linker-plugin-lto -Z sanitizer=cfi"
+    # Use the linked getrandom entry point. The libc fallback through dlsym
+    # is outside LLVM's CFI type graph and traps on first use.
+    RUSTFLAGS="$RUSTFLAGS --cfg=getrandom_backend=\"linux_getrandom\""
     # Cargo hashes the flag string but cannot detect edits to the ignorelist.
     cfi_hash=$(sha256sum packaging/linux/cfi.ignore)
     RUSTFLAGS="$RUSTFLAGS -C metadata=${cfi_hash%% *}"

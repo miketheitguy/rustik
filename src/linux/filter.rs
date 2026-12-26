@@ -112,6 +112,19 @@ pub fn install(worker: bool, child: Option<u32>) -> Result<()> {
     .map(|n| (n, vec![]))
     .collect();
 
+    if !worker {
+        // Lock individual secret mappings for same-session PEM export.
+        calls.insert(
+            SYS_mlock,
+            vec![Rule::new(vec![Cond::new(
+                1,
+                Len::Qword,
+                Op::Le,
+                16 * 1024,
+            )?])?],
+        );
+    }
+
     // No executable mappings after startup. This backs up MDWE on older systems.
     for call in [SYS_mmap, SYS_mprotect] {
         calls.insert(

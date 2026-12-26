@@ -22,6 +22,7 @@ enum Source {
 }
 
 pub struct Editor {
+    pub pending_export: Option<crate::cert::Export>,
     certs: crate::cert::Catalog,
     source: Source,
     base: PathBuf,
@@ -54,6 +55,10 @@ fn field(name: &str) -> Result<&'static str> {
         "username" => "User",
         "nickname" => "Nick",
         "thumbprint" => "ClientCertThumbprint",
+        #[cfg(windows)]
+        "clientcert" | "clientkey" => bail!(
+            "File-based client credentials are unsupported on Windows. Use /cert select or /set Thumbprint"
+        ),
         #[cfg(windows)]
         "clientcertprovider" | "clientcerturi" | "clientkeyuri" => {
             bail!("PKCS#11 settings are unsupported on Windows. Use /cert list or /set Thumbprint")
@@ -163,6 +168,7 @@ impl Editor {
     pub(super) fn registry(path: &str, base: &Path, values: Values) -> Self {
         Self {
             certs: Default::default(),
+            pending_export: None,
             source: Source::Registry(path.into()),
             base: base.into(),
             values,
@@ -172,6 +178,7 @@ impl Editor {
     pub(crate) fn file(path: &Path, data: &str) -> Result<Self> {
         Ok(Self {
             certs: Default::default(),
+            pending_export: None,
             source: Source::File {
                 path: path.into(),
                 #[cfg(target_os = "linux")]
@@ -206,6 +213,10 @@ impl Editor {
             use crate::cert::Edit;
             match self.certs.command(args, &self.values, &self.base)? {
                 Edit::Info(rows) => return Ok(rows),
+                Edit::Export(target) => {
+                    self.pending_export = Some(target);
+                    return Ok(Vec::new());
+                }
                 Edit::Clear => {
                     ensure!(
                         self.values.get("Sasl").and_then(Value::as_str) == Some("EXTERNAL"),
@@ -412,20 +423,21 @@ mod tests {
         );
         let original = editor.values.clone();
         let (mut themes, _) = Themes::open(Err(anyhow::anyhow!("test")), "Harbor")?;
-        for args in ["", "list"] {
+        for args in ["", "list", "create"] {
             let rows = editor.command("CERT", args, &mut themes)?;
-            assert!(!rows.join(" ").contains("/cert create"));
+            assert!(rows.join(" ").contains("/cert create"));
         }
-        for args in [
-            "create",
-            "create Lab",
-            "CrEaTe Lab CREATE",
-            "create extra arguments here",
-        ] {
+        for args in ["CrEaTe Lab CREATE", "create extra arguments here CREATE"] {
             let err = editor.command("CERT", args, &mut themes).unwrap_err();
             assert!(err.to_string().contains("unsupported on Windows"));
         }
-        for name in ["ClientCertUri", "ClientKeyUri", "ClientCertProvider"] {
+        for name in [
+            "ClientCertUri",
+            "ClientKeyUri",
+            "ClientCertProvider",
+            "ClientCert",
+            "ClientKey",
+        ] {
             let err = editor
                 .command("SET", &format!("{name} pkcs11:test"), &mut themes)
                 .unwrap_err();

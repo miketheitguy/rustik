@@ -61,7 +61,9 @@ struct Profile {
     sasl: Sasl,
     sasl_account: Option<String>,
     sasl_authzid: Option<String>,
+    #[cfg(target_os = "linux")]
     client_cert: Option<PathBuf>,
+    #[cfg(target_os = "linux")]
     client_key: Option<PathBuf>,
     client_cert_thumbprint: Option<String>,
     #[cfg(target_os = "linux")]
@@ -74,10 +76,8 @@ struct Profile {
 
 #[derive(Clone)]
 pub enum Identity {
-    Pem {
-        cert: PathBuf,
-        key: PathBuf,
-    },
+    #[cfg(target_os = "linux")]
+    Pem { cert: PathBuf, key: PathBuf },
     #[cfg(windows)]
     Windows(Vec<u8>),
     #[cfg(target_os = "linux")]
@@ -166,11 +166,18 @@ impl Profile {
         #[cfg(target_os = "linux")]
         let managed = selection.map(Box::new).map(Identity::Managed);
         #[cfg(windows)]
-        let managed: Option<Identity> = None;
+        let identity = self
+            .client_cert_thumbprint
+            .as_deref()
+            .map(thumbprint)
+            .transpose()?
+            .map(Identity::Windows);
+        #[cfg(target_os = "linux")]
         ensure!(
             managed.is_none() || (self.client_cert.is_none() && self.client_key.is_none()),
             "Choose a managed certificate or PEM paths"
         );
+        #[cfg(target_os = "linux")]
         let identity = match (
             self.client_cert,
             self.client_key,
@@ -181,8 +188,6 @@ impl Profile {
                 cert: path(cert)?,
                 key: path(key)?,
             }),
-            #[cfg(windows)]
-            (None, None, Some(value)) => Some(Identity::Windows(thumbprint(&value)?)),
             #[cfg(target_os = "linux")]
             (None, None, Some(_)) => managed,
             _ => anyhow::bail!("Choose ClientCertThumbprint or both ClientCert and ClientKey"),
@@ -348,8 +353,6 @@ mod registry {
         "Sasl",
         "SaslAccount",
         "SaslAuthzid",
-        "ClientCert",
-        "ClientKey",
         "ClientCertThumbprint",
     ];
 
@@ -548,6 +551,11 @@ mod registry {
             key.set_value("Join", &vec!["#test", "#東京"])?;
             key.set_value("Sasl", &"EXTERNAL")?;
             key.set_value("ClientCertThumbprint", &"ab".repeat(64))?;
+            for field in ["ClientCert", "ClientKey"] {
+                key.set_value(field, &"untrusted.pem")?;
+                ensure!(read().is_err(), "Unexpected Windows client PEM setting");
+                key.delete_value(field)?;
+            }
             let c = read()?;
             ensure!(
                 c.ident.user.as_deref() == Some("test")
@@ -763,6 +771,8 @@ mod tests {
             r#""Sasl":"PLAIN""#,
             r#""Sasl":"EXTERNAL""#,
             r#""ClientCert":"cert""#,
+            #[cfg(windows)]
+            r#""Sasl":"EXTERNAL","ClientCert":"client.pem","ClientKey":"key.pem""#,
             r#""Sasl":"EXTERNAL","ClientCert":"c","ClientKey":"k","ClientCertThumbprint":"ab""#,
             r#""Sasl":"PLAIN","SaslAccount":"n","ClientCert":"c","ClientKey":"k""#,
         ] {

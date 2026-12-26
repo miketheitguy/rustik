@@ -45,6 +45,7 @@ pub struct Policy {
 #[derive(Clone, Default)]
 pub struct State {
     pub cert_dir: Option<std::path::PathBuf>,
+    pub managed_keys: Vec<std::path::PathBuf>,
     pub token_store: Option<std::path::PathBuf>,
     policy: Policy,
     ports: BTreeSet<u16>,
@@ -99,7 +100,7 @@ fn protect_files(options: &Config, root: &Path, abi: ABI) -> Result<()> {
     }
     if let Some(dir) = &options.linux.cert_dir {
         // No directory enumeration, read, unlink, rename or truncate rights.
-        // Generated files are created read-only through a write-only new handle.
+        // Newly generated keys are held in locked memory for same-session export.
         rules = rules.add_rule(PathBeneath::new(
             PathFd::new(dir)?,
             Fs::WriteFile | Fs::MakeDir | Fs::MakeReg,
@@ -135,7 +136,7 @@ fn protect_files(options: &Config, root: &Path, abi: ABI) -> Result<()> {
         terminal |= Fs::IoctlDev;
     }
     rules = rules.add_rule(PathBeneath::new(PathFd::new("/dev/tty")?, terminal))?;
-    let mut files = vec![];
+    let mut files: Vec<_> = options.linux.managed_keys.iter().collect();
     if let Some(ca) = &options.ca_file {
         files.push(ca);
     }

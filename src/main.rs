@@ -240,6 +240,7 @@ async fn run(session: Session, mut editor: config::Editor) -> Result<()> {
                     _ => {}
                 }
                 term.switch(&sessions[active].chat);
+                term.export=editor.pending_export.take().map(Into::into);
             }
             (index, count) = read_any(&mut sessions, first, &mut buf) => {
                 first = index + 1;

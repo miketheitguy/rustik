@@ -9,7 +9,7 @@ use tokio_rustls::{
     rustls::{
         ClientConfig, ProtocolVersion, RootCertStore,
         crypto::aws_lc_rs::{default_provider, kx_group},
-        pki_types::{CertificateDer, PrivateKeyDer, ServerName, pem::PemObject},
+        pki_types::{CertificateDer, ServerName, pem::PemObject},
         version,
     },
 };
@@ -95,9 +95,31 @@ fn config(ca_file: Option<&Path>, identity: Option<&Identity>) -> Result<ClientC
         kx_group::SECP256R1,
         kx_group::SECP384R1,
     ];
+    #[cfg(windows)]
+    let credentials = match identity {
+        Some(Identity::Windows(hash)) => Some(windows_identity(hash)?),
+        None => None,
+    };
+    let versions = &[&version::TLS13, &version::TLS12][..];
+    #[cfg(windows)]
+    let versions = if let Some(ref c) = credentials
+        && c.key.algorithm()? == "ML-DSA"
+    {
+        &versions[..1]
+    } else {
+        versions
+    };
     let builder = ClientConfig::builder_with_provider(Arc::new(provider))
-        .with_protocol_versions(&[&version::TLS13, &version::TLS12])?
+        .with_protocol_versions(versions)?
         .with_root_certificates(roots);
+    #[cfg(windows)]
+    match credentials {
+        Some(c) => Ok(
+            builder.with_client_cert_resolver(Arc::new(crate::cert::windows::Resolver::new(c)?))
+        ),
+        None => Ok(builder.with_no_client_auth()),
+    }
+    #[cfg(not(windows))]
     match identity {
         #[cfg(target_os = "linux")]
         Some(Identity::Ready(key)) => Ok(builder.with_client_cert_resolver(Arc::new(
@@ -105,14 +127,8 @@ fn config(ca_file: Option<&Path>, identity: Option<&Identity>) -> Result<ClientC
         ))),
         #[cfg(target_os = "linux")]
         Some(Identity::Managed(_)) => anyhow::bail!("Unresolved client certificate"),
-        #[cfg(windows)]
-        Some(Identity::Windows(hash)) => {
-            use rustls_cng::config::WithClientCngCredentials;
-            builder
-                .with_client_cng_credentials(windows_identity(hash)?)
-                .context("Setting up Windows TLS client certificate")
-        }
         Some(Identity::Pem { cert, key }) => {
+            use tokio_rustls::rustls::pki_types::PrivateKeyDer;
             let chain = CertificateDer::pem_file_iter(cert)
                 .context("Opening client certificate chain")?
                 .collect::<Result<Vec<_>, _>>()

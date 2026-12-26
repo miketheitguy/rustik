@@ -133,6 +133,5 @@ if __name__ == "__main__":
             desktop = TARGET / "release"
             if arch == "arm64":
                 desktop /= "arm64"
-            for name in ("rustik.exe", "rustik-cert.exe"):
-                check_image(desktop / name, arch)
+            check_image(desktop / "rustik.exe", arch)
     check_bundle()

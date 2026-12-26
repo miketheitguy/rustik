@@ -1,41 +1,37 @@
-# Opt-in native check. Create and remove only this run's Software KSP identity.
+# Opt-in. Only clean up a unique test certificate created by this invocation.
+[CmdletBinding()]
+param([switch]$MlDsa, [switch]$Exportable)
 $ErrorActionPreference = 'Stop'
-$release = Join-Path $PSScriptRoot '..\target\release'
-$helper = Join-Path $release 'rustik-cert.exe'
-$client = Join-Path $release 'rustik.exe'
+$client = Join-Path $PSScriptRoot '..\target\release\rustik.exe'
 $previous = $env:RUSTIK_TEST_PUBLIC_CERT
-$output = @('1', 'CREATE') | & $helper
-if ($LASTEXITCODE -ne 0) { throw 'Software KSP provisioning failed' }
-if (($output -join "\n") -notmatch 'ClientCertThumbprint\s+([0-9A-F]{40})\b') {
-    throw 'No certificate thumbprint returned'
+$oldName = $env:RUSTIK_TEST_CERT_NAME
+$oldProvider = $env:RUSTIK_TEST_CERT_PROVIDER
+$name = 'rustik-test-' + [guid]::NewGuid().ToString('N')
+$subject = "CN=$name"
+function Get-RustikTestCertificate {
+    Get-ChildItem Cert:\CurrentUser\My | Where-Object { $_.Subject -ceq $subject }
 }
-$thumb = $Matches[1]
-$path = "Cert:\CurrentUser\My\$thumb"
-$cert = Get-Item -LiteralPath $path
-if ($cert.FriendlyName -notmatch '^rustik SASL EXTERNAL [0-9a-f]{32}$' -or $cert.Thumbprint -ne $thumb) {
-    throw 'Unexpected certificate identity'
-}
+if (Get-RustikTestCertificate) { throw 'Test subject already exists' }
 try {
-    $expected = $cert.GetCertHashString([Security.Cryptography.HashAlgorithmName]::SHA512)
-    if ($output -cnotcontains "Certificate SHA-512  $expected") {
-        throw 'Helper SHA-512 fingerprint differs from the .NET certificate hash'
-    }
-    $ecdsa = [Security.Cryptography.X509Certificates.ECDsaCertificateExtensions]::GetECDsaPrivateKey($cert)
-    try {
-        if ($ecdsa.Key.Provider.Provider -ne 'Microsoft Software Key Storage Provider' -or
-            $ecdsa.Key.ExportPolicy -ne [Security.Cryptography.CngExportPolicies]::None) {
-            throw 'Unexpected KSP or key export policy'
-        }
-    } finally {
-        $ecdsa.Dispose()
-    }
-    $env:RUSTIK_TEST_PUBLIC_CERT = [Convert]::ToBase64String($cert.RawData)
-    python (Join-Path $PSScriptRoot 'terminal.py') $client
-    if ($LASTEXITCODE -ne 0) { throw 'TLS loopback check failed' }
+    $env:RUSTIK_TEST_CERT_NAME = $name
+    $env:RUSTIK_TEST_CERT_PROVIDER = if ($MlDsa) { 'vbs ML-DSA-87' } elseif ($Exportable) { 'software exportable' } else { 'software' }
+    python -B (Join-Path $PSScriptRoot 'certificates.py') $client
+    if ($LASTEXITCODE) { throw 'Client enrollment test failed' }
+    $certs = @(Get-RustikTestCertificate)
+    if ($certs.Count -ne 1 -or !$certs[0].HasPrivateKey) { throw 'Expected one temporary identity' }
+    $env:RUSTIK_TEST_PUBLIC_CERT = [Convert]::ToBase64String($certs[0].RawData)
+    python -B (Join-Path $PSScriptRoot 'terminal.py') $client
+    if ($LASTEXITCODE) { throw 'TLS loopback check failed' }
 } finally {
     $env:RUSTIK_TEST_PUBLIC_CERT = $previous
-    $cert.Dispose()
-    Remove-Item -LiteralPath $path -DeleteKey -Force
-    if (Test-Path -LiteralPath $path) { throw 'Could not clean up the test certificate' }
-    Write-Output 'Removed temporary Software KSP certificate and key.'
+    $env:RUSTIK_TEST_CERT_NAME = $oldName
+    $env:RUSTIK_TEST_CERT_PROVIDER = $oldProvider
+    $certs = @(Get-RustikTestCertificate)
+    if ($certs.Count -eq 1) {
+        $path = "Cert:\CurrentUser\My\$($certs[0].Thumbprint)"
+        $certs[0].Dispose()
+        Remove-Item -LiteralPath $path -DeleteKey -Force
+        if (Test-Path -LiteralPath $path) { throw 'Could not clean up the test certificate' }
+        Write-Output 'Removed temporary Software KSP certificate and key.'
+    }
 }

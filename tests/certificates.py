@@ -2,6 +2,7 @@
 import hashlib
 import json
 import os
+import re
 from pathlib import Path
 import shutil
 import ssl
@@ -36,13 +37,50 @@ def client_auth(binary, home, profile, identity, version):
     print("Verified EXTERNAL", version.name, profile.get("ClientCertProvider", "PEM"))
 
 
+def export_dialog(term, identity, restored):
+    type_line(term, "/cert export " + identity)
+    expect_screen(term, b"password")
+    secret = "test-秘密"
+    type_line(term, secret)
+    assert secret.encode() not in expect_screen(term, b"Confirm")
+    type_line(term, secret)
+    output = expect_screen(term, b"ENCRYPTED")
+    assert secret.encode() not in output and b"BEGIN PRIVATE KEY" not in output
+    if os.name == "nt":
+        term.write("\x1b")
+    else:
+        os.write(term, b"\x1b")
+    expect_screen(term, restored)
+
+
 def windows_store(binary, home, profile):
     def exercise(term):
         expect_screen(term, b"offline")
         type_line(term, "/cert providers")
-        expect_screen(term, b"CurrentUser")
+        expect_screen(term, b"User\\My")
         type_line(term, "/cert create Lab CREATE")
         expect_screen(term, b"unsupported")
+        name = os.environ.get("RUSTIK_TEST_CERT_NAME")
+        if name:
+            provider = os.environ["RUSTIK_TEST_CERT_PROVIDER"]
+            assert re.fullmatch("rustik-test-[0-9a-f]{32}", name)
+            assert provider in ("software", "vbs ML-DSA-87", "software exportable")
+            type_line(term, f"/cert create {provider} cn={name} CREATE")
+            data = expect_screen(term, b"Created ")
+            while b"\x1b[?25h" not in data.split(b"Created ")[-1]:
+                data.extend(term.output.get(timeout=5))
+            row = re.sub(rb"\x1b\[[0-9;?]*[Hmh]", b"", data.split(b"Created ")[-1])
+            number = re.search(rb"(\d+)\D*$", row)
+            assert number, data[-500:]
+            type_line(term, "/cert show " + number[1].decode())
+            if provider.endswith("exportable"):
+                expect_screen(term, b"permitted")
+                export_dialog(term, number[1].decode(), b"SHA-512")
+            else:
+                # ConPTY may reuse the existing 'r' cell from the previous frame.
+                result = expect_screen(term, b"non-expo")
+            if provider.startswith("vbs"):
+                assert b"protected" in result and b"ML-DSA-87" in result
         type_line(term, "/quit")
 
     launch(binary, home, profile, exercise)
@@ -56,6 +94,7 @@ def managed(binary, home, profile):
         expect_screen(term, b"offline")
         type_line(term, "/cert create Lab CREATE")
         expect_screen(term, b"show")
+        export_dialog(term, "Lab", b"show")
         type_line(term, "/cert list")
         expect_screen(term, b"PEM")
         type_line(term, "/cert select Lab")
@@ -77,6 +116,7 @@ def managed(binary, home, profile):
             expect_screen(term, b"offline")
             type_line(term, "/set Thumbprint " + sha256)
             expect_screen(term, b"restart")
+            export_dialog(term, "", b"restart")
             type_line(term, "/quit")
         launch(binary, home, profile, select_by_hash)
         by_hash = json.loads((home / "config.json").read_text())

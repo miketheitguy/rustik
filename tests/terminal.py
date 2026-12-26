@@ -132,7 +132,8 @@ def irc_session(server, terminal, stage):
         send(":s CAP * ACK :multi-prefix server-time sasl")
         if server.context.verify_mode == ssl.CERT_REQUIRED:
             assert server.getpeercert()["subject"][0][0] in (
-                ("commonName", "Tester"), ("commonName", "rustik IRC client")
+            ("commonName", "Tester"), ("commonName", "rustik IRC client"),
+            ("commonName", os.environ.get("RUSTIK_TEST_CERT_NAME"))
             )
             expect("AUTHENTICATE EXTERNAL")
             send("AUTHENTICATE +")
@@ -293,6 +294,10 @@ def launch(binary, home, profile, exercise):
                 exercise(master)
                 assert proc.wait(timeout=5) == 0
                 assert termios.tcgetattr(slave) == original
+            except Exception:
+                if proc.poll() is not None:
+                    print("Client exited during exercise", proc.returncode)
+                raise
             finally:
                 if proc.poll() is None:
                     proc.kill()
@@ -332,22 +337,23 @@ def main(binary):
                 context.set_groups(group)
                 run(binary, cert, context, "TLSv1.3", group)
 
-        client, secret = Path(tmp) / "client.pem", Path(tmp) / "client-key.pem"
-        subprocess.run([
-            openssl, "req", "-new", "-x509", "-newkey", "ec", "-pkeyopt",
-            "ec_paramgen_curve:P-256", "-nodes", "-days", "1",
-            "-subj", "/CN=Tester", "-addext", "extendedKeyUsage=clientAuth",
-            "-addext", "basicConstraints=critical,CA:FALSE",
-            "-keyout", str(secret), "-out", str(client),
-        ], check=True)
-        mtls = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
-        mtls.load_cert_chain(cert, key)
-        mtls.verify_mode = ssl.CERT_REQUIRED
-        mtls.load_verify_locations(cafile=str(client))
-        run(binary, cert, mtls, "TLSv1.3", identity=(client, secret))
-        mtls.maximum_version = ssl.TLSVersion.TLSv1_2
-        run(binary, cert, mtls, "TLSv1.2", identity=(client, secret))
-        print("SASL EXTERNAL passed with a verified client certificate")
+        if os.name != "nt":
+            client, secret = Path(tmp) / "client.pem", Path(tmp) / "client-key.pem"
+            subprocess.run([
+                openssl, "req", "-new", "-x509", "-newkey", "ec", "-pkeyopt",
+                "ec_paramgen_curve:P-256", "-nodes", "-days", "1",
+                "-subj", "/CN=Tester", "-addext", "extendedKeyUsage=clientAuth",
+                "-addext", "basicConstraints=critical,CA:FALSE",
+                "-keyout", str(secret), "-out", str(client),
+            ], check=True)
+            mtls = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+            mtls.load_cert_chain(cert, key)
+            mtls.verify_mode = ssl.CERT_REQUIRED
+            mtls.load_verify_locations(cafile=str(client))
+            run(binary, cert, mtls, "TLSv1.3", identity=(client, secret))
+            mtls.maximum_version = ssl.TLSVersion.TLSv1_2
+            run(binary, cert, mtls, "TLSv1.2", identity=(client, secret))
+            print("SASL EXTERNAL passed with a verified client certificate")
         if os.name == "nt" and "RUSTIK_TEST_PUBLIC_CERT" in os.environ:
             der = base64.b64decode(os.environ["RUSTIK_TEST_PUBLIC_CERT"], validate=True)
             mtls = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
@@ -356,8 +362,11 @@ def main(binary):
             mtls.load_verify_locations(cadata=ssl.DER_cert_to_PEM_cert(der))
             run(binary, cert, mtls, "TLSv1.3", identity=hashlib.sha1(der).hexdigest())
             run(binary, cert, mtls, "TLSv1.3", identity=hashlib.sha512(der).hexdigest())
-            mtls.maximum_version = ssl.TLSVersion.TLSv1_2
-            run(binary, cert, mtls, "TLSv1.2", identity=hashlib.sha256(der).hexdigest())
+            version = "TLSv1.3"
+            if os.environ.get("RUSTIK_TEST_CERT_PROVIDER") != "vbs ML-DSA-87":
+                mtls.maximum_version = ssl.TLSVersion.TLSv1_2
+                version = "TLSv1.2"
+            run(binary, cert, mtls, version, identity=hashlib.sha256(der).hexdigest())
             print("SASL EXTERNAL passed with SHA-1, SHA-256 and SHA-512 certificate fingerprints")
 
 

@@ -57,7 +57,7 @@ Use `/config` to see the startup profile's location and editable fields. `/confi
 | `/set Sasl PLAIN jun`, `/set Sasl NONE` | Select a PLAIN account or disable SASL. Switching methods clears incompatible identity settings. |
 | `/set UseServerPassword on` | Enable PASS using the configured password source. |
 
-Restart Rustik for connection, authentication and ident changes. Reconnecting keeps the running profile. Passwords stay outside the editor. Keep PEM paths and Linux sandbox policy in the profile itself. Selecting a thumbprint replaces any PEM identity settings and leaves the files intact.
+Restart Rustik for connection, authentication and ident changes. Reconnecting keeps the running profile. Passwords stay outside the editor. On Linux, keep PEM paths and sandbox policy in the profile itself. Selecting a thumbprint replaces any PEM identity settings and leaves the files intact.
 
 Each edit must leave a valid profile. For example, disable ident before removing its required alias. Rustik checks for external changes before writing and reports failures in the current buffer. Restart after editing in another program.
 
@@ -106,7 +106,7 @@ The table gives the JSON property names and corresponding registry value types. 
 | ClientCertThumbprint | REG_SZ | Fingerprint in the Windows Personal store or Linux certificate catalogue |
 | ClientCertProvider | Linux JSON | Optional PEM or PKCS11 filter for fingerprint lookup |
 | ClientCertUri, ClientKeyUri | Linux JSON | Paired PKCS#11 selectors for the public certificate and signing key |
-| ClientCert, ClientKey | REG_SZ | Alternative EXTERNAL identity using a PEM chain with leaf first and an unencrypted PEM key |
+| ClientCert, ClientKey | Linux JSON | Alternative EXTERNAL identity using a PEM chain with leaf first and an unencrypted PEM key |
 | SaslAuthzid | REG_SZ | Optional EXTERNAL authorization identity, empty by default |
 
 The configured profile requires verified TLS, prefers TLS 1.3 and accepts TLS 1.2 with ECDHE. The header shows the negotiated version and key exchange group. PLAIN and EXTERNAL stop login on failure. Omit fields for unused mechanisms. Keep passwords out of configuration files and private keys outside the repository.
@@ -118,7 +118,9 @@ The IRC client manages certificates directly. Commands work offline and edit the
 | Command | Result |
 | --- | --- |
 | `/cert providers`, `/cert list` | Show configured providers and the numbered startup catalogue |
-| `/cert show 1` | Display the public certificate’s SHA-256 and SHA-512 fingerprints |
+| `/cert show [id]` | Display protection information and the SHA-256 and SHA-512 fingerprints. Omit the ID for the saved selection. |
+| `/cert export [id]` | Prompt twice for a password and display an encrypted PKCS#8 key and its public leaf certificate locally. Omit the ID for the saved selection. |
+| `/cert create software CREATE` | Windows only. Create a signing identity in the current user’s Personal store. |
 | `/cert create`, then `/cert create Libera CREATE` | Linux only. Generate a one-year self-signed P-256 client certificate and unencrypted PEM key under a new name |
 | `/cert select 1` | Save the identity and enable SASL EXTERNAL. Linux also accepts a unique name such as `/cert select Libera`. |
 | `/cert fingerprint` | Display the saved selection’s SHA-512 fingerprint |
@@ -126,7 +128,15 @@ The IRC client manages certificates directly. Commands work offline and edit the
 
 Numbers are local to the catalogue. Use the displayed fingerprint to verify an identity before selecting it. On Linux the client creates a private `certificates/<name>/` folder next to the JSON profile with `certificate.pem` and `private-key.pem`. Creation never replaces files or changes your account. Keep backups of the key private.
 
-On Windows, `/cert list`, `/cert show` and `/cert select` use the current user's Personal store. Run [`rustik-cert.exe`](#windows-client-certificates) to create a Windows identity. Desktop and MSIX clients skip Linux certificate directories and PKCS#11 providers. Existing profiles with explicit PEM paths still support SASL EXTERNAL and `/cert fingerprint`.
+On Windows, client identities must be in `CurrentUser\My` with a CNG key. Both registry and JSON profiles reject `ClientCert` and `ClientKey`. Remove those settings and select a store certificate by thumbprint. `CaFile` is still available for public server trust anchors. See [Windows client certificates](#windows-client-certificates).
+
+For either platform, specify `alg=P-256`, `P-384`, `P-521`, `RSA-2048`, `RSA-3072` or `RSA-4096` before the final `CREATE`. The provider must support the requested algorithm. Linux also accepts `Ed25519`. Optional subject fields are `cn`, `o`, `ou`, `l`, `st` and a two-letter `c`. Quote values containing spaces. The default subject is `CN=rustik IRC client`. Subject information is public to servers receiving the certificate.
+
+```text
+/cert create Libera alg=P-384 cn="IRC pseudonym" o=Example c=US CREATE
+```
+
+**Export** works for private Linux PEM files and Windows Software KSP keys with encrypted export permission. Rustik refuses PKCS#11, Hello, TPM and non-exportable keys. Use a strong, unique passphrase at the masked prompt. The local view shows Base64 PEM blocks labeled `ENCRYPTED PRIVATE KEY` and `CERTIFICATE`. The key uses PBES2 with AES-256-CBC and PBKDF2-HMAC-SHA256 (600,000 iterations, fresh salt and IV). The password uses UTF-8. Use at least 64 columns, scroll with PgUp/PgDn and dismiss with Esc. The view bypasses IRC and chat history. Terminal capture or clipboard history can still retain copies.
 
 While already identified to [Libera.Chat](https://libera.chat/guides/certfp), use `/msg NickServ HELP CERT` and register the **public SHA-512 fingerprint** shown by `/cert show`. Verify registration before switching away from your working login. Never send a private key or PIN. Restart and check the SASL result with F2. Only the configured TLS host and port receive the identity.
 
@@ -153,17 +163,21 @@ Each URI requires `token` or `serial`, `object` or `id`, and the matching `type`
 
 ## Windows client certificates
 
-Run `target\release\rustik-cert.exe` as the user who will run rustik. Choose a provider and type `CREATE` to confirm. The helper uses the Windows PowerShell PKI module to create a one-year, self-signed client authentication certificate and a non-exportable signing key in `Cert:\CurrentUser\My`. It prints the Windows thumbprint and SHA-256 and SHA-512 fingerprints. It leaves your profile and trusted root stores unchanged.
+Rustik creates one-year self-signed client certificates directly in `CurrentUser\My`. Keys have signing usage and default to non-exportable. Creation leaves trusted roots and your selected identity unchanged. Type `/cert create` for syntax and finish the command with `CREATE` to confirm.
 
-| Choice | Windows provider | Key |
-| --- | --- | --- |
-| 1 | Microsoft Software Key Storage Provider | ECDSA P-256 |
-| 2 | Microsoft Passport Key Storage Provider (Windows Hello) | RSA 2048 |
-| 3 | Microsoft Platform Crypto Provider (TPM) | RSA 2048 |
+| Command | Provider and policy |
+| --- | --- |
+| `/cert create software CREATE` | Software KSP, P-256, prefer VBS |
+| `/cert create software exportable alg=P-384 CREATE` | Software KSP, conventional software storage with encrypted export permission |
+| `/cert create vbs alg=ML-DSA-87 cn="IRC pseudonym" CREATE` | Software KSP, require and verify VBS protection |
+| `/cert create hello CREATE` | Microsoft Passport KSP, RSA-2048 by default |
+| `/cert create tpm CREATE` | Microsoft Platform Crypto Provider, RSA-2048 by default |
 
-Windows Hello requires a compatible enrollment and policy. The TPM provider requires a provisioned TPM. Windows may prompt for authorization. An unavailable provider ends creation. Existing certificates with an accessible CNG signing key also work through [rustls-cng](https://docs.rs/rustls-cng/0.8.0/rustls_cng/).
+Software and VBS also accept `ML-DSA-44`, `ML-DSA-65` and `ML-DSA-87` on compatible Windows builds. ML-DSA client authentication requires TLS 1.3 and a server offering the corresponding signature scheme. Hybrid ML-KEM key exchange alone does not establish that support. Every TLS client signature goes to the certificate’s KSP. SASL EXTERNAL then uses the identity authenticated by TLS.
 
-Register the public certificate fingerprint with your IRC network according to its instructions. To select it in the registry, set `Sasl` to `EXTERNAL` and `ClientCertThumbprint` to the printed thumbprint. The JSON equivalent is below. Replace the placeholder with the actual value.
+Windows Hello needs compatible enrollment and policy. TPM keys require a provisioned TPM. Windows may request user authorization. Rustik checks the stored key’s provider and export policy and requires positive evidence of isolation for `vbs`. Use `/cert show 1` to inspect the actual provider, algorithm, protection and export permissions. Missing information is reported as unknown. Provider type alone cannot attest to a particular Hello key’s hardware backing.
+
+Register the public certificate fingerprint with your IRC network according to its instructions. To select it in the registry, set `Sasl` to `EXTERNAL` and `ClientCertThumbprint` to a fingerprint from `/cert show`. The JSON equivalent is below. Replace the placeholder with the actual value.
 
 ```json
 {

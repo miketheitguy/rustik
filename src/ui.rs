@@ -1,3 +1,4 @@
+mod export;
 mod status;
 use crate::{chat::Chat, session::Session, style::*, theme::Theme};
 use crossterm::{
@@ -36,6 +37,7 @@ fn restore() {
 }
 
 pub struct Terminal {
+    pub export: Option<export::Dialog>,
     screen: Screen<CrosstermBackend<Stdout>>,
     cursor: usize,
     status: status::Window,
@@ -58,6 +60,7 @@ impl Terminal {
         let result = (|| {
             execute!(stdout(), EnterAlternateScreen, EnableBracketedPaste, Hide)?;
             Ok(Self {
+                export: None,
                 screen: Screen::new(CrosstermBackend::new(stdout()))?,
                 cursor: 0,
                 status: status::Window::default(),
@@ -79,6 +82,9 @@ impl Terminal {
             } else {
                 render(f, c, theme, session.host(), session.status(), self.cursor);
             }
+            if let Some(dialog) = &mut self.export {
+                dialog.draw(f, theme);
+            }
         })?;
         Ok(())
     }
@@ -91,6 +97,12 @@ impl Terminal {
     }
 
     pub fn event(&mut self, c: &mut Chat, event: Event) -> Option<String> {
+        if let Some(dialog) = &mut self.export {
+            if dialog.closed(event) {
+                self.export = None;
+            }
+            return None;
+        }
         let key = match event {
             Event::Paste(s) if !c.status.open => {
                 let text = clean(&s.replace(['\n', '\r', '\t'], " "));

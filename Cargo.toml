@@ -47,8 +47,13 @@ unicode-segmentation = "1"
 unicode-width = "0.2"
 ratatui = { version = "0.30", default-features = false, features = ["crossterm"] }
 zeroize = "1.9"
+pkcs5 = { version = "0.7", features = ["pbes2"] }
+pkcs8 = { version = "0.10.2", features = ["pkcs5"] }
 
 [target.'cfg(windows)'.dependencies]
+yasna = { version = "0.6", features = ["std"] }
+pkcs8 = { version = "0.10.2", features = ["encryption", "std"] }
+windows-sys = { version = "0.101", features = ["Win32_Foundation", "Win32_Security_Cryptography"] }
 ipconfig = "0.3.5"
 windows = { version = "0.62.2", optional = true, features = ["Storage_Search", "Win32_Security", "Win32_Foundation"] }
 crossterm_winapi = "0.9"

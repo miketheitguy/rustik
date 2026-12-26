@@ -460,7 +460,7 @@ mod tests {
 
     #[test]
     fn external_requires_identity_files_and_never_downgrades() {
-        let mut login = crate::config::test_profile(r#"{"Server":"host","Nick":"n","Sasl":"EXTERNAL","ClientCert":"c.pem","ClientKey":"k.pem"}"#).registration().unwrap().0;
+        let mut login = crate::config::test_profile(r#"{"Server":"host","Nick":"n","Sasl":"EXTERNAL","ClientCertThumbprint":"abababababababababababababababababababababababababababababababab"}"#).registration().unwrap().0;
         assert!(receive(&mut login, "CAP * LS :sasl=PLAIN").is_err());
         assert_eq!(
             receive(&mut login, "CAP * LS :sasl=EXTERNAL,PLAIN").unwrap(),
