@@ -139,7 +139,7 @@ impl Directory {
             fs::create_dir_all(path.parent().context("Missing directory")?)?;
             fs::File::create_new(path)?.write_all(BUNDLED.as_bytes())?;
         }
-        let data = fs::read_to_string(path)?;
+        let data = crate::config::read_json(path)?;
         let mut networks: BTreeMap<String, Vec<String>> =
             serde_json::from_str(data.trim_start_matches('\u{feff}'))?;
         let mut keys = std::collections::BTreeSet::new();
@@ -185,6 +185,11 @@ impl Directory {
         let result = (|| -> Result<()> {
             serde_json::to_writer_pretty(&mut file, &self.networks)?;
             writeln!(file)?;
+            file.flush()?;
+            ensure!(
+                file.metadata()?.len() <= crate::config::JSON_LIMIT,
+                "Server list exceeds one MiB"
+            );
             file.sync_all()?;
             drop(file);
             fs::rename(&tmp, &self.path)?;

@@ -6,9 +6,15 @@ use std::{
     collections::{BTreeMap, BTreeSet},
     env,
 };
+use zeroize::Zeroizing;
 
 impl Config {
-    pub fn registration(&self) -> Result<(Login, Vec<String>)> {
+    pub fn registration(&self) -> Result<(Login, Zeroizing<Vec<String>>)> {
+        ensure!(
+            self.tls || (!self.use_server_password && matches!(self.auth, Authentication::None)),
+            "Credentials require TLS"
+        );
+        crate::features::Features::default().check_nick(&self.nick)?;
         for s in [&self.nick, &self.user] {
             ensure!(
                 !s.is_empty() && !s.starts_with(':') && !s.contains([' ', '@', '!', '*', '?', ',']),
@@ -20,25 +26,34 @@ impl Config {
                 !channel.is_empty() && !channel.contains(' '),
                 "Invalid channel"
             );
-            validate(&format!("JOIN {channel}"))?;
+            for name in channel.split(',') {
+                ensure!(
+                    !name.is_empty() && !name.starts_with(':'),
+                    "Invalid channel"
+                );
+                validate(&format!("JOIN {name}"))?;
+            }
         }
-        let mut lines = vec!["CAP LS 302".to_string()];
+        let mut lines = Zeroizing::new(vec!["CAP LS 302".to_string()]);
         if self.use_server_password {
-            let secret =
-                env::var("RUSTIK_SERVER_PASSWORD").context("Set RUSTIK_SERVER_PASSWORD")?;
+            let secret = Zeroizing::new(
+                env::var("RUSTIK_SERVER_PASSWORD").context("Set RUSTIK_SERVER_PASSWORD")?,
+            );
             ensure!(!secret.is_empty(), "Empty server password");
-            lines.push(format!("PASS :{secret}"));
+            lines.push(format!("PASS :{}", secret.as_str()));
         }
         lines.push(format!("NICK {}", self.nick));
         lines.push(format!("USER {} 0 * :{}", self.user, self.real_name));
-        for line in &lines {
+        for line in lines.iter() {
             validate(line)?;
         }
         let mut login = Login::default();
         if let Authentication::Plain(account) = &self.auth {
-            let secret = env::var("RUSTIK_SASL_PASSWORD").context("Set RUSTIK_SASL_PASSWORD")?;
+            let secret = Zeroizing::new(
+                env::var("RUSTIK_SASL_PASSWORD").context("Set RUSTIK_SASL_PASSWORD")?,
+            );
             ensure!(
-                !account.is_empty() && !secret.is_empty(),
+                !account.is_empty() && !secret.is_empty() && !secret.contains('\0'),
                 "Empty SASL credentials"
             );
             login.auth = Auth::Waiting(Mechanism::Plain(account.clone(), secret));
@@ -62,7 +77,7 @@ enum Auth {
 }
 
 enum Mechanism {
-    Plain(String, String),
+    Plain(String, Zeroizing<String>),
     External(String),
 }
 
@@ -75,10 +90,10 @@ impl Mechanism {
     }
 
     fn response(self) -> Vec<String> {
-        let payload = match self {
-            Self::Plain(user, password) => format!("\0{user}\0{password}"),
+        let payload = Zeroizing::new(match self {
+            Self::Plain(user, password) => format!("\0{user}\0{}", password.as_str()),
             Self::External(identity) => identity,
-        };
+        });
         authenticate(&payload)
     }
 }
@@ -93,7 +108,7 @@ pub struct Login {
 }
 
 fn authenticate(payload: &str) -> Vec<String> {
-    let data = STANDARD.encode(payload);
+    let data = Zeroizing::new(STANDARD.encode(payload));
     let mut lines = Vec::new();
     // Base64 is ASCII, and a short final chunk terminates the exchange.
     for i in (0..data.len()).step_by(400) {
@@ -174,6 +189,10 @@ impl Login {
             "LS" | "NEW" => {
                 for cap in caps {
                     let (key, val) = cap.split_once('=').unwrap_or((cap, ""));
+                    ensure!(
+                        self.offered.len() < 512 || self.offered.contains_key(key),
+                        "Too many advertised capabilities"
+                    );
                     self.offered.insert(key.into(), val.into());
                 }
                 if m.arg(2) == "*" {
@@ -229,6 +248,10 @@ impl Login {
                     } else if cap.starts_with('-') {
                         self.enabled.remove(name);
                     } else {
+                        ensure!(
+                            self.enabled.len() < 512 || self.enabled.contains(name),
+                            "Too many enabled capabilities"
+                        );
                         self.enabled.insert(name.to_string());
                     }
                 }
@@ -285,7 +308,10 @@ mod tests {
     #[test]
     fn multiline_caps_and_sasl() {
         let mut l = Login {
-            auth: Auth::Waiting(Mechanism::Plain("me".into(), "secret".into())),
+            auth: Auth::Waiting(Mechanism::Plain(
+                "me".into(),
+                Zeroizing::new("secret".into()),
+            )),
             ..Default::default()
         };
         assert!(
@@ -323,7 +349,7 @@ mod tests {
     }
     #[test]
     fn exact_sasl_chunk_has_terminator_and_no_downgrade() {
-        let chunks = Mechanism::Plain("a".into(), "x".repeat(297)).response();
+        let chunks = Mechanism::Plain("a".into(), Zeroizing::new("x".repeat(297))).response();
         assert_eq!(chunks[0].len(), 413);
         assert_eq!(chunks[1], "AUTHENTICATE +");
         for msg in [
@@ -334,7 +360,7 @@ mod tests {
             "CAP * NAK :sasl",
         ] {
             let mut l = Login {
-                auth: Auth::Waiting(Mechanism::Plain("a".into(), "b".into())),
+                auth: Auth::Waiting(Mechanism::Plain("a".into(), Zeroizing::new("b".into()))),
                 ..Login::default()
             };
             assert!(receive(&mut l, msg).is_err());

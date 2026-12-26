@@ -143,15 +143,11 @@ impl Session {
         let config = self.target.clone();
         self.chat.nick.clone_from(&config.nick);
         self.state = State::Connecting(Box::pin(async move {
-            let (login, lines) = config.registration()?;
+            let (login, mut lines) = config.registration()?;
             let (mut stream, transport): (Box<dyn IrcStream>, String) = if config.tls {
                 let (stream, transport) = tls::connect(&config).await?;
                 (Box::new(stream), transport)
             } else {
-                ensure!(
-                    !config.use_server_password && matches!(config.auth, Authentication::None),
-                    "Credentials require TLS"
-                );
                 let stream = timeout(
                     Duration::from_secs(20),
                     TcpStream::connect((config.server.as_str(), config.port)),
@@ -160,7 +156,7 @@ impl Session {
                 .context("Connection timed out")??;
                 (Box::new(stream), "PLAINTEXT".into())
             };
-            send(&mut stream, lines).await?;
+            send(&mut stream, std::mem::take(&mut *lines)).await?;
             let start = Instant::now();
             Ok((
                 Box::new(Connection {
@@ -262,6 +258,16 @@ impl Session {
                 self.start();
             }
             Ok(Action::Send(lines)) if !lines.is_empty() => {
+                if !self.target.tls
+                    && lines.iter().any(|line| {
+                        Message::parse(line).is_some_and(|m| {
+                            matches!(m.command.as_str(), "PASS" | "OPER" | "AUTHENTICATE")
+                        })
+                    })
+                {
+                    self.chat.info("Authentication commands require TLS");
+                    return false;
+                }
                 if let State::Online(c) = &mut self.state {
                     if let Err(error) = send(&mut c.stream, lines).await {
                         self.failed(error);
@@ -318,7 +324,15 @@ impl Session {
             let ready = self.chat.login.ready;
             let mut replies = self.chat.receive(&m)?;
             if !ready && self.chat.login.ready {
-                replies.extend(self.target.join.iter().map(|s| format!("JOIN {s}")));
+                // 001 can precede 005. One channel per request works even
+                // when a limit will only be advertised after registration.
+                replies.extend(
+                    self.target
+                        .join
+                        .iter()
+                        .flat_map(|s| s.split(','))
+                        .map(|s| format!("JOIN {s}")),
+                );
                 for channel in &self.rejoin {
                     if !self
                         .target
@@ -380,7 +394,7 @@ mod tests {
             assert!(!selected.use_server_password && matches!(selected.auth, Authentication::None));
             let (_, lines) = selected.registration().unwrap();
             assert_eq!(
-                lines,
+                lines.as_slice(),
                 ["CAP LS 302", "NICK Tester", "USER rustik 0 * :rustik"]
             );
         }

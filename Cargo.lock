@@ -740,6 +740,7 @@ dependencies = [
  "webpki-roots",
  "winapi",
  "winreg",
+ "zeroize",
 ]
 
 [[package]]

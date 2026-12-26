@@ -80,3 +80,20 @@ python3 tests/interop.py target/debug/rustik target/interop/local
 ```
 
 The WSL audit used `CARGO_TARGET_DIR=target/linux` and the corresponding binary path `target/linux/debug/rustik`. The tested Ubuntu packages were `ngircd 27-2build1`, `inspircd 4.7.0+ds1-2build2` and `libident0 0.32-5build1`.
+
+### Rebuild the offline inventory
+
+Save the unmodified [Modern IRC HTML](https://modern.ircdocs.horse/) as `target/spec/modern.html` and the RFC Editor text files from `https://www.rfc-editor.org/rfc/rfcNNNN.txt` as `target/spec/rfcNNNN.txt` for 1459, 2810, 2811 and 2812. Run `python tools/spec_index.py` and review the diff in `tests/spec-index.json` against the source changes before accepting new expectations.
+
+### Security checks
+
+Run `cargo deny --locked check advisories`, `cargo clippy --locked --all-targets -- -D warnings` and `cargo test --locked`. For the optional hardening builds use an x64 Visual Studio developer shell with the Windows SDK, the MSVC AddressSanitizer runtime on PATH, and the pinned nightly with rust-src.
+
+```powershell
+cargo test-release
+cargo +nightly-2026-10-01 --config .cargo/windows-nightly.toml build --locked --release
+cargo +nightly-2026-10-01 --config .cargo/windows-nightly.toml --config .cargo/asan.toml test --locked --profile asan --target-dir target/asan
+dumpbin /headers /loadconfig target\release\rustik.exe
+```
+
+Inspect both executable headers for high entropy ASLR, dynamic base, NX compatibility, CET compatibility and populated Guard CF tables. The additional nightly path rebuilds the Rust standard library and requests stack protectors on all functions. EH continuation guard is omitted because the AWS-LC assembly objects lack the required metadata. No linker override suppresses that diagnostic. ASan covers instrumented Rust code and the rebuilt standard library. It does not instrument every native dependency.

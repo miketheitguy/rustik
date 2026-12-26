@@ -136,10 +136,9 @@ impl Chat {
         let limit = self.features.target_limit(cmd);
         ensure!(limit > 0, "Server disabled {cmd}");
         let targets = target.split(',').collect::<Vec<_>>();
-        ensure!(
-            targets.iter().all(|n| !n.is_empty() && !n.starts_with(':')),
-            "Invalid target list"
-        );
+        for name in &targets {
+            self.features.check_target(name)?;
+        }
         let mut lines = vec![];
         for group in targets.chunks(limit) {
             lines.extend(chat_lines(cmd, &group.join(","), text, action)?);
@@ -152,7 +151,7 @@ impl Chat {
                 let sent = Message::parse(line).context("Missing message text")?;
                 let body = sent.arg(1);
                 for name in sent.arg(0).split(',') {
-                    let i = self.open(self.features.target(name));
+                    let i = self.open(self.features.target(name))?;
                     let (sender, text) = if action {
                         (
                             "*".into(),
@@ -173,6 +172,47 @@ impl Chat {
             }
         }
         Ok(lines)
+    }
+
+    fn check_join(&self, channels: &str) -> Result<()> {
+        let mut added: Vec<&str> = Vec::new();
+        for channel in channels.split(',') {
+            ensure!(
+                !channel.is_empty()
+                    && channel != "0"
+                    && !channel.starts_with(':')
+                    && !channel.contains([' ', '\x07']),
+                "Invalid channel"
+            );
+            self.features.check_length("CHANNELLEN", channel)?;
+            if self.index(channel).is_some_and(|i| self.buffers[i].joined)
+                || added.iter().any(|other| self.features.same(other, channel))
+            {
+                continue;
+            }
+            added.push(channel);
+            let Some(prefix) = channel.chars().next() else {
+                continue;
+            };
+            for item in self.features.get("CHANLIMIT", "").split(',') {
+                if let Some((types, limit)) = item.split_once(':')
+                    && types.contains(prefix)
+                    && let Ok(max) = limit.parse::<usize>()
+                {
+                    let existing = self
+                        .buffers
+                        .iter()
+                        .filter(|b| b.joined && b.name.starts_with(prefix))
+                        .count();
+                    let requested = added.iter().filter(|name| name.starts_with(prefix)).count();
+                    ensure!(
+                        existing + requested <= max,
+                        "CHANLIMIT allows {max} channels of type {prefix}"
+                    );
+                }
+            }
+        }
+        Ok(())
     }
 
     pub(crate) fn input(&mut self, line: &str) -> Result<Vec<String>> {
@@ -256,7 +296,7 @@ impl Chat {
             }
             "QUERY" => {
                 ensure!(!first.is_empty(), "Use /query nick");
-                let i = self.open(first);
+                let i = self.open(first)?;
                 self.select(i);
                 return Ok(vec![]);
             }
@@ -315,13 +355,39 @@ impl Chat {
             "TOPIC" | "PART" | "KILL" | "SQUIT" | "SQUERY" => trailing(&cmd, args, 1),
             "KICK" => trailing(&cmd, args, 2),
             "QUIT" | "AWAY" | "WALLOPS" | "PASS" => trailing(&cmd, args, 0),
-            _ if args.is_empty() => cmd,
+            _ if args.is_empty() => cmd.clone(),
             _ => format!("{cmd} {args}"),
         };
         validate(&output)?;
         let message = Message::parse(&output).context("Invalid command")?;
+        if output.starts_with('@') || message.command == "TAGMSG" {
+            ensure!(
+                self.login.enabled.contains("message-tags"),
+                "Negotiate message-tags first"
+            );
+            ensure!(!message.tags.is_empty(), "TAGMSG requires tags");
+        }
+        ensure!(
+            message.params.len() <= 15,
+            "Use at most 15 outgoing parameters"
+        );
         match message.command.as_str() {
+            "NICK" => {
+                ensure!(message.params.len() == 1, "Use /nick nickname");
+                self.features.check_nick(message.arg(0))?;
+            }
+            "JOIN" if message.arg(0) != "0" => self.check_join(message.arg(0))?,
+            "USER" => self.features.check_length("USERLEN", message.arg(0))?,
+            "AWAY" => self.features.check_length("AWAYLEN", message.arg(0))?,
+            "KICK" => self.features.check_length("KICKLEN", message.arg(2))?,
+            "TOPIC" => self.features.check_length("TOPICLEN", message.arg(1))?,
             "LIST" => self.features.check_list(&message.params)?,
+            "MODE" => self.features.check_modes(&message.params)?,
+            "PRIVMSG" | "NOTICE" | "TAGMSG" => {
+                for name in message.arg(0).split(',') {
+                    self.features.check_target(name)?;
+                }
+            }
             "PONG" => ensure!(message.params.len() == 1, "PONG takes one token"),
             "AUTHENTICATE" => ensure!(self.login.enabled.contains("sasl"), "Negotiate SASL first"),
             _ => {}
@@ -334,8 +400,78 @@ impl Chat {
                 ),
             "Waiting for registration"
         );
+        let command = message.command.as_str();
+        let index = match command {
+            "JOIN" | "PART" | "NAMES" | "PRIVMSG" | "NOTICE" | "TAGMSG" | "WHOWAS" | "ACCEPT" => {
+                Some(0)
+            }
+            "LIST"
+                if self.features.channel(message.arg(0))
+                    && !message.arg(0).contains(['*', '?']) =>
+            {
+                Some(0)
+            }
+            "KICK" => Some(1),
+            "WHOIS" => Some(usize::from(message.params.len() > 1)),
+            "MONITOR" if matches!(message.arg(0), "+" | "-") => Some(1),
+            _ => None,
+        };
+        if let Some(index) = index {
+            let limit = self.features.target_limit(command);
+            if message.arg(index).split(',').count() > limit {
+                if matches!(cmd.as_str(), "JOIN" | "PART") {
+                    return split_channels(&message, limit);
+                }
+                anyhow::bail!("Server allows {limit} targets per {command} command");
+            }
+        }
         Ok(vec![output])
     }
+}
+
+// JOIN keys are positional. Keep empty slots when batching and never repeat
+// a key across groups. PART has a single reason shared by every channel.
+fn split_channels(message: &Message<'_>, limit: usize) -> Result<Vec<String>> {
+    ensure!(
+        limit > 0 && message.params.len() <= 2,
+        "Invalid channel list"
+    );
+    let channels = message.arg(0).split(',').collect::<Vec<_>>();
+    ensure!(
+        channels
+            .iter()
+            .all(|c| !c.is_empty() && !c.starts_with(':') && !c.contains(' ')),
+        "Invalid channel name"
+    );
+    let joining = message.command == "JOIN";
+    let keys = message.arg(1).split(',').collect::<Vec<_>>();
+    ensure!(
+        !joining || (keys.len() <= channels.len() && !channels.contains(&"0")),
+        "Invalid JOIN list"
+    );
+    let mut lines = vec![];
+    for (i, group) in channels.chunks(limit).enumerate() {
+        let mut line = format!("{} {}", message.command, group.join(","));
+        if joining {
+            let start = i * limit;
+            if start < keys.len() {
+                let key = keys[start..keys.len().min(start + group.len())].join(",");
+                if !key.is_empty() {
+                    line.push(' ');
+                    if key.starts_with(':') || key.contains(' ') {
+                        line.push(':');
+                    }
+                    line.push_str(&key);
+                }
+            }
+        } else if let Some(reason) = message.params.get(1) {
+            line.push_str(" :");
+            line.push_str(reason);
+        }
+        validate(&line)?;
+        lines.push(line);
+    }
+    Ok(lines)
 }
 
 #[cfg(test)]
@@ -468,7 +604,9 @@ mod tests {
     fn command_coverage() {
         let mut c = chat();
         c.login.enabled.insert("sasl".into());
+        let mut exercised = std::collections::BTreeSet::new();
         for raw in [
+            "HELP topic",
             "CAP LS 302",
             "AUTHENTICATE PLAIN",
             "PASS :pass",
@@ -518,7 +656,11 @@ mod tests {
             "ERROR :closing",
         ] {
             assert_eq!(c.input(&format!("/raw {raw}")).unwrap(), [raw]);
+            exercised.insert(split(raw).0.to_owned());
         }
+        let mut expected = crate::conformance::inventory("commands");
+        assert!(expected.remove("SERVER"));
+        assert_eq!(exercised, expected);
         assert_eq!(c.input("/help command").unwrap(), ["HELP command"]);
     }
 

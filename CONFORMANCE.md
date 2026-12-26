@@ -1,50 +1,49 @@
-# IRC client conformance audit
+# IRC client conformance report
 
-**Result on 2026-12-25 — full conformance fails.** The audited application was `a4cf3bd753eaddf8d6b3d46cb6f060bde710880d`. Windows and Linux produced the same 28 passes and eight failures in [36 focused checks](tests/conformance.py). A prohibited LIST request alone rules out full compliance. The counts include recommendations and usability checks. They do not measure the percentage of the specifications implemented.
+On 2026-12-25 the [terminal audit](tests/conformance.py) passed **52 of 52** checks on both Windows x64 and Linux x64 under WSL. The previous report in commit `44bec13` recorded eight failures in 36 checks. All eight have regression coverage. This report separates the finite sets tested exhaustively from the behavior still requiring verification.
 
-## Which rules apply
+## Interpreting the specifications
 
-[Modern IRC](https://modern.ircdocs.horse/) takes precedence in conflicts. Use the four RFCs for applicable client behavior it leaves open. Server routing, enforcing operator permissions and storing network-wide state belong to the servers. The Modern IRC HTML retrieved for this audit has SHA-256 `9a81b988d131899e42a8bfddc0e8ed1b8a816513827fc0dee2e65d735763999e`. The site is a living document.
+[Modern IRC](https://modern.ircdocs.horse/) takes precedence over conflicting RFC text. [RFC 1459](https://www.rfc-editor.org/rfc/rfc1459.html) and [RFC 2812](https://www.rfc-editor.org/rfc/rfc2812.html) supply additional client messages. [RFC 2810](https://www.rfc-editor.org/rfc/rfc2810.html) describes the network architecture and [RFC 2811](https://www.rfc-editor.org/rfc/rfc2811.html) supplies channel semantics. Server routing, operator authorization and server-to-server replication are outside the client's role.
 
-| Decision | Basis and observed outcome |
+- Accept more than 15 inbound parameters within the frame budget. Limit outgoing commands to 15 and send one token in PONG.
+- Require [UTF-8](https://modern.ircdocs.horse/#character-encodings) throughout. Warn and drop invalid input. The user requirement overrides the recommendation to try a legacy fallback.
+- [Channel types](https://modern.ircdocs.horse/#chantypes-parameter) revert to `#&` after token removal. Advertisements can add `+` and `!`.
+
+## Regression results
+
+| Previously failing input | Verified result |
 | --- | --- |
-| Parse any number of incoming parameters | [Modern parameters](https://modern.ircdocs.horse/#parameters) supersede the [RFC 2812 §2.3.1](https://www.rfc-editor.org/rfc/rfc2812.html#section-2.3.1) 15-parameter grammar. The existing parser test passes. |
-| Omit the server field in client PONG | [Modern PONG](https://modern.ircdocs.horse/#pong-message) supersedes older two-field syntax. A registration PING with an embedded space was echoed as one token. A two-argument client PONG was rejected. |
-| Respect advertised variable-mode limits | [Modern MODES](https://modern.ircdocs.horse/#modes-parameter) takes precedence over [RFC 1459 §4.2.3.1](https://www.rfc-editor.org/rfc/rfc1459.html#section-4.2.3.1) and [RFC 2812 §3.2.3](https://www.rfc-editor.org/rfc/rfc2812.html#section-3.2.3). An absent token defaults to three. A present token with no value means unlimited. With `MODES=4`, a four-target `/op` correctly produced one command. |
-| Default to `#&` without CHANTYPES | [Modern CHANTYPES](https://modern.ircdocs.horse/#chantypes-parameter) takes precedence over the four types described in [RFC 2811 §2.1](https://www.rfc-editor.org/rfc/rfc2811.html#section-2.1). Explicitly advertised `+` and `!` remain valid. The fallback fails after removal. |
-| Keep UTF-8 mandatory | The project requires strict UTF-8. The [encoding appendix](https://modern.ircdocs.horse/#character-encodings) recommends a legacy fallback. Rustik deliberately drops invalid UTF-8 with a warning. This is a documented departure from guidance. |
+| LIST with a negative condition and only ELIST M | Refused until [ELIST N](https://modern.ircdocs.horse/#elist-parameter) is advertised, even when ! is a channel prefix |
+| Safe-channel creator grant | Refused +O and -O, preserved the [creator query](https://www.rfc-editor.org/rfc/rfc2811.html#section-4.1.1) |
+| Four variable modes without MODES | Applied the [default of three](https://modern.ircdocs.horse/#modes-parameter) |
+| Three variable modes with MODES=2 | Rejected oversized explicit MODE, split shortcuts, honored higher and unlimited limits |
+| Message to @#lab without STATUSMSG | Refused before local echo or transmission |
+| Removal of CHANTYPES | Treated +work as topic text in #lab |
+| Two JOIN targets under JOIN:1 | Split with corresponding keys and preserved empty key slots |
+| Channel mask in /op | Preserved the server mask in MODE |
 
-## Reproduced failures
+The additional 16 comparisons include CAP NEW/ACK/DEL, tag validation, channel counts, topic and nickname lengths, keyed JOIN and PART, raw limits and safe-channel queries. The harness uses PING as a synchronization marker and compares the actual CRLF-framed bytes over loopback TLS.
 
-The TLS fixture types ordinary slash commands into the running terminal and captures the emitted IRC frames. A subsequent PING provides a boundary when a command should send nothing. The fixture simulates both a non-CAP registration and subsequent 005 feature changes. All test identities and destinations are local.
+## Finite coverage
 
-| Check | Observed result | Rule and impact |
-| --- | --- | --- |
-| Negative LIST condition | With `CHANTYPES=#&!+` and only `ELIST=M`, `/list #lab !#hidden` sent `LIST #lab !#hidden`. | **Mandatory failure.** [LIST](https://modern.ircdocs.horse/#list-message) forbids unadvertised conditions. In the second argument this is an [ELIST N](https://modern.ircdocs.horse/#elist-parameter) filter. [Features::check_list](src/features.rs) treats the leading `!` as a possible channel prefix even there. |
-| Safe-channel creator status | With `!` advertised, `/mode !ABCDEroom +O Ada` sent the attempted grant. | [RFC 2811 §4.1.1](https://www.rfc-editor.org/rfc/rfc2811.html#section-4.1.1) reserves this status for servers on RFC safe channels. The test checks the client guard. It does not demonstrate that any server accepted the change. A network may assign different meanings to other modes. |
-| Default mode limit | `/mode #lab +oooo A B C D` sent all four operator changes in one command without a MODES token. | [MODES recommendation](https://modern.ircdocs.horse/#modes-parameter). The matching `/op` split correctly. |
-| Advertised mode limit | With `MODES=2`, `/mode #lab +vvv A B C` sent three changes at once. | Same recommendation. The matching `/voice` split correctly. Both limit checks allow local rejection or splitting. |
-| Unadvertised status target | `/msg @#lab before` emitted `PRIVMSG @#lab :before` before STATUSMSG was advertised. | [PRIVMSG](https://modern.ircdocs.horse/#privmsg-message) advises against this. The positive control after `STATUSMSG=@` passed. |
-| Channel prefix removal | After `-CHANTYPES`, `/topic +work` in #lab still sent `TOPIC +work` instead of setting #lab's topic. | The [default](https://modern.ircdocs.horse/#chantypes-parameter) is a recommendation. The implementation removes the advertised value but falls back to `#&+!`. |
-| JOIN target count | With `TARGMAX=privmsg:2,JOIN:1`, `/join #one,#two` emitted a single two-target JOIN. | [Advertised target limit](https://modern.ircdocs.horse/#targmax-parameter) exceeded. The same advertisement correctly limited PRIVMSG. |
-| Channel mask in moderation shortcut | `/op #room:*.example.org Ada` emitted nothing. The equivalent `/mode` succeeded on the wire. | Shortcut limitation. [Modern channel syntax](https://modern.ircdocs.horse/#channels) permits the colon, also used for [RFC 2811 masks](https://www.rfc-editor.org/rfc/rfc2811.html#section-2.1). [The moderation shortcut](src/commands/moderation.rs) rejects it. |
+[The inventory](tests/spec-index.json) pins SHA-256 hashes for all five references. [The generator](tools/spec_index.py) extracts commands, numerics and Modern IRC parameter headings. [Rust checks](src/conformance.rs) tie those sets to the parser and command paths. RFC 2810 and RFC 2811 do not contribute separate command tables.
 
-The generic [command path](src/commands.rs) and the dedicated moderation and message paths enforce different rules. The negative results above apply to the indicated input paths. A successful send establishes the bytes sent, not permission to carry out an operation.
+| Set | Checks |
+| --- | --- |
+| 49 distinct command identifiers | Parse lowercase forms and serialize an example for every name except server-link SERVER. Includes generic raw commands. |
+| 195 documented numeric identifiers | Check parser dispatch. Separately exercise codes 000 through 999 at each arity from 0 through 18, totaling 19,000 inputs. |
+| 24 named ISUPPORT parameters | Exercise add, replace, escape decoding, remote 105 isolation and removal via 005. Include a vendor token and a one-word trailing description. |
+| 12 optional CAP requests | All 4,096 subsets through LS and the applicable REQ, ACK, DEL and END paths. Configured SASL has separate tests. |
+| ELIST and STATUSMSG | All 32 subsets of each five-symbol set on representative commands. |
+| MODE | 10,368 cases covering every four-letter string over b, k, l, i, o, v with both signs and limits one through four. |
+| TARGMAX | Every target count 1–16 and limit 1–8 for JOIN, PART, NOTICE and PRIVMSG through direct and raw input. |
+| UTF-8 | Every invalid standalone byte 0x80–0xFF followed by a valid frame, plus malformed sequences and grapheme splits. |
 
-## Other evidence and limits
+The [terminal integration suite](tests/terminal.py) exercised TLS 1.2 and 1.3, SASL PLAIN and certificate EXTERNAL, Unicode editing, 24-bit output and reconnects in Windows ConPTY and an Ubuntu 26.04 PTY. Windows exercised all three hybrid groups. [ngIRCd 27 and InspIRCd 4.7.0](tests/interop.py) independently relayed channel and private traffic, nick changes and PART to a second client on isolated plaintext loopback.
 
-| Scope | Evidence | Still open |
-| --- | --- | --- |
-| [RFC 1459](https://www.rfc-editor.org/rfc/rfc1459.html) | CRLF, command parsing, prefix validation, registration following CAP rejection, PING, NOTICE and basic chat | Complete legacy server and operator behavior |
-| [RFC 2810](https://www.rfc-editor.org/rfc/rfc2810.html#section-4) | Two clients used a server to relay channel and private traffic on two independent daemons | Multi-server paths, service clients and network splits |
-| [RFC 2811](https://www.rfc-editor.org/rfc/rfc2811.html) | JOIN, PART, KICK, mode changes and channel-mask probes | Full safe-channel lifecycle, access lists and anonymity warnings |
-| [RFC 2812](https://www.rfc-editor.org/rfc/rfc2812.html) | Registration, nick changes, channel commands, query serialization and numeric parsing | The 000–999 robustness sweep does not verify the semantics of each numeric or complete reply sequences |
-| [Modern IRC](https://modern.ircdocs.horse/) | Parser vectors, CAP, SASL, tags, 005/105, feature changes and command limits | Full feature interactions, interleaved rosters, extension-specific semantics and every optional command |
+## Limits of this evidence
 
-Additional source findings outside the 36 checks include [005 token names](https://modern.ircdocs.horse/#rplisupport-005) containing dots or slashes being discarded in [Features::update](src/features.rs), and no dedicated [RFC 2811 §7.3](https://www.rfc-editor.org/rfc/rfc2811.html#section-7.3) anonymity warning. These findings are based on inspection.
+The inventory measures identifiers. Generic numeric display and successful serialization do not verify every semantic sequence or server authorization. Concurrent changes during NAMES are replayed through end-of-names. Further live validation includes split networks, complete safe-channel lifecycles, access-list management, operator-only flows, hardware-backed identities and real SASL accounts. No public IRC account was used. This is not a universal conformance certification.
 
-The ordinary suite passed 41 tests on each platform. Windows skipped its opt-in registry test. The [terminal suite](tests/terminal.py) passed in Windows ConPTY with the release binary and in an Ubuntu 26.04 xterm-compatible PTY under WSL with the debug binary. Both exercised TLS 1.2, TLS 1.3, PLAIN, certificate-based EXTERNAL, UTF-8, truecolor and reconnects. The Windows run also exercised the three hybrid groups. Hardware-backed identities and real network accounts were outside this run.
-
-[Independent server tests](tests/interop.py) passed against ngIRCd 27 and InspIRCd 4.7.0 on Ubuntu. A second local client observed registration through JOIN, UTF-8 channel and direct messages, a nickname change and PART. Rustik also received a Greek channel message and exited normally. These daemon tests used isolated plaintext loopback connections. TLS and SASL were tested separately against synthetic peers.
-
-[Run the checks](tests/README.md#protocol-audit). The negative audit exits with status 1 while any comparison fails. A future green run would establish only the scenarios exercised here.
+[Run and reproduce the checks](tests/README.md#protocol-audit).

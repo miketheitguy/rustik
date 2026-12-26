@@ -1,0 +1,14 @@
+[target.x86_64-pc-windows-msvc]
+rustflags = [
+    "-C", "control-flow-guard=yes",
+    "-C", "relocation-model=pic",
+    "-C", "link-arg=/DYNAMICBASE",
+    "-C", "link-arg=/HIGHENTROPYVA",
+    "-C", "link-arg=/NXCOMPAT",
+    "-C", "link-arg=/LARGEADDRESSAWARE",
+    "-C", "link-arg=/GUARD:CF",
+    "-C", "link-arg=/CETCOMPAT",
+]
+
+[alias]
+test-release = ["test", "--locked", "--release", "--config", 'profile.release.panic="unwind"']

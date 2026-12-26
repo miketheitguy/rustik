@@ -16,6 +16,19 @@ impl Framer {
             if self.data.last() == Some(&b'\r') {
                 self.data.pop();
             }
+            // Count the initial @ and separating space in the tag allowance.
+            let tags = if self.data.first() == Some(&b'@') {
+                self.data
+                    .iter()
+                    .position(|&b| b == b' ')
+                    .map_or(0, |i| i + 1)
+            } else {
+                0
+            };
+            if tags > 8191 || self.data.len() - tags > 510 {
+                self.data.clear();
+                return None;
+            }
             if self.data.is_empty() {
                 return None;
             }
@@ -172,6 +185,23 @@ pub fn validate(line: &str) -> Result<()> {
     let body = if line.starts_with('@') {
         let (tags, rest) = line.split_once(' ').context("Missing tagged command")?;
         ensure!(tags.len() < 4096 && tags.len() > 1, "Invalid tag length");
+        let mut keys = std::collections::BTreeSet::new();
+        for tag in tags[1..].split(';') {
+            let key = tag.split_once('=').map_or(tag, |(key, _)| key);
+            let bare = key.strip_prefix('+').unwrap_or(key);
+            let (vendor, name) = bare
+                .split_once('/')
+                .map_or((None, bare), |(v, n)| (Some(v), n));
+            ensure!(
+                vendor.is_none_or(|v| !v.is_empty()
+                    && v.bytes()
+                        .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'.')))
+                    && !name.is_empty()
+                    && name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
+                    && keys.insert(key),
+                "Invalid or duplicate outgoing tag key"
+            );
+        }
         rest
     } else {
         line

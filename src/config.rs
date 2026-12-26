@@ -3,6 +3,7 @@ use anyhow::{Context, Result, ensure};
 use serde::Deserialize;
 use std::{
     env, fs,
+    io::Read,
     path::{Path, PathBuf},
 };
 
@@ -170,11 +171,24 @@ fn json(data: &[u8], base: &Path) -> Result<Config> {
     profile.validate(base)
 }
 
+pub const JSON_LIMIT: u64 = 1024 * 1024;
+pub fn read_json(path: &Path) -> Result<String> {
+    let mut data = String::new();
+    fs::File::open(path)?
+        .take(JSON_LIMIT + 1)
+        .read_to_string(&mut data)?;
+    ensure!(data.len() as u64 <= JSON_LIMIT, "JSON file exceeds one MiB");
+    Ok(data)
+}
+
 fn load_file(path: &Path) -> Result<Config> {
-    let data = fs::read(path)
+    let data = read_json(path)
         .with_context(|| format!("Cannot read {}. See config.example.json", path.display()))?;
-    json(&data, path.parent().context("Expected a config file")?)
-        .with_context(|| format!("Invalid {}", path.display()))
+    json(
+        data.as_bytes(),
+        path.parent().context("Expected a config file")?,
+    )
+    .with_context(|| format!("Invalid {}", path.display()))
 }
 
 pub fn load() -> Result<Config> {

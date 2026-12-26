@@ -25,7 +25,7 @@ impl Chat {
             (self.current().name.as_str(), args)
         };
         ensure!(
-            !channel.contains([',', ' ', ':', '\x07']),
+            !channel.contains([',', ' ', '\x07']) && !channel.starts_with(':'),
             "Invalid channel"
         );
         if targets.is_empty() {
@@ -36,10 +36,7 @@ impl Chat {
         }
 
         // Leave space for the channel and the mode string in a 15-parameter line.
-        let limit = match self.features.get("MODES", "3") {
-            "" => 13,
-            value => value.parse::<usize>().unwrap_or(3).min(13),
-        };
+        let limit = self.features.mode_limit().min(13);
         ensure!(limit > 0, "Server disabled mode changes");
         let base = format!("MODE {channel} {flag}");
         let mut lines = vec![];

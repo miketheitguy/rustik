@@ -1,6 +1,8 @@
 mod chat;
 mod commands;
 mod config;
+#[cfg(test)]
+mod conformance;
 mod features;
 mod login;
 mod servers;
@@ -43,10 +45,18 @@ async fn send(stream: &mut (impl AsyncWrite + Unpin), lines: Vec<String>) -> Res
     if lines.is_empty() {
         return Ok(());
     }
-    let mut data = String::new();
-    for line in lines {
-        validate(&line)?;
-        data.push_str(&line);
+    let lines = zeroize::Zeroizing::new(lines);
+    let mut size = 0usize;
+    for line in lines.iter() {
+        validate(line)?;
+        size = size
+            .checked_add(line.len() + 2)
+            .context("IRC batch too large")?;
+    }
+    ensure!(size <= 1024 * 1024, "IRC batch exceeds one MiB");
+    let mut data = zeroize::Zeroizing::new(String::with_capacity(size));
+    for line in lines.iter() {
+        data.push_str(line);
         data.push_str("\r\n");
     }
     timeout(Duration::from_secs(10), async {
@@ -107,9 +117,11 @@ mod tests {
     async fn registration_is_crlf_framed_and_injection_is_atomic() {
         let options = config::test_profile(r#"{"Server":"localhost","Nick":"bob"}"#);
         assert_eq!(options.port, 6697);
-        let (_, lines) = options.registration().unwrap();
+        let (_, mut lines) = options.registration().unwrap();
         let mut buffer = vec![];
-        send(&mut buffer, lines).await.unwrap();
+        send(&mut buffer, std::mem::take(&mut *lines))
+            .await
+            .unwrap();
         assert_eq!(
             buffer,
             b"CAP LS 302\r\nNICK bob\r\nUSER rustik 0 * :rustik\r\n"

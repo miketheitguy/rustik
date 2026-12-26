@@ -1,0 +1,16 @@
+# Merge with the stable MSVC flags for the additional nightly build.
+[build]
+target = "x86_64-pc-windows-msvc"
+
+[target.x86_64-pc-windows-msvc]
+rustflags = [
+    "-Z", "stack-protector=all",
+    "-Z", "src-hash-algorithm=sha256",
+]
+
+[profile.release]
+rustflags = ["-C", "link-arg=/DEBUG:NONE"]
+
+[unstable]
+profile-rustflags = true
+build-std = ["std", "panic_unwind"]

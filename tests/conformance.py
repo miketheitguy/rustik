@@ -103,6 +103,25 @@ def audit(stream, reader, terminal):
     command("RFC 2811 channel mask via /mode", "/mode #room:*.example.org +o Ada",
             ["MODE #room:*.example.org +o Ada"])
     command("Empty trailing parameter clears topic", "/topic #lab :", ["TOPIC #lab :"])
+    command("Creator query remains legal", "/mode !ABCDEroom O", ["MODE !ABCDEroom O"])
+    command("Unnegotiated tags", "/raw @+typing=active TAGMSG #lab", [])
+    incoming("Negotiate tags and apply independent limits", [
+        ":srv CAP Actual NEW :message-tags",
+        ":srv 005 Actual CHANLIMIT=#&:3 TOPICLEN=5 NICKLEN=7 TARGMAX=JOIN:1,PART:1 :ok",
+    ], ["CAP REQ :message-tags"])
+    incoming("Enable message tags", [":srv CAP Actual ACK :message-tags"], [])
+    command("Negotiated TAGMSG", "/raw @+typing=active TAGMSG #lab", ["@+typing=active TAGMSG #lab"])
+    command("Reject duplicate tag", "/raw @+a;+a TAGMSG #lab", [])
+    incoming("Disable message tags", [":srv CAP Actual DEL :message-tags"], [])
+    command("Revoke TAGMSG", "/raw @+typing=active TAGMSG #lab", [])
+    command("Raw NICK length", "/raw NICK TooLongHere", [])
+    command("Reject oversized topic", "/topic #lab beyond", [])
+    command("Topic at limit", "/topic #lab hello", ["TOPIC #lab :hello"])
+    command("CHANLIMIT per prefix", "/join #a,#b,#c", [])
+    command("Keep JOIN keys positional", "/join #a,#b ka,kb", ["JOIN #a ka", "JOIN #b kb"])
+    command("Repeat PART reason", "/part #a,#b bye now", ["PART #a :bye now", "PART #b :bye now"])
+    command("Raw target limits", "/raw JOIN #a,#b ka,kb", [])
+    command("Raw variable modes", "/raw MODE #lab +vvvv a b c d", [])
     incoming("Self KICK", [":Ada!a@h KICK #lab Actual :bye"], [])
     command("No normal channel chat after KICK", "after", [])
     type_line(terminal, "/quit done")

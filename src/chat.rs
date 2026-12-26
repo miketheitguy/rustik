@@ -1,5 +1,5 @@
 use crate::{features::Features, login::Login, wire::Message};
-use anyhow::Result;
+use anyhow::{Result, ensure};
 use std::{
     collections::{BTreeMap, VecDeque},
     time::{SystemTime, UNIX_EPOCH},
@@ -9,6 +9,15 @@ pub struct Entry {
     pub time: String,
     pub sender: String,
     pub body: String,
+}
+
+// NAMES may be split across many replies. Replay intervening events on
+// the snapshot, including changes to users mentioned only in late chunks.
+enum Change {
+    Join(String),
+    Leave(String),
+    Rename(String, String),
+    Prefix(String, char, bool),
 }
 
 pub struct Buffer {
@@ -21,12 +30,14 @@ pub struct Buffer {
     pub unread: usize,
     pub scroll: usize,
     pub draft: String,
-    names_in_progress: bool,
+    pending: Option<Vec<Change>>,
+    log_bytes: usize,
 }
 
 impl Buffer {
     pub fn clear_history(&mut self) {
         self.log.clear();
+        self.log_bytes = 0;
         self.scroll = 0;
         self.unread = 0;
     }
@@ -36,7 +47,7 @@ impl Buffer {
         self.users.clear();
         self.modes.clear();
         self.topic.clear();
-        self.names_in_progress = false;
+        self.pending = None;
     }
 
     fn new(name: &str) -> Self {
@@ -50,13 +61,48 @@ impl Buffer {
             unread: 0,
             scroll: 0,
             draft: String::new(),
-            names_in_progress: false,
+            pending: None,
+            log_bytes: 0,
         }
     }
 
-    fn remove(&mut self, f: &Features, nick: &str) -> Option<String> {
-        let key = self.users.keys().find(|n| f.same(n, nick))?.clone();
-        self.users.remove(&key)
+    fn change(&mut self, f: &Features, change: Change) -> Result<bool> {
+        let applied = self.apply(f, &change);
+        if let Some(pending) = &mut self.pending {
+            ensure!(pending.len() < 4096, "Too many changes during NAMES");
+            pending.push(change);
+        }
+        Ok(applied)
+    }
+
+    fn apply(&mut self, f: &Features, change: &Change) -> bool {
+        let nick = match change {
+            Change::Join(nick) => {
+                self.users.entry(nick.clone()).or_default();
+                return true;
+            }
+            Change::Leave(n) | Change::Rename(n, _) | Change::Prefix(n, ..) => n,
+        };
+        let key = if self.users.contains_key(nick) {
+            nick.clone()
+        } else if let Some(found) = self.users.keys().find(|n| f.same(n, nick)) {
+            found.clone()
+        } else {
+            return false;
+        };
+        if let Change::Prefix(_, symbol, plus) = change {
+            if let Some(symbols) = self.users.get_mut(&key) {
+                symbols.retain(|c| c != *symbol);
+                if *plus {
+                    symbols.push(*symbol);
+                }
+            }
+        } else if let Some(symbols) = self.users.remove(&key)
+            && let Change::Rename(_, to) = change
+        {
+            self.users.insert(to.clone(), symbols);
+        }
+        true
     }
 
     pub(super) fn push(&mut self, sender: &str, body: String, time: Option<&str>) {
@@ -68,35 +114,29 @@ impl Buffer {
             .and_then(|t| t.get(11..16))
             .map(str::to_string)
             .unwrap_or_else(|| format!("{:02}:{:02}", now / 3600 % 24, now / 60 % 60));
-        if self.log.len() >= 1000 {
-            self.log.pop_front();
+        let size = sender.len() + body.len();
+        while self.log.len() >= 1000 || self.log_bytes + size > 256 * 1024 {
+            let Some(old) = self.log.pop_front() else {
+                break;
+            };
+            self.log_bytes -= old.sender.len() + old.body.len();
         }
+        self.log_bytes += size;
         self.log.push_back(Entry {
             time,
             sender: sender.into(),
             body,
         });
         if self.scroll > 0 {
-            self.scroll = (self.scroll + 1).min(self.log.len() - 1);
+            self.scroll = self.scroll.saturating_add(1).min(self.log.len() - 1);
         }
     }
 
-    fn mode(&mut self, f: &Features, flags: &str, args: &[&str]) {
+    fn mode(&mut self, f: &Features, flags: &str, args: &[&str]) -> Result<()> {
         for (mode, plus, value) in f.changes(flags, args) {
             if let Some(symbol) = f.symbol(mode) {
-                if let Some((_, symbols)) = self.users.iter_mut().find(|(n, _)| f.same(n, value)) {
-                    symbols.retain(|c| c != symbol);
-                    if plus {
-                        symbols.push(symbol);
-                    }
-                }
-            } else if !f
-                .get("CHANMODES", "beI,k,l,imnpst")
-                .split(',')
-                .next()
-                .unwrap_or_default()
-                .contains(mode)
-            {
+                self.change(f, Change::Prefix(value.into(), symbol, plus))?;
+            } else if !f.list_mode(mode) {
                 if plus {
                     self.modes.insert(mode, value.into());
                 } else {
@@ -104,6 +144,7 @@ impl Buffer {
                 }
             }
         }
+        Ok(())
     }
 }
 
@@ -173,12 +214,16 @@ impl Chat {
             .position(|b| self.features.same(&b.name, target))
     }
 
-    pub fn open(&mut self, target: &str) -> usize {
+    pub fn open(&mut self, target: &str) -> Result<usize> {
         if let Some(i) = self.index(target) {
-            return i;
+            return Ok(i);
         }
+        ensure!(
+            self.buffers.len() < 256,
+            "Buffer limit reached. Close unused buffers with /close"
+        );
         self.buffers.push(Buffer::new(target));
-        self.buffers.len() - 1
+        Ok(self.buffers.len() - 1)
     }
 
     pub fn info(&mut self, text: impl Into<String>) {
@@ -187,12 +232,12 @@ impl Chat {
 
     pub fn log(&mut self, i: usize, sender: &str, body: String, time: Option<&str>) {
         if i != self.active {
-            self.buffers[i].unread += 1;
+            self.buffers[i].unread = self.buffers[i].unread.saturating_add(1);
         }
         self.buffers[i].push(sender, body, time);
     }
 
-    fn presence(&mut self, m: &Message<'_>) {
+    fn presence(&mut self, m: &Message<'_>) -> Result<()> {
         let nick = m.nick();
         let new_name = m.arg(0);
         let renamed = m.command == "NICK" && !new_name.is_empty();
@@ -206,23 +251,26 @@ impl Chat {
         };
         let collision = self.index(new_name).is_some();
         for b in &mut self.buffers {
-            let modes = b.remove(&self.features, nick);
+            let member = b.change(
+                &self.features,
+                if renamed {
+                    Change::Rename(nick.into(), new_name.into())
+                } else {
+                    Change::Leave(nick.into())
+                },
+            )?;
             let query = !nick.is_empty() && self.features.same(&b.name, nick);
-            if modes.is_some() || query {
+            if member || query {
                 b.push("·", text.clone(), None);
             }
-            if renamed {
-                if query && !collision {
-                    b.name = new_name.into();
-                }
-                if let Some(symbols) = modes {
-                    b.users.insert(new_name.into(), symbols);
-                }
+            if renamed && query && (!collision || self.features.same(nick, new_name)) {
+                b.name = new_name.into();
             }
         }
+        Ok(())
     }
 
-    fn incoming(&mut self, m: &Message<'_>, time: Option<&str>) {
+    fn incoming(&mut self, m: &Message<'_>, time: Option<&str>) -> Result<()> {
         let target = self.features.target(m.arg(0));
         let nick = m.nick();
         let body = m.arg(1);
@@ -237,7 +285,7 @@ impl Chat {
         } else {
             ""
         };
-        let i = self.open(name);
+        let i = self.open(name)?;
         let (sender, text) = if let Some(action) = body.strip_prefix("\x01ACTION ") {
             (
                 "*".into(),
@@ -245,33 +293,48 @@ impl Chat {
             )
         } else if m.command == "NOTICE" {
             (format!("-{nick}-"), body.into())
-        } else if m.command == "TAGMSG" {
-            (nick.into(), format!("{:?}", m.tags))
         } else {
             (nick.to_owned(), body.into())
         };
         self.log(i, &sender, text, time);
+        Ok(())
     }
 
     pub fn receive(&mut self, m: &Message<'_>) -> Result<Vec<String>> {
-        let out = self.login.receive(m)?;
+        if matches!(
+            m.command.as_str(),
+            "JOIN" | "PART" | "KICK" | "QUIT" | "NICK" | "MODE" | "324"
+        ) {
+            let queued: usize = self
+                .buffers
+                .iter()
+                .filter_map(|b| b.pending.as_ref())
+                .map(Vec::len)
+                .sum();
+            ensure!(queued < 16384, "Connection NAMES update limit reached");
+        }
+        if matches!(m.command.as_str(), "353" | "JOIN") {
+            let users: usize = self.buffers.iter().map(|b| b.users.len()).sum();
+            ensure!(users < 131072, "Connection roster limit reached");
+        }
+        let mut out = self.login.receive(m)?;
         let nick = m.nick();
         let first = m.arg(0);
         let second = m.arg(1);
         let time = m.tags.get("time").map(String::as_str);
         match m.command.as_str() {
-            "PRIVMSG" | "NOTICE" | "TAGMSG" | "INVITE" if self.ignored(m) => return Ok(out),
-            "PING" | "AUTHENTICATE" => return Ok(out),
+            "PRIVMSG" | "NOTICE" | "INVITE" if self.ignored(m) => return Ok(out),
+            "PING" | "AUTHENTICATE" | "PASS" | "OPER" | "TAGMSG" => return Ok(out),
             "001" if !first.is_empty() => self.nick = first.into(),
-            "005" if m.params.len() > 1 => self.features.update(&m.params[1..]),
+            "005" if m.params.len() >= 3 => self.features.update(&m.params[1..m.params.len() - 1]),
             "305" => self.away = false,
             "306" => self.away = true,
-            "PRIVMSG" | "NOTICE" | "TAGMSG" => {
-                self.incoming(m, time);
+            "PRIVMSG" | "NOTICE" => {
+                self.incoming(m, time)?;
                 return Ok(out);
             }
             "NICK" | "QUIT" => {
-                self.presence(m);
+                self.presence(m)?;
                 return Ok(out);
             }
             "JOIN" | "PART" | "KICK" if !first.is_empty() => {
@@ -279,18 +342,27 @@ impl Chat {
                 let who = if m.command == "KICK" { second } else { nick };
                 let own = self.features.same(&self.nick, who);
                 for target in first.split(',') {
-                    let i = self.open(target);
+                    let i = self.open(target)?;
                     if joining && own {
                         self.select(i);
                     }
                     let b = &mut self.buffers[i];
                     if joining {
-                        b.users.entry(who.into()).or_default();
+                        b.change(&self.features, Change::Join(who.into()))?;
                         if own {
                             b.joined = true;
+                            // RFC 2811 anonymous channels can hide their
+                            // members. Query flags to warn on entry.
+                            if target.starts_with(['&', '!'])
+                                && self.features.symbol('a').is_none()
+                                && !target.contains(' ')
+                                && target.len() <= 505
+                            {
+                                out.push(format!("MODE {target}"));
+                            }
                         }
                     } else {
-                        b.remove(&self.features, who);
+                        b.change(&self.features, Change::Leave(who.into()))?;
                         if own {
                             b.leave();
                         }
@@ -310,23 +382,28 @@ impl Chat {
                 } else {
                     1
                 };
-                let i = self.open(m.arg(offset));
+                let i = self.open(m.arg(offset))?;
                 let b = &mut self.buffers[i];
-                if !b.names_in_progress {
+                if b.pending.is_none() {
                     b.users.clear();
-                    b.names_in_progress = true;
+                    b.pending = Some(Vec::new());
                 }
                 for name in m.arg(offset + 1).split_ascii_whitespace() {
                     let (symbols, user) = self.features.user(name);
+                    if user.is_empty() {
+                        continue;
+                    }
                     b.users.insert(user.into(), symbols.into());
                 }
                 return Ok(out);
             }
             "366"
                 if let Some(i) = self.index(second)
-                    && self.buffers[i].names_in_progress =>
+                    && let Some(events) = self.buffers[i].pending.take() =>
             {
-                self.buffers[i].names_in_progress = false;
+                for change in events {
+                    self.buffers[i].apply(&self.features, &change);
+                }
                 let names = self.buffers[i]
                     .users
                     .iter()
@@ -345,7 +422,7 @@ impl Chat {
                 } else {
                     (second, m.arg(2))
                 };
-                let i = self.open(target);
+                let i = self.open(target)?;
                 self.buffers[i].topic = topic.into();
                 self.log(i, "topic", topic.into(), time);
                 return Ok(out);
@@ -370,6 +447,7 @@ impl Chat {
                         }
                     }
                 } else if let Some(i) = self.index(target) {
+                    let anonymous = self.buffers[i].modes.contains_key(&'a');
                     if start == 1 {
                         self.buffers[i].modes.clear();
                     }
@@ -377,8 +455,16 @@ impl Chat {
                         &self.features,
                         flags,
                         m.params.get(start + 2..).unwrap_or_default(),
-                    );
+                    )?;
                     self.log(i, "mode", format!("{nick} {}", m.params.join(" ")), time);
+                    if !anonymous
+                        && target.starts_with(['&', '!'])
+                        && self.buffers[i].joined
+                        && self.buffers[i].modes.contains_key(&'a')
+                        && self.features.symbol('a').is_none()
+                    {
+                        self.log(i,"warning","Weak anonymity (+a). Servers can identify you. Do not share sensitive information.".into(),time);
+                    }
                     return Ok(out);
                 }
             }
@@ -415,10 +501,8 @@ mod tests {
     #[test]
     fn all_numerics_tolerate_missing_and_extra_fields() {
         for n in 0..1000 {
-            for line in [
-                format!(":s {n:03}"),
-                format!(":s {n:03} me a b c d e f g h i j k l m n o :extra"),
-            ] {
+            for count in 0..=18 {
+                let line = format!(":s {n:03}{}", " p".repeat(count));
                 let mut c = Chat::new("me", Login::default());
                 feed(&mut c, &line);
                 assert!(

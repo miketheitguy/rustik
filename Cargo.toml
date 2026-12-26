@@ -8,6 +8,21 @@ publish = false
 
 [lints.rust]
 unsafe_code = "forbid"
+unsafe_op_in_unsafe_fn = "deny"
+
+[lints.clippy]
+unwrap_used = "deny"
+expect_used = "deny"
+undocumented_unsafe_blocks = "deny"
+
+[profile.release]
+overflow-checks = true
+panic = "abort"
+strip = "symbols"
+
+[profile.asan]
+inherits = "dev"
+panic = "unwind"
 
 [dependencies]
 anyhow = "1"
@@ -21,6 +36,7 @@ webpki-roots = "1"
 unicode-segmentation = "1"
 unicode-width = "0.2"
 ratatui = { version = "0.30", default-features = false, features = ["crossterm"] }
+zeroize = "1.9"
 
 [target.'cfg(windows)'.dependencies]
 aws-lc-rs = { version = "1", default-features = false }
