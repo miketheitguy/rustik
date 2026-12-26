@@ -52,17 +52,19 @@ Add-AppxPackage -Path $file
 ./packaging/windows/test-installed.ps1
 ```
 
-The package depends on the matching x64 or ARM64 Microsoft.VCLibs.140.00.UWPDesktop framework. Run the [installed smoke test](test-installed.ps1) before creating `LocalState\config.json`. With no registry key it checks for the missing JSON file. With a valid registry profile it checks that Rustik reaches the terminal check after validating that profile. The test redirects standard input to prevent an IRC connection. An alias disabled in Settings or shadowed by another rustik.exe must be resolved before testing.
+The package depends on the matching x64 or ARM64 Microsoft.VCLibs.140.00.UWPDesktop framework. The [installed smoke test](test-installed.ps1) checks that the app reaches first-launch setup or validates an existing profile. Redirected input prevents profile creation and IRC connections.
 
 ## Configure and use
 
-Run `rustik` from a terminal. After verifying AppContainer and app-silo activation, Rustik opens `HKEY_CURRENT_USER\Software\rustik` with [value query access](https://learn.microsoft.com/en-us/windows/win32/api/winreg/nf-winreg-regenumvaluew). Edit this key in Registry Editor using the [same names and types as the desktop client](../../README.md#settings). A minimal profile needs two string values, `Server` and `Nick`. For example, set `Server` to `irc.libera.chat` and `Nick` to your nickname. Restart Rustik after editing.
+Run `rustik` in a terminal under the account that will use it. After verifying AppContainer and app-silo activation, Rustik checks `HKEY_CURRENT_USER\Software\rustik` first. An absent or empty key lets the client check for `LocalState\config.json`. If neither contains a profile, Rustik asks for a server, TLS port and nickname. Press Enter at all three prompts to use Libera.Chat, port 6697 and a random guest nickname. Type `/quit` to cancel before saving.
 
-Use [`/config`, `/set` and `/unset`](../../README.md#editing-settings-in-rustik) to inspect and edit the startup profile. Rustik requests query access at startup and adds value-setting access only when saving a registry change. Multi-value changes such as switching SASL mechanisms use a registry transaction. Windows enforces [AppContainer access checks](https://learn.microsoft.com/en-us/windows/win32/secauthz/appcontainer-isolation). An invalid or inaccessible key stops startup. A denied write reports an error and never switches to JSON.
+Rustik creates the key in the running user's registry view, writes `Server` and `Nick` as strings and `Port` as a DWORD, and reopens it to verify the saved values before connecting. Run `/config` to see the active source. If Windows denies creation and no registry values are present, you can explicitly choose a new UTF-8 JSON profile instead.
+
+Use [`/config`, `/set` and `/unset`](../../README.md#editing-settings-in-rustik) to inspect and edit the startup profile. Rustik requests query access at startup and adds value-setting access only when saving a registry change. Multi-value changes such as switching SASL mechanisms use a registry transaction. Windows enforces [AppContainer access checks](https://learn.microsoft.com/en-us/windows/win32/secauthz/appcontainer-isolation). An invalid or inaccessible existing profile stops startup. A denied edit reports an error and never switches to JSON.
 
 Both builds use the same logical key. [Windows can redirect packaged HKCU writes](https://learn.microsoft.com/en-us/windows/msix/desktop/desktop-to-uwp-behind-the-scenes#registry) to a private per-user location. Verify the packaged view with `/config Nick` after restarting the alias. Changes might not appear in desktop Registry Editor.
 
-If the key is absent, Rustik reads and edits the UTF-8 profile in LocalState. It never creates a registry key for JSON edits. To use that fallback, copy the template once and edit the server and nickname.
+To prepare a JSON profile before first launch, leave the registry key absent or empty, copy the template once and edit the server and nickname. JSON edits stay in the file.
 
 ```powershell
 $family = (Get-AppxPackage -Name Rustik.Client).PackageFamilyName

@@ -1,4 +1,4 @@
-# Run after installing the signed package, before creating LocalState\config.json.
+# Verify the installed alias with redirected input, without creating a profile.
 [CmdletBinding()]
 param()
 
@@ -8,10 +8,7 @@ $packages = @(Get-AppxPackage -Name Rustik.Client)
 if ($packages.Count -ne 1) { throw 'Expected one registered Rustik.Client package.' }
 $family = $packages[0].PackageFamilyName
 $config = Join-Path $env:LOCALAPPDATA "Packages\$family\LocalState\config.json"
-if (Test-Path -LiteralPath $config) {
-    throw 'Use a test account without LocalState\config.json to verify registry selection.'
-}
-$registry = Test-Path -LiteralPath 'HKCU:\Software\rustik'
+$hadJson = Test-Path -LiteralPath $config
 $alias = (Get-Command rustik.exe -CommandType Application -ErrorAction Stop).Source
 $expected = Join-Path $env:LOCALAPPDATA 'Microsoft\WindowsApps\rustik.exe'
 if ($alias -ne $expected) { throw "The MSIX execution alias is shadowed by $alias" }
@@ -32,11 +29,12 @@ try {
         throw 'Timed out waiting for the alias to check configuration.'
     }
     $message = $output.GetAwaiter().GetResult()
-    $diagnostic = if ($registry) { 'Run rustik in an interactive UTF-8 terminal' } else { "Cannot read $config" }
-    if ($process.ExitCode -eq 0 -or $message -notmatch [regex]::Escape($diagnostic)) {
+    $setup = $message.Contains('First launch requires an interactive UTF-8 terminal to set up HKCU\Software\rustik')
+    $loaded = $message.Contains('Run rustik in an interactive UTF-8 terminal')
+    if ($process.ExitCode -eq 0 -or !($setup -or $loaded) -or ($setup -and $hadJson)) {
         throw "Activation or isolation check failed. $message"
     }
-    $source = if ($registry) { 'HKCU registry profile' } else { 'LocalState fallback' }
+    $source = if ($setup) { 'first-launch setup ready' } else { 'existing profile validated' }
     Write-Output "PASS $family console alias, AppContainer, app silo and $source"
 } finally {
     $process.Dispose()

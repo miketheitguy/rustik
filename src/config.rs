@@ -1,5 +1,7 @@
 //! The registry and JSON describe one complete profile. Never combine profiles.
 mod editor;
+#[cfg(windows)]
+mod setup;
 use crate::theme;
 use anyhow::{Context, Result, ensure};
 pub use editor::Editor;
@@ -283,7 +285,7 @@ pub fn load() -> Result<(Config, Editor)> {
         // Verify the package token before reading either profile. File paths
         // from both sources remain relative to this package's LocalState.
         let state = crate::isolation::state_dir()?;
-        registry::load(&state, || load_file(&state.join("config.json")))
+        registry::load(&state, || Ok(state.join("config.json")))
     }
     #[cfg(not(all(windows, feature = "msix")))]
     load_unpacked()
@@ -300,13 +302,13 @@ fn load_unpacked() -> Result<(Config, Editor)> {
         return load_file(&file);
     }
     #[cfg(windows)]
-    return registry::load(Path::new(""), load_default_json);
+    return registry::load(Path::new(""), default_json_path);
     #[cfg(unix)]
-    load_default_json()
+    load_file(&default_json_path()?)
 }
 
 #[cfg(not(all(windows, feature = "msix")))]
-fn load_default_json() -> Result<(Config, Editor)> {
+fn default_json_path() -> Result<PathBuf> {
     #[cfg(windows)]
     let root = PathBuf::from(env::var_os("APPDATA").context("Missing APPDATA")?);
     #[cfg(unix)]
@@ -319,7 +321,7 @@ fn load_default_json() -> Result<(Config, Editor)> {
         root.is_absolute(),
         "Configuration directory must be absolute"
     );
-    load_file(&root.join("rustik").join("config.json"))
+    Ok(root.join("rustik").join("config.json"))
 }
 
 #[cfg(windows)]
@@ -358,9 +360,26 @@ mod registry {
 
     pub(super) fn load(
         base: &Path,
-        fallback: impl FnOnce() -> Result<(Config, Editor)>,
+        json_path: impl FnOnce() -> Result<PathBuf>,
     ) -> Result<(Config, Editor)> {
-        load_at(r"Software\rustik", base, fallback)
+        const PATH: &str = r"Software\rustik";
+        load_at(PATH, base, || {
+            setup::load_or_prompt(PATH, base, &json_path()?)
+        })
+    }
+
+    fn read_at(path: &str) -> Result<Values> {
+        let key =
+            match RegKey::predef(HKEY_CURRENT_USER).open_subkey_with_flags(path, KEY_QUERY_VALUE) {
+                Ok(key) => key,
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Values::new()),
+                Err(e) => return Err(e).with_context(|| format!(r"Opening HKCU\{path}")),
+            };
+        from_key(&key).with_context(|| format!(r"Reading HKCU\{path}"))
+    }
+
+    pub(super) fn unconfigured(path: &str) -> Result<bool> {
+        Ok(read_at(path)?.is_empty())
     }
 
     fn load_at(
@@ -368,13 +387,10 @@ mod registry {
         base: &Path,
         fallback: impl FnOnce() -> Result<(Config, Editor)>,
     ) -> Result<(Config, Editor)> {
-        let key =
-            match RegKey::predef(HKEY_CURRENT_USER).open_subkey_with_flags(path, KEY_QUERY_VALUE) {
-                Ok(key) => key,
-                Err(e) if e.kind() == std::io::ErrorKind::NotFound => return fallback(),
-                Err(e) => return Err(e).with_context(|| format!(r"Opening HKCU\{path}")),
-            };
-        let values = from_key(&key).with_context(|| format!(r"Reading HKCU\{path}"))?;
+        let values = read_at(path)?;
+        if values.is_empty() {
+            return fallback();
+        }
         let editor = Editor::registry(path, base, values);
         let config = editor
             .validate()
@@ -442,22 +458,68 @@ mod registry {
         Ok(values)
     }
 
+    pub(super) fn initialize(path: &str, values: &Values) -> Result<()> {
+        let parent = RegKey::predef(HKEY_CURRENT_USER);
+        let access = KEY_QUERY_VALUE | KEY_SET_VALUE;
+        let empty = Values::new();
+        // Prefer a single atomic creation. Some isolated hosts permit standard
+        // registry calls but do not support transacted registry operations.
+        let transaction = Transaction::new().and_then(|tx| {
+            let (key, _) = parent.create_subkey_transacted_with_flags(path, &tx, access)?;
+            Ok((tx, key))
+        });
+        match transaction {
+            Ok((tx, key)) => {
+                write_values(&key, &empty, values)?;
+                drop(key);
+                tx.commit()?;
+            }
+            Err(_) => {
+                let (key, _) = parent.create_subkey_with_flags(path, access)?;
+                write_values(&key, &empty, values)?;
+            }
+        }
+        ensure!(
+            read_at(path)? == *values,
+            r"Could not verify new registry profile in HKCU\{path}"
+        );
+        Ok(())
+    }
+
     pub(super) fn save(path: &str, before: &Values, after: &Values) -> Result<()> {
-        let changes: Vec<_> = NAMES
-            .iter()
-            .copied()
-            .filter(|&n| before.get(n) != after.get(n))
-            .collect();
         // Group dependent changes (e.g. PLAIN -> EXTERNAL) into a single commit.
-        let transaction = (changes.len() > 1).then(Transaction::new).transpose()?;
+        let multiple = NAMES
+            .iter()
+            .filter(|&&n| before.get(n) != after.get(n))
+            .nth(1)
+            .is_some();
+        let transaction = multiple.then(Transaction::new).transpose()?;
         let parent = RegKey::predef(HKEY_CURRENT_USER);
         let access = KEY_QUERY_VALUE | KEY_SET_VALUE;
         let key = match &transaction {
             Some(tx) => parent.open_subkey_transacted_with_flags(path, tx, access)?,
             None => parent.open_subkey_with_flags(path, access)?,
         };
+        write_values(&key, before, after)?;
+        drop(key);
+        if let Some(tx) = transaction {
+            tx.commit()?;
+        }
         ensure!(
-            from_key(&key)? == *before,
+            read_at(path)? == *after,
+            "Could not confirm saved registry values. Restart before editing"
+        );
+        Ok(())
+    }
+
+    fn write_values(key: &RegKey, before: &Values, after: &Values) -> Result<()> {
+        let changes: Vec<_> = NAMES
+            .iter()
+            .copied()
+            .filter(|&n| before.get(n) != after.get(n))
+            .collect();
+        ensure!(
+            from_key(key)? == *before,
             "Registry profile changed externally. Restart before editing"
         );
         for name in changes {
@@ -481,16 +543,6 @@ mod registry {
                 _ => anyhow::bail!("Unsupported registry value for {name}"),
             }
         }
-        drop(key);
-        if let Some(tx) = transaction {
-            tx.commit()?;
-        }
-        // Reopen with the same access used at startup, including under MSIX.
-        let saved = parent.open_subkey_with_flags(path, KEY_QUERY_VALUE)?;
-        ensure!(
-            from_key(&saved)? == *after,
-            "Could not confirm saved registry values. Restart before editing"
-        );
         Ok(())
     }
 
@@ -505,6 +557,67 @@ mod registry {
         Ok(String::from_utf16(&units)?
             .trim_end_matches('\0')
             .to_owned())
+    }
+
+    #[test]
+    #[ignore = "creates and removes a disposable first-launch registry profile"]
+    fn native_first_launch() -> Result<()> {
+        let mut bytes = [0; 16];
+        getrandom::fill(&mut bytes).map_err(|_| anyhow::anyhow!("Missing randomness"))?;
+        let path = format!(r"Software\rustik-setup-{:032x}", u128::from_ne_bytes(bytes));
+        let parent = RegKey::predef(HKEY_CURRENT_USER);
+        let base = std::env::temp_dir();
+        let file = base.join(format!(
+            "rustik-setup-{:032x}.json",
+            u128::from_ne_bytes(bytes)
+        ));
+        ensure!(
+            matches!(parent.open_subkey_with_flags(&path,KEY_QUERY_VALUE),Err(e) if e.kind()==std::io::ErrorKind::NotFound),
+            "Test key must be absent"
+        );
+        let result = (|| -> Result<()> {
+            let mut answers = "irc.example.org\r\n6699\r\nÉtoile\r\n".as_bytes();
+            let (cfg, mut editor) = load_at(&path, &base, || {
+                setup::configure(&path, &base, &file, &mut answers, &mut Vec::new())
+            })?;
+            ensure!(
+                cfg.server == "irc.example.org" && cfg.port == 6699 && cfg.nick == "Étoile",
+                "Wrong first-launch answers"
+            );
+            let read = || {
+                load_at(&path, &base, || {
+                    anyhow::bail!("Unexpected fallback on restart")
+                })
+            };
+            let (again, _) = read()?;
+            ensure!(
+                again.nick == cfg.nick && again.port == cfg.port,
+                "First launch did not persist"
+            );
+            let (mut themes, _) = theme::Themes::open(Err(anyhow::anyhow!("test")), "Harbor")?;
+            editor.command("SET", "Nick SurfaceTest", &mut themes)?;
+            editor.command("UNSET", "Port", &mut themes)?;
+            let (edited, _) = read()?;
+            ensure!(
+                edited.nick == "SurfaceTest" && edited.port == 6697,
+                "Registry editor did not persist"
+            );
+            let mut other = "other.test\n7000\nOther\n".as_bytes();
+            ensure!(
+                setup::configure(&path, &base, &file, &mut other, &mut Vec::new()).is_err(),
+                "Concurrent setup overwrote user settings"
+            );
+            ensure!(
+                read()?.0.nick == "SurfaceTest" && !file.try_exists()?,
+                "Unexpected profile replacement"
+            );
+            Ok(())
+        })();
+        match parent.delete_subkey(&path) {
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(e.into()),
+            _ => {}
+        }
+        result
     }
 
     #[test]
@@ -538,8 +651,9 @@ mod registry {
                 fallback.server == "fallback.test",
                 "Missing key did not use JSON"
             );
-            ensure!(read().is_err(), "An incomplete key must fail");
+            ensure!(read()?.server == "fallback.test", "Empty key blocked setup");
             key.set_value("IdentEnabled", &1u32)?;
+            ensure!(read().is_err(), "An incomplete key must fail");
             key.set_value("IdentUser", &"test")?;
             key.set_value("IdentUsers", &r#"{"Libera.Chat":"other"}"#)?;
             key.set_value("IdentGatewayMode", &"Auto")?;

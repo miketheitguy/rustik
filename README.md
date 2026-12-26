@@ -4,7 +4,7 @@ A Windows-first IRC client written in Rust with a Ratatui interface. Runs in Win
 
 ## Isolated Windows preview
 
-The [Windows MSIX bundle](packaging/windows/README.md) includes native x64 and ARM64 builds with ident and Windows certificate-store support. It uses Win32 app isolation and the `rustik.exe` console alias. It requires Windows 11 24H2 with app silo support and a trusted package signature. The packaged client reads `HKCU\Software\rustik` first and falls back to `LocalState\config.json` when the key is absent. Server lists and themes stay in LocalState. The following setup instructions cover the ordinary unpackaged builds.
+The [Windows MSIX bundle](packaging/windows/README.md) includes native x64 and ARM64 builds with ident and Windows certificate-store support. It uses Win32 app isolation and the `rustik.exe` console alias. It requires Windows 11 24H2 with app silo support and a trusted package signature. The packaged client reads `HKCU\Software\rustik` first and falls back to `LocalState\config.json` when the key is absent or empty. If both are missing, it starts interactive registry setup. Server lists and themes stay in LocalState. The following setup instructions cover the ordinary unpackaged builds.
 
 ## Start chatting
 
@@ -32,7 +32,8 @@ The Linux release script enables LLVM Control-Flow Integrity (CFI) by default on
 
 Configure one profile, then launch `target\release\rustik.exe` on Windows or `target/linux/<target-triple>/release/rustik` on Linux. The Linux script prints the exact path. Rustik takes no command-line arguments.
 
-- **Windows desktop and MSIX** read `HKCU\Software\rustik`. Edit a copy of [config.example.reg](config.example.reg) before importing it, or create the values in Registry Editor. If the key is absent, desktop builds read `%APPDATA%\rustik\config.json` and MSIX builds read `%LOCALAPPDATA%\Packages\<PackageFamilyName>\LocalState\config.json`. Restart Rustik after editing the profile.
+- **Windows desktop and MSIX** use `HKCU\Software\rustik` by default. With no saved profile, Rustik asks for a server, TLS port and nickname. Press Enter three times to accept Libera.Chat, port 6697 and a random guest nickname. Rustik creates the key, saves your answers and reads them back before connecting. Run `/config` to check the source. Setup is per Windows user on each device.
+- If the registry key is absent or empty, an existing UTF-8 JSON profile takes precedence over setup. Desktop builds check `%APPDATA%\rustik\config.json` and MSIX builds check `%LOCALAPPDATA%\Packages\<PackageFamilyName>\LocalState\config.json`. The unpackaged `RUSTIK_CONFIG` override still selects an explicit file. Restart Rustik after editing a profile externally.
 - **Linux** reads `$XDG_CONFIG_HOME/rustik/config.json` or `~/.config/rustik/config.json` by default.
 - **Unpackaged builds** accept an explicit absolute JSON path through the `RUSTIK_CONFIG` environment variable. This takes precedence over all other locations. Rustik reads one profile and stops if it is invalid.
 
