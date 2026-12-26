@@ -2,6 +2,10 @@
 
 A Windows-first IRC client written in Rust with a Ratatui interface. Runs in Windows Terminal and UTF-8 xterm-compatible Linux terminals with 24-bit color. One connection per process, with separate channels and private conversations.
 
+## Isolated Windows preview
+
+The [Windows MSIX build](packaging/windows/README.md) uses Win32 app isolation and the `rustik.exe` console alias. It requires Windows 11 24H2 with app silo support and a trusted package signature. Configuration and the server directory live in the package's LocalState folder. The following setup instructions cover the ordinary unpackaged builds.
+
 ## Start chatting
 
 Build with stable Rust and `cargo build --release --locked`. Windows builds use the MSVC toolchain and Visual Studio C++ Build Tools. Linux builds require a C compiler and standard build tools. Have CMake available for native dependencies.
@@ -109,5 +113,9 @@ Type a message and press Enter. Start with `//` to send a literal slash. Standar
 ## Encoding and compatibility
 
 **UTF-8 is mandatory**, including before registration and on networks without `UTF8ONLY`. Rustik drops an invalid incoming line, displays a warning and resumes at the next line. A legacy server can work if it carries valid UTF-8. Long chat messages split at grapheme boundaries within IRC's byte limit. Use a font with glyphs for your languages.
+
+## Resource and security limits
+
+Release builds check integer overflow and abort on panic. The client bounds each JSON file and outbound batch to 1 MiB. Each of 256 buffers including the server retains up to 1,000 entries with a 256 KiB history budget. Large single entries can occupy a buffer alone. Excessive peer-controlled state can disconnect a session. Use `/close` to free unused buffers. Registration secrets and outbound buffers are zeroized on normal drop. Manually typed commands, process environment variables and OS buffers can still contain sensitive text.
 
 See [protocol coverage](COMPATIBILITY.md) for supported behavior, remaining gaps and the source specifications. See [tests](tests/README.md) for verification instructions.

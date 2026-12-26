@@ -4,6 +4,8 @@ mod config;
 #[cfg(test)]
 mod conformance;
 mod features;
+#[cfg(all(windows, feature = "msix"))]
+mod isolation;
 mod login;
 mod servers;
 mod session;

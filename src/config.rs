@@ -112,6 +112,13 @@ impl Profile {
         }
         let path = |p: PathBuf| -> Result<PathBuf> {
             ensure!(!p.as_os_str().is_empty(), "Empty certificate path");
+            #[cfg(all(windows, feature = "msix"))]
+            ensure!(
+                p.components()
+                    .all(|part| matches!(part, std::path::Component::Normal(_)))
+                    && !p.as_os_str().to_string_lossy().contains(':'),
+                "MSIX certificate paths must be relative to LocalState"
+            );
             ensure!(
                 p.is_absolute() || !base.as_os_str().is_empty(),
                 "Registry certificate paths must be absolute"
@@ -196,6 +203,17 @@ pub fn load() -> Result<Config> {
         env::args_os().len() == 1,
         "rustik takes no command-line arguments. Use the registry or config.json."
     );
+    #[cfg(all(windows, feature = "msix"))]
+    {
+        let path = crate::isolation::state_dir()?.join("config.json");
+        load_file(&path)
+    }
+    #[cfg(not(all(windows, feature = "msix")))]
+    load_unpacked()
+}
+
+#[cfg(not(all(windows, feature = "msix")))]
+fn load_unpacked() -> Result<Config> {
     if let Some(file) = env::var_os("RUSTIK_CONFIG") {
         let file = PathBuf::from(file);
         ensure!(
@@ -224,7 +242,7 @@ pub fn load() -> Result<Config> {
     load_file(&root.join("rustik").join("config.json"))
 }
 
-#[cfg(windows)]
+#[cfg(all(windows, not(feature = "msix")))]
 mod registry {
     use super::*;
     use serde_json::{Map, Value};
@@ -391,6 +409,24 @@ mod tests {
         assert_eq!(c.port, 6697);
         assert!(matches!(c.auth, Authentication::None));
         assert!(json(&[0xff], Path::new("")).is_err());
+    }
+    #[cfg(all(windows, feature = "msix"))]
+    #[test]
+    fn certificate_paths_stay_relative_to_package_state() {
+        for file in [
+            "../root.pem",
+            "C:/root.pem",
+            "//host/share/root.pem",
+            "key:other",
+        ] {
+            assert!(
+                parse(&format!(
+                    r#"{{"Server":"example.test","Nick":"me","CaFile":"{file}"}}"#
+                ))
+                .is_err()
+            );
+        }
+        assert!(parse(r#"{"Server":"example.test","Nick":"me","CaFile":"tls/root.pem"}"#).is_ok());
     }
     #[test]
     fn thumbprints_are_exact() {

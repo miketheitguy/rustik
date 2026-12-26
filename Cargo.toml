@@ -7,7 +7,7 @@ description = "A Windows and Linux IRC client for truecolor terminals"
 publish = false
 
 [lints.rust]
-unsafe_code = "forbid"
+unsafe_code = "deny"
 unsafe_op_in_unsafe_fn = "deny"
 
 [lints.clippy]
@@ -24,6 +24,9 @@ strip = "symbols"
 inherits = "dev"
 panic = "unwind"
 
+[features]
+msix = ["dep:windows"]
+
 [dependencies]
 anyhow = "1"
 base64 = "0.22"
@@ -39,6 +42,7 @@ ratatui = { version = "0.30", default-features = false, features = ["crossterm"]
 zeroize = "1.9"
 
 [target.'cfg(windows)'.dependencies]
+windows = { version = "0.62.2", optional = true, features = ["Storage_Search", "Win32_Security", "Win32_Foundation"] }
 aws-lc-rs = { version = "1", default-features = false }
 crossterm_winapi = "0.9"
 rustls-cng = "0.8"

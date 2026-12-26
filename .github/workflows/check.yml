@@ -25,7 +25,19 @@ jobs:
         run: |
           python -m pip install pywinpty==3.1.2
           python tests/terminal.py target/release/rustik.exe
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
           python tests/conformance.py target/release/rustik.exe
+      - name: Check isolated MSIX packages
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          cargo clippy --locked --features msix --all-targets -- -D warnings
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          cargo test --locked --features msix
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          ./packaging/windows/build.ps1
+          ./packaging/windows/build.ps1 -SharedUserCertificates
+          python tests/msix.py
       - if: runner.os == 'Linux'
         run: |
           python3 tests/terminal.py target/release/rustik

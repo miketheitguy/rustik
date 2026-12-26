@@ -1,0 +1,68 @@
+# Isolated Windows terminal client
+
+This is an experimental x64 build for [Win32 app isolation](https://learn.microsoft.com/en-us/windows/win32/secauthz/app-isolation-overview). Microsoft lists the feature as a preview. The manifest targets Windows 11 24H2 build 26100.2161 or newer, using the [release notes](https://learn.microsoft.com/en-us/windows/win32/secauthz/app-isolation-release-notes) for the isolation manifest support floor. Use an up-to-date Windows SDK 10.0.26100 or later and Visual Studio 2022 17.10.2 or newer with C++ build tools.
+
+## Build
+
+From the repository root in PowerShell on Windows, with stable Rust for x64 MSVC and Python 3 installed, run
+
+```powershell
+./packaging/windows/build.ps1
+./packaging/windows/build.ps1 -SharedUserCertificates
+python tests/msix.py
+```
+
+The build uses the Rust `msix` feature, a separate Cargo output directory and the SDK's MakeAppx validator. It stages only the client, manifest and logos. No certificate generator, profile, password, private key or full-trust helper is bundled. Both outputs are **unsigned** and have the same package identity. Choose one per installation.
+
+| File under target/msix | Requested capabilities |
+| --- | --- |
+| rustik-isolated-x64.msix | internetClient |
+| rustik-isolated-usercerts-x64.msix | internetClient and sharedUserCertificates |
+
+The default requests outbound Internet access. Neither variant requests private network access, broad filesystem access, runFullTrust, an inbound listener or a loopback exemption. AppContainer network isolation can prevent access to LAN, loopback and VPN endpoints. Use the ordinary binary for the repository's loopback IRC fixtures.
+
+## How isolation works
+
+The [manifest](AppxManifest.xml) sets the [UAP18 isolation attributes](https://learn.microsoft.com/en-us/windows/win32/secauthz/app-isolation-packaging-with-vs) to Isolated.App, appContainer and appSilo. Microsoft illustrates a legacy full-trust entry point for compatibility. MakeAppx required runFullTrust with that declaration. Rustik instead uses the [UAP10 AppContainer declaration](https://learn.microsoft.com/en-us/windows/msix/msix-container) for the base application. The [console alias](https://learn.microsoft.com/en-us/uwp/schemas/appxpackage/uapmanifestschema/element-uap5-appexecutionalias) inherits activation settings from the application. Each console launch gets its own process.
+
+[The Rust startup guard](../../src/isolation.rs) queries the process token for both [TokenIsAppContainer and TokenIsAppSilo](https://learn.microsoft.com/en-us/windows-hardware/drivers/ddi/ntifs/ne-ntifs-_token_information_class). A false value, an unsupported query or an unexpected result size stops startup before profile resolution. The single Win32 unsafe block is limited to that fixed-size query. Package data comes from Windows.Storage.ApplicationData.Current.LocalFolder. The isolated binary cannot serve as an unpackaged fallback.
+
+Avoid launching from folders containing secrets. Microsoft describes [working-directory access for UWP console aliases](https://learn.microsoft.com/en-us/windows/uwp/launch-resume/console-uwp#uwp-console-app-behavior). Verify effective permissions with the [Application Capability Profiler](https://learn.microsoft.com/en-us/windows/win32/secauthz/app-isolation-capability-profiler) on the target OS. The client ignores the working directory, HKCU profile, home directory server list and RUSTIK_CONFIG for package data.
+
+## Sign and verify on a test system
+
+Use an existing trusted **code-signing** identity whose subject matches the manifest publisher. The default publisher CN=Rustik Development is a placeholder. An IRC client certificate is a separate identity. The following example uses a thumbprint in the current user's personal store, supplied in `RUSTIK_SIGNING_THUMBPRINT`, from a Visual Studio developer shell. See [Microsoft SignTool guidance](https://learn.microsoft.com/en-us/windows/msix/package/sign-app-package-using-signtool).
+
+```powershell
+$cert = Get-Item -LiteralPath "Cert:\CurrentUser\My\$env:RUSTIK_SIGNING_THUMBPRINT"
+./packaging/windows/build.ps1 -Publisher $cert.Subject
+$file = (Resolve-Path target/msix/rustik-isolated-x64.msix).Path
+signtool sign /fd SHA256 /sha1 $cert.Thumbprint $file
+if ($LASTEXITCODE) { throw 'Signing failed' }
+signtool verify /pa /v $file
+if ($LASTEXITCODE) { throw 'Signature validation failed' }
+Add-AppxPackage -Path $file
+./packaging/windows/test-installed.ps1
+```
+
+The package depends on the x64 Microsoft.VCLibs.140.00.UWPDesktop framework. Run the [installed smoke test](test-installed.ps1) in a clean account **before** creating config.json. It resolves the WindowsApps alias and expects a missing profile under the installed family's LocalState. Only the guarded path can produce that diagnostic. An alias disabled in Settings or shadowed by another rustik.exe must be resolved before testing.
+
+## Configure and use
+
+After installation, copy the UTF-8 profile template once, edit the nickname and server, and launch from a terminal with `rustik`. No application options are needed.
+
+```powershell
+$family = (Get-AppxPackage -Name Rustik.Client).PackageFamilyName
+$state = Join-Path $env:LOCALAPPDATA "Packages\$family\LocalState"
+$null = New-Item -ItemType Directory -Force -Path $state
+$profilePath = Join-Path $state 'config.json'
+[IO.File]::Copy((Resolve-Path config.example.json).Path, $profilePath, $false)
+```
+
+The settings follow the [ordinary JSON schema](../../README.md). For Libera.Chat use `{"Server":"irc.libera.chat","Nick":"YourNick"}` with your own nickname. The first `/servers` lookup seeds servers.json in LocalState. Put PEM material under LocalState and use relative paths. Protect that directory and keep a backup before uninstalling. The server list and profile are separate from the unpackaged app.
+
+The optional [sharedUserCertificates capability](https://learn.microsoft.com/en-us/windows/apps/develop/security/certificates) grants broader read access than one configured thumbprint. The client still selects a unique certificate by fingerprint. Provision keys separately using the ordinary rustik-cert tool. Test CNG private-key access and any consent UI under isolation before relying on store-backed EXTERNAL. Verify inherited password variables on the intended terminal. The client stops if required credentials are missing.
+
+## Evidence and remaining work
+
+MakeAppx validated both unsigned packages. Offline tests check the exact payload and executable, alias and capabilities, and refusal to start as an ordinary desktop process. A trusted deployment still needs the installed smoke test, interactive Ratatui input and output, TLS connectivity, profile persistence and SASL with the intended provider. No installed-alias or hardware-backed authentication result is implied by manifest validation.
