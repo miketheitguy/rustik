@@ -36,7 +36,7 @@ Rustik requires verified TLS, prefers TLS 1.3 and accepts TLS 1.2 with ECDHE. Th
 
 ## Windows client certificates
 
-Run `target\release\rustik-cert.exe` as the user who will run rustik. Choose a provider and type `CREATE` to confirm. The helper uses the Windows PowerShell PKI module to create a one-year, self-signed client authentication certificate and a non-exportable signing key in `Cert:\CurrentUser\My`. It prints the Windows thumbprint and SHA-256 fingerprint. It leaves your profile and trusted root stores unchanged.
+Run `target\release\rustik-cert.exe` as the user who will run rustik. Choose a provider and type `CREATE` to confirm. The helper uses the Windows PowerShell PKI module to create a one-year, self-signed client authentication certificate and a non-exportable signing key in `Cert:\CurrentUser\My`. It prints the Windows thumbprint and SHA-256 and SHA-512 fingerprints. It leaves your profile and trusted root stores unchanged.
 
 | Choice | Windows provider | Key |
 | --- | --- | --- |
@@ -57,7 +57,7 @@ Register the public certificate fingerprint with your IRC network according to i
 }
 ```
 
-The lookup accepts a full 40-digit Windows thumbprint or 64-digit SHA-256 certificate fingerprint, ignoring case, spaces, colons and hyphens. It requires exactly one match in the current user's Personal store. Signing uses Windows CNG directly. If the key is inaccessible or the certificate is missing, the connection fails. To rotate an identity, create a new one, register it with the network and update the thumbprint before retiring the old certificate.
+The lookup accepts a full 40-digit Windows thumbprint (SHA-1), 64-digit SHA-256 fingerprint or 128-digit SHA-512 fingerprint, ignoring case, spaces, colons and hyphens. It requires exactly one match in the current user's Personal store. For SHA-512, rustik compares hashes of the public DER certificates before opening the matching key. The fingerprint format selects a local certificate independently of the network’s registration format. Signing uses Windows CNG directly. If the key is inaccessible or the certificate is missing, the connection fails. To rotate an identity, create a new one, register it with the network and update the thumbprint before retiring the old certificate.
 
 ## Terminal controls
 

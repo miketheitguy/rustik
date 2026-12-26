@@ -16,6 +16,10 @@ if ($cert.FriendlyName -notmatch '^rustik SASL EXTERNAL [0-9a-f]{32}$' -or $cert
     throw 'Unexpected certificate identity'
 }
 try {
+    $expected = $cert.GetCertHashString([Security.Cryptography.HashAlgorithmName]::SHA512)
+    if ($output -cnotcontains "Certificate SHA-512  $expected") {
+        throw 'Helper SHA-512 fingerprint differs from the .NET certificate hash'
+    }
     $ecdsa = [Security.Cryptography.X509Certificates.ECDsaCertificateExtensions]::GetECDsaPrivateKey($cert)
     try {
         if ($ecdsa.Key.Provider.Provider -ne 'Microsoft Software Key Storage Provider' -or

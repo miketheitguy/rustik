@@ -41,4 +41,11 @@ try {
 }
 Write-Output "ClientCertThumbprint  $($cert.Thumbprint)"
 Write-Output "Certificate SHA-256  $sha256"
-Write-Output 'To use this certificate, set Sasl to EXTERNAL and ClientCertThumbprint to the value above.'
+$hash = [Security.Cryptography.SHA512]::Create()
+try {
+    $sha512 = [BitConverter]::ToString($hash.ComputeHash($cert.RawData)).Replace('-', '')
+} finally {
+    $hash.Dispose()
+}
+Write-Output "Certificate SHA-512  $sha512"
+Write-Output 'Set Sasl to EXTERNAL and ClientCertThumbprint to any one of the three fingerprints.'

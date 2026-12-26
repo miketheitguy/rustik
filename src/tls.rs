@@ -8,7 +8,7 @@ use tokio_rustls::{
     client::TlsStream,
     rustls::{
         ClientConfig, ProtocolVersion, RootCertStore,
-        crypto::aws_lc_rs::{self, kx_group},
+        crypto::aws_lc_rs::{default_provider, kx_group},
         pki_types::{CertificateDer, PrivateKeyDer, ServerName, pem::PemObject},
         version,
     },
@@ -16,6 +16,7 @@ use tokio_rustls::{
 
 #[cfg(windows)]
 fn windows_identity(hash: &[u8]) -> Result<rustls_cng::config::CngCredentials> {
+    use aws_lc_rs::digest::{SHA512, digest};
     use rustls_cng::{
         config::CngCredentials,
         store::{CertStore, CertStoreType},
@@ -25,6 +26,12 @@ fn windows_identity(hash: &[u8]) -> Result<rustls_cng::config::CngCredentials> {
     let found = match hash.len() {
         20 => store.find_by_sha1(hash),
         32 => store.find_by_sha256(hash),
+        // Windows has no SHA-512 search selector. Hash public certificate DER
+        // and acquire a private key only after resolving a unique match.
+        64 => store.find_all().map(|mut certificates| {
+            certificates.retain(|cert| digest(&SHA512, cert.as_der()).as_ref() == hash);
+            certificates
+        }),
         _ => anyhow::bail!("Invalid thumbprint length"),
     }
     .context("Searching CurrentUser\\My")?;
@@ -65,7 +72,7 @@ fn config(ca_file: Option<&Path>, identity: Option<&Identity>) -> Result<ClientC
         RootCertStore::from_iter(webpki_roots::TLS_SERVER_ROOTS.iter().cloned())
     };
 
-    let mut provider = aws_lc_rs::default_provider();
+    let mut provider = default_provider();
     // The first group supplies the preferred TLS 1.3 key share. Keep ECDHE
     // available for TLS 1.2 and servers without hybrid key exchange.
     provider.kx_groups = vec![

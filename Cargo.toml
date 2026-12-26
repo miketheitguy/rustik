@@ -22,6 +22,7 @@ unicode-segmentation = "1"
 unicode-width = "0.2"
 
 [target.'cfg(windows)'.dependencies]
+aws-lc-rs = { version = "1", default-features = false }
 crossterm_winapi = "0.9"
 rustls-cng = "0.8"
 winreg = "0.56"

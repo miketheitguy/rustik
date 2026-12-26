@@ -223,9 +223,10 @@ def main(binary):
             mtls.verify_mode = ssl.CERT_REQUIRED
             mtls.load_verify_locations(cadata=ssl.DER_cert_to_PEM_cert(der))
             run(binary, cert, mtls, "TLSv1.3", identity=hashlib.sha1(der).hexdigest())
+            run(binary, cert, mtls, "TLSv1.3", identity=hashlib.sha512(der).hexdigest())
             mtls.maximum_version = ssl.TLSVersion.TLSv1_2
             run(binary, cert, mtls, "TLSv1.2", identity=hashlib.sha256(der).hexdigest())
-            print("SASL EXTERNAL passed with both Windows store thumbprint formats")
+            print("SASL EXTERNAL passed with SHA-1, SHA-256 and SHA-512 certificate fingerprints")
 
 
 if __name__ == "__main__":

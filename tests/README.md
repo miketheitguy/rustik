@@ -32,7 +32,7 @@ The harness launches rustik without arguments and supplies a temporary UTF-8 JSO
 
 ## Windows native checks
 
-Run these optional checks in PowerShell after building the release binaries and installing pywinpty. The registry test creates a unique volatile test key under HKCU\Software and removes it afterward. The store test runs rustik-cert with the Software KSP, checks the non-exportable key, then tests SASL EXTERNAL by Windows thumbprint and SHA-256 fingerprint. It deletes the newly generated client certificate and private key in a cleanup block. It never enrolls Windows Hello or provisions TPM keys.
+Run these optional checks in PowerShell after building the release binaries and installing pywinpty. The registry test creates a unique volatile test key under HKCU\Software and removes it afterward. The store test runs rustik-cert with the Software KSP, checks the non-exportable key, then tests SASL EXTERNAL by Windows thumbprint, SHA-256 fingerprint and SHA-512 fingerprint. It deletes the newly generated client certificate and private key in a cleanup block. It never enrolls Windows Hello or provisions TPM keys.
 
 ```powershell
 cargo test --locked --bin rustik config::registry::native_registry_profile -- --ignored --exact

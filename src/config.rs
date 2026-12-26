@@ -82,8 +82,8 @@ fn thumbprint(value: &str) -> Result<Vec<u8>> {
         .filter(|c| !c.is_ascii_whitespace() && !matches!(c, ':' | '-' | '\u{200e}' | '\u{200f}'))
         .collect();
     ensure!(
-        matches!(hex.len(), 40 | 64) && hex.bytes().all(|c| c.is_ascii_hexdigit()),
-        "ClientCertThumbprint must be exactly 40 or 64 hexadecimal digits"
+        matches!(hex.len(), 40 | 64 | 128) && hex.bytes().all(|c| c.is_ascii_hexdigit()),
+        "ClientCertThumbprint must be exactly 40, 64 or 128 hexadecimal digits"
     );
     (0..hex.len())
         .step_by(2)
@@ -319,7 +319,7 @@ mod registry {
             key.set_value("Nick", &"Snow🌐")?;
             key.set_value("Join", &vec!["#test", "#東京"])?;
             key.set_value("Sasl", &"EXTERNAL")?;
-            key.set_value("ClientCertThumbprint", &"ab".repeat(20))?;
+            key.set_value("ClientCertThumbprint", &"ab".repeat(64))?;
             let c = from_key(&key)?;
             ensure!(
                 c.port == 6698 && c.nick == "Snow🌐" && c.join == ["#test", "#東京"],
@@ -380,7 +380,15 @@ mod tests {
             [171, 205].repeat(10)
         );
         assert_eq!(thumbprint(&"Fe".repeat(32)).unwrap(), vec![254; 32]);
-        for bad in ["", "FF", "ab cd", &"g0".repeat(20)] {
+        assert_eq!(thumbprint(&["Af"; 64].join(":")).unwrap(), vec![175; 64]);
+        for bad in [
+            "",
+            "FF",
+            "ab cd",
+            &"g0".repeat(20),
+            &"a".repeat(127),
+            &"a".repeat(129),
+        ] {
             assert!(thumbprint(bad).is_err());
         }
     }
