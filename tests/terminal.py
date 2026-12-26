@@ -1,5 +1,6 @@
 """Exercise the real binary over a native PTY and a loopback IRC connection."""
 import base64
+import errno
 import hashlib
 import json
 import os
@@ -185,7 +186,7 @@ def irc_session(server, terminal, stage):
         expect_screen(terminal, b"\x1b[?1049l")
 
 
-def windows_test(listener, args, context, version, group):
+def windows_test(args, exercise):
     proc = PtyProcess.spawn(args, dimensions=(24, 100), backend=Backend.ConPTY)
     proc.output = queue.Queue()
 
@@ -198,17 +199,25 @@ def windows_test(listener, args, context, version, group):
 
     threading.Thread(target=drain, daemon=True).start()
     try:
-        exchange(listener, proc, context, version, group)
+        exercise(proc)
         assert proc.wait() == 0
     finally:
         proc.close(force=True)
-    print("Loopback IRC and Windows ConPTY test passed")
+
+
+def loopback():
+    # WSL can report EADDRINUSE at listen() after assigning an ephemeral port.
+    for attempt in range(5):
+        try:
+            return socket.create_server(("127.0.0.1", 0))
+        except OSError as error:
+            if error.errno != errno.EADDRINUSE or attempt == 4:
+                raise
 
 
 def run(binary, cert, context, version, group=None, identity=None):
-    with socket.create_server(("127.0.0.1", 0)) as listener:
+    with loopback() as listener:
         listener.settimeout(8)
-        args = [binary]
         profile = dict(Server="127.0.0.1", Nick="Tester", Port=listener.getsockname()[1],
                        CaFile=str(cert), Join=["#lab"])
         if isinstance(identity, str):
@@ -217,26 +226,49 @@ def run(binary, cert, context, version, group=None, identity=None):
             profile.update(Sasl="EXTERNAL", ClientCert=str(identity[0]), ClientKey=str(identity[1]))
         else:
             profile.update(Sasl="PLAIN", SaslAccount="Tester")
-        config = cert.parent / "config.json"
-        config.write_text(json.dumps(profile), encoding="utf-8")
-        os.environ["RUSTIK_CONFIG"] = str(config)
-        if os.name == "nt":
-            return windows_test(listener, args, context, version, group)
-        master, slave = pty.openpty()
+        launch(binary, cert.parent, profile,
+               lambda terminal: exchange(listener, terminal, context, version, group))
+        print("Loopback IRC terminal test passed")
+
+
+def launch(binary, home, profile, exercise):
+    args = [binary]
+    config = home / "config.json"
+    config.write_text(json.dumps(profile), encoding="utf-8")
+    os.environ["RUSTIK_CONFIG"] = str(config)
+    os.environ["USERPROFILE" if os.name == "nt" else "HOME"] = str(home)
+    if os.name == "nt":
+        return windows_test(args, exercise)
+    master, slave = pty.openpty()
+    try:
         termios.tcsetwinsize(slave, (24, 100))
         original = termios.tcgetattr(slave)
         with subprocess.Popen(args, stdin=slave, stdout=slave, stderr=slave,
                               env=dict(os.environ, TERM="xterm-256color", COLORTERM="truecolor")) as proc:
             try:
-                exchange(listener, master, context, version, group)
+                exercise(master)
                 assert proc.wait(timeout=5) == 0
                 assert termios.tcgetattr(slave) == original
             finally:
                 if proc.poll() is None:
                     proc.kill()
-    os.close(master)
-    os.close(slave)
-    print("Loopback IRC and xterm PTY test passed")
+    finally:
+        os.close(master)
+        os.close(slave)
+
+
+def tls_fixture(openssl, tmp):
+    cert, key = Path(tmp) / "tls.pem", Path(tmp) / "key.pem"
+    subprocess.run([
+        openssl, "req", "-new", "-x509", "-newkey", "ec", "-pkeyopt",
+        "ec_paramgen_curve:P-256", "-nodes", "-days", "1",
+        "-subj", "/CN=localhost", "-addext", "subjectAltName=IP:127.0.0.1",
+        "-addext", "basicConstraints=critical,CA:FALSE",
+        "-keyout", str(key), "-out", str(cert),
+    ], check=True)
+    context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    context.load_cert_chain(cert, key)
+    return cert, key, context
 
 
 def main(binary):
@@ -244,17 +276,7 @@ def main(binary):
     os.environ["RUSTIK_SASL_PASSWORD"] = "test-秘密"
     openssl = shutil.which("openssl") or r"C:\Program Files\Git\usr\bin\openssl.exe"
     with tempfile.TemporaryDirectory() as tmp:
-        os.environ["USERPROFILE" if os.name == "nt" else "HOME"] = tmp
-        cert, key = Path(tmp) / "tls.pem", Path(tmp) / "key.pem"
-        subprocess.run([
-            openssl, "req", "-new", "-x509", "-newkey", "ec", "-pkeyopt",
-            "ec_paramgen_curve:P-256", "-nodes", "-days", "1",
-            "-subj", "/CN=localhost", "-addext", "subjectAltName=IP:127.0.0.1",
-            "-addext", "basicConstraints=critical,CA:FALSE",
-            "-keyout", str(key), "-out", str(cert),
-        ], check=True)
-        context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
-        context.load_cert_chain(cert, key)
+        cert, key, context = tls_fixture(openssl, tmp)
         run(binary, cert, context, "TLSv1.3")
         context.maximum_version = ssl.TLSVersion.TLSv1_2
         for cipher in ("AES256-GCM-SHA384", "AES128-GCM-SHA256", "CHACHA20-POLY1305"):

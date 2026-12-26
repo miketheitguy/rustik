@@ -1,6 +1,6 @@
 # IRC compatibility
 
-The target is full client interoperability with the four RFCs and the [Modern IRC Client Protocol](https://modern.ircdocs.horse/). This is a development build. Full conformance remains unverified. Modern IRC describes itself as a living document, so the checks must evolve with it.
+The target is full client interoperability with the four RFCs and the [Modern IRC Client Protocol](https://modern.ircdocs.horse/). **Modern IRC takes precedence wherever the specifications conflict.** The [conformance audit](CONFORMANCE.md) found reproducible failures in this development build. Modern IRC is a living document, so the checks must evolve with it.
 
 ## Scope
 
@@ -33,7 +33,7 @@ Certificate verification uses the [provider defaults](https://docs.rs/rustls-web
 
 - The reader assembles fragmented messages before decoding. It accepts CRLF and lone LF, skips empty lines, rejects NUL and bounds partial frames. Outgoing lines use CRLF and a 512-byte base limit. [Message tags](https://ircv3.net/specs/extensions/message-tags) have separate budgets of 8,191 incoming and 4,096 outgoing bytes including delimiters. Input accepts more than 15 parameters. Client lines reject source prefixes and numeric commands.
 - [CAP 302](https://ircv3.net/specs/extensions/capability-negotiation) starts before optional PASS, NICK and USER. Negotiation handles multiline LS, REQ, ACK, NAK, NEW, DEL and END. PING works throughout registration. Optional [IRCv3 SASL](https://ircv3.net/specs/extensions/sasl-3.1) supports PLAIN and [EXTERNAL](https://www.rfc-editor.org/rfc/rfc4422.html#appendix-A) with 400-byte chunks, empty responses and optional EXTERNAL authorization identities. A non-CAP server can proceed directly to welcome when SASL is off.
-- All 005 tokens are available via `/features`, including updates and removal. CASEMAPPING, CHANTYPES, CHANMODES, PREFIX, STATUSMSG, ELIST, TARGMAX, MAXTARGETS and NETWORK guide specific client behavior. Defaults allow legacy + and ! channels. ASCII, RFC1459 and strict RFC1459 comparisons are supported.
+- Parsed 005 tokens are available via `/features`, including updates and removal. Token names containing dots or slashes are currently skipped. CASEMAPPING, CHANTYPES, CHANMODES, PREFIX, STATUSMSG, ELIST, TARGMAX, MAXTARGETS and NETWORK guide specific client behavior. The current prefix fallback includes legacy + and ! channels, contrary to the Modern IRC recommendation. ASCII, RFC1459 and strict RFC1459 comparisons are supported.
 - JOIN, PART, KICK, QUIT, NICK, NAMES, MODE, TOPIC and away replies update local state. PRIVMSG, NOTICE, TAGMSG and CTCP ACTION route to conversations. Time tags and echo-message affect display. Other replies remain available in the server log. General command support includes raw wire syntax. Special handling is separate from the ability to send a command.
 - The numeric test exercises codes 000 through 999 with missing and additional parameters. It checks tolerant handling, with separate assertions for selected state changes. It does not prove every numeric's semantics.
 - [UTF8ONLY](https://ircv3.net/specs/extensions/utf8-only) is honored from the first byte, regardless of advertisement. This deliberately omits the optional Latin-1 fallback discussed in [Modern IRC](https://modern.ircdocs.horse/#character-encodings). Invalid UTF-8 frames produce a warning. Invalid decoded ISUPPORT values are ignored. ASCII is a subset of UTF-8.
@@ -41,7 +41,7 @@ Certificate verification uses the [provider defaults](https://docs.rs/rustls-web
 
 ## Remaining verification and gaps
 
-- Confirm behavior against multiple real server implementations, real SASL accounts and a legacy server behind TLS. The native end-to-end tests use local TLS servers with temporary certificates and synthetic credentials. Automated SASL currently covers PLAIN and EXTERNAL during registration.
+- Basic chat passed on local ngIRCd and InspIRCd servers. Confirm behavior with real SASL accounts and a legacy server behind TLS. The native end-to-end tests use local TLS servers with temporary certificates and synthetic credentials. Automated SASL currently covers PLAIN and EXTERNAL during registration.
 - Windows EXTERNAL has been tested with the Software KSP and a non-exportable P-256 key. Verify the Passport and Platform provider paths on an enrolled Windows Hello device and a TPM-equipped device before relying on them.
 - Expand specialized handling for numeric reply sequences, list modes, interleaving during NAMES, safe-channel lifecycle and network-specific extensions. The client displays many responses in protocol form. It does not maintain a complete local replica of every access list or enforce every advertised limit.
 - Verify the complete command and feature matrix with network operators and restricted accounts. Generic command forwarding cannot establish successful execution. The linked IRCv3 extension catalog is broader than the Modern IRC client document.

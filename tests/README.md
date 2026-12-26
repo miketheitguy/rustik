@@ -46,3 +46,37 @@ cargo test --locked --bin rustik config::registry::native_registry_profile -- --
 The four JSON files are UTF-8 conversions of the `tests` arrays in the corresponding YAML files from [ircdocs/parser-tests at 6b417e6](https://github.com/ircdocs/parser-tests/tree/6b417e666de20ba677b14e0189213b3706009df6/tests). Daniel Oaks and contributors released these fixtures under [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/). Upstream credits include grawity, Mozilla and Sadie. Conversion used Python's PyYAML safe loader and JSON encoder with Unicode preserved. No download is required to run the tests.
 
 `src/vectors.rs` checks all 35 message splits, 18 message joins, 7 userhost splits and 6 wildcard groups. Comparisons normalize the command to uppercase on input. Tag values, source text and parameter whitespace are compared exactly.
+
+## Protocol audit
+
+Run [the audit](../CONFORMANCE.md) separately from the ordinary regression suite. It uses the same Python, OpenSSL and PTY dependencies as the terminal test. It runs all comparisons and exits with status 1 on a mismatch. A traceback indicates a test setup or execution error. Run Python with assertions enabled.
+
+Windows
+
+```powershell
+python tests/conformance.py target/release/rustik.exe
+```
+
+Linux
+
+```sh
+python3 tests/conformance.py target/debug/rustik
+```
+
+For the independent server tests, the following Ubuntu 26.04 commands unpack the daemons without installing system services. The binaries need the usual runtime libraries, including GnuTLS. Run as an ordinary user. The script starts each server on IPv4 loopback with a temporary configuration, runs a second client as an observer, then stops the server.
+
+```sh
+cargo build --locked
+mkdir -p target/interop
+(
+    cd target/interop
+    apt download ngircd inspircd libident0
+    for package in ngircd*.deb inspircd*.deb libident0*.deb
+    do
+        dpkg-deb -x "$package" local
+    done
+)
+python3 tests/interop.py target/debug/rustik target/interop/local
+```
+
+The WSL audit used `CARGO_TARGET_DIR=target/linux` and the corresponding binary path `target/linux/debug/rustik`. The tested Ubuntu packages were `ngircd 27-2build1`, `inspircd 4.7.0+ds1-2build2` and `libident0 0.32-5build1`.
