@@ -126,9 +126,12 @@ pub fn landlock_abi() -> io::Result<i32> {
     Ok(abi as i32)
 }
 
+pub const NET_BIND_SERVICE: u32 = 1 << 10;
+
 // The landlock crate currently models ABI 10. ABI 12 adds a trailing
-// handled_permissions field. A second, empty allowlist denies both families.
-pub fn deny_namespaces_and_capabilities() -> io::Result<()> {
+// handled_permissions field. Never allow namespace acquisition. The only
+// possible capability exception is binding the privileged ident port.
+pub fn restrict_namespaces_and_capabilities(allow_bind: bool) -> io::Result<()> {
     const NAMESPACE_USE: u64 = 1;
     const CAPABILITY_USE: u64 = 2;
     let fields = [0_u64, 0, 0, 0, 0, 0, NAMESPACE_USE | CAPABILITY_USE];
@@ -146,6 +149,24 @@ pub fn deny_namespaces_and_capabilities() -> io::Result<()> {
     }
     // SAFETY: The positive result is an owned ruleset descriptor.
     let fd = unsafe { OwnedFd::from_raw_fd(raw as i32) };
+    if allow_bind {
+        const RULE_CAPABILITY: u32 = 4;
+        let rule = [CAPABILITY_USE, u64::from(NET_BIND_SERVICE), 0_u64];
+        // SAFETY: The live ruleset receives a v12 landlock_capability_attr
+        // (permissions, allowed_capabilities, quiet_capabilities) and no flags.
+        let rc = unsafe {
+            libc::syscall(
+                libc::SYS_landlock_add_rule,
+                fd.as_raw_fd(),
+                RULE_CAPABILITY,
+                rule.as_ptr(),
+                0_u32,
+            )
+        };
+        if rc != 0 {
+            return Err(io::Error::last_os_error());
+        }
+    }
     // SAFETY: The ruleset fd is live and TSYNC (bit 3) is supported since ABI 8.
     if unsafe { libc::syscall(libc::SYS_landlock_restrict_self, fd.as_raw_fd(), 8_u32) } != 0 {
         return Err(io::Error::last_os_error());

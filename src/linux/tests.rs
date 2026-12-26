@@ -15,6 +15,21 @@ fn validate_policy() {
         serde_json::from_str::<Policy>(r#"{"Mode":"Compatibility","ExtraPorts":[7001]}"#).unwrap();
     assert!(policy.mode == Mode::Compatibility);
     assert!(State::new(policy).is_ok());
+    let policy: Policy =
+        serde_json::from_str(r#"{"IdentGatewayPorts":[5431,2189,5431],"ExtraPorts":[7001]}"#)
+            .unwrap();
+    let state = State::new(policy).unwrap();
+    assert_eq!(state.ident_gateway_ports().as_ref(), &[2189, 5431]);
+    assert_eq!(
+        serde_json::to_string(state.ident_gateway_ports()).unwrap(),
+        "[2189,5431]"
+    );
+    for ports in [vec![0], vec![65535; 17]] {
+        assert!(
+            serde_json::from_value::<Policy>(serde_json::json!({"IdentGatewayPorts": ports}))
+                .is_err()
+        );
+    }
     for extra_ports in [vec![0], vec![1; 129]] {
         assert!(
             State::new(Policy {

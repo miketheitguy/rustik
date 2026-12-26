@@ -151,11 +151,13 @@ pub fn install(worker: bool, child: Option<u32>) -> Result<()> {
             Cond::new(2, Len::Dword, Op::Eq, protocol as u64)?,
         ])
     };
-    let mut sockets = vec![
-        socket(AF_UNIX, SOCK_STREAM, 0)?,
-        socket(AF_UNIX, SOCK_DGRAM, 0)?,
-    ];
-    calls.insert(SYS_socketpair, sockets.clone());
+    let mut sockets = Vec::new();
+    if !worker {
+        // The ident worker uses only its inherited control stream.
+        sockets.push(socket(AF_UNIX, SOCK_STREAM, 0)?);
+        sockets.push(socket(AF_UNIX, SOCK_DGRAM, 0)?);
+        calls.insert(SYS_socketpair, sockets.clone());
+    }
     for family in [AF_INET, AF_INET6] {
         for (kind, protocol) in [(SOCK_STREAM, IPPROTO_TCP), (SOCK_DGRAM, IPPROTO_UDP)] {
             sockets.push(socket(family, kind, 0)?);
@@ -164,7 +166,21 @@ pub fn install(worker: bool, child: Option<u32>) -> Result<()> {
     }
     calls.insert(SYS_socket, sockets);
     if worker {
-        calls.remove(&SYS_clone);
+        for call in [
+            SYS_clone,
+            SYS_unlinkat,
+            SYS_renameat,
+            SYS_renameat2,
+            SYS_mkdirat,
+            #[cfg(target_arch = "x86_64")]
+            SYS_mkdir,
+            #[cfg(target_arch = "x86_64")]
+            SYS_unlink,
+            #[cfg(target_arch = "x86_64")]
+            SYS_rename,
+        ] {
+            calls.remove(&call);
+        }
         for call in [SYS_bind, SYS_listen, SYS_accept, SYS_accept4] {
             calls.insert(call, vec![]);
         }
@@ -180,11 +196,16 @@ pub fn install(worker: bool, child: Option<u32>) -> Result<()> {
             )?])?],
         );
     }
+    let requests: &[libc::c_ulong] = if worker {
+        &[FIONBIO]
+    } else {
+        &[
+            TCGETS, TCSETS, TCSETSW, TCSETSF, TCGETS2, TCSETS2, TCSETSW2, TCSETSF2, TIOCGWINSZ,
+            FIONREAD, FIONBIO, FIOCLEX, TIOCGPGRP,
+        ]
+    };
     let mut terminal = vec![];
-    for request in [
-        TCGETS, TCSETS, TCSETSW, TCSETSF, TCGETS2, TCSETS2, TCSETSW2, TCSETSF2, TIOCGWINSZ,
-        FIONREAD, FIONBIO, FIOCLEX, TIOCGPGRP,
-    ] {
+    for &request in requests {
         terminal.push(Rule::new(vec![Cond::new(1, Len::Dword, Op::Eq, request)?])?);
     }
     calls.insert(SYS_ioctl, terminal);

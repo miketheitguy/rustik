@@ -11,6 +11,41 @@ pub enum Mode {
     Auto,
 }
 
+// This list is independent of the IRC client's outbound ports. Validate on
+// both sides of the process boundary, including standalone helper startup.
+#[cfg(target_os = "linux")]
+#[derive(Clone, Serialize, Deserialize)]
+#[serde(try_from = "Vec<u16>")]
+pub struct GatewayPorts(Vec<u16>);
+
+#[cfg(target_os = "linux")]
+impl Default for GatewayPorts {
+    fn default() -> Self {
+        Self(vec![2189, 5000, 5431, 49000])
+    }
+}
+
+#[cfg(target_os = "linux")]
+impl TryFrom<Vec<u16>> for GatewayPorts {
+    type Error = &'static str;
+
+    fn try_from(mut ports: Vec<u16>) -> std::result::Result<Self, Self::Error> {
+        if ports.len() > 16 || ports.contains(&0) {
+            return Err("IdentGatewayPorts accepts up to 16 nonzero TCP ports");
+        }
+        ports.sort_unstable();
+        ports.dedup();
+        Ok(Self(ports))
+    }
+}
+
+#[cfg(target_os = "linux")]
+impl AsRef<[u16]> for GatewayPorts {
+    fn as_ref(&self) -> &[u16] {
+        &self.0
+    }
+}
+
 pub fn valid_user(user: &str) -> bool {
     (1..=32).contains(&user.len())
         && user

@@ -54,7 +54,7 @@ fn main() -> Result<()> {
 async fn start(options: config::Config) -> Result<()> {
     let mut notices = Vec::<String>::new();
     let service = if options.ident.user.is_some() {
-        match ident::Service::start(options.ident.mode, options.ident.local_port) {
+        match ident::Service::start(&options) {
             Ok(service) => Some(service),
             Err(e) => {
                 notices.push(format!("Ident unavailable · {e:#}"));

@@ -5,6 +5,8 @@ mod worker;
 #[cfg(target_os = "linux")]
 use anyhow::Context;
 use anyhow::{Result, ensure};
+#[cfg(target_os = "linux")]
+pub use protocol::GatewayPorts;
 pub use protocol::Mode;
 use protocol::{Reply, Request};
 use std::{cell::Cell, collections::BTreeMap, net::SocketAddr, rc::Rc, time::Duration};
@@ -213,7 +215,9 @@ fn drive(stream: impl AsyncRead + AsyncWrite + Unpin + Send + 'static) -> (Clien
 
 impl Service {
     // Called from inside the runtime before the Linux application sandbox.
-    pub fn start(mode: Mode, port: u16) -> Result<Self> {
+    pub fn start(config: &crate::config::Config) -> Result<Self> {
+        let mode = config.ident.mode;
+        let port = config.ident.local_port;
         #[cfg(target_os = "linux")]
         {
             use std::{
@@ -226,6 +230,10 @@ impl Service {
             let parent = tokio::net::UnixStream::from_std(parent)?;
             let child = Command::new(helper)
                 .env_clear()
+                .env(
+                    "RUSTIK_IDENT_GATEWAY_PORTS",
+                    serde_json::to_string(config.linux.ident_gateway_ports())?,
+                )
                 .env("RUSTIK_IDENT_PORT", port.to_string())
                 .env(
                     "RUSTIK_IDENT_AUTO",

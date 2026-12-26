@@ -1,8 +1,11 @@
 """Exercise ident over loopback only. Runs both address families on the same port."""
+import json
 import os
 from pathlib import Path
 import shutil
 import socket
+import struct
+import subprocess
 import sys
 import tempfile
 import time
@@ -11,6 +14,44 @@ from terminal import launch, loopback, tls_fixture, type_line
 
 
 PORT = int(os.environ.get("RUSTIK_TEST_IDENT_PORT", "9113"))
+
+
+def linux_worker_status(binary):
+    """Check the actual release process after its sandbox and listener are active."""
+    helper = Path(binary).with_name("rustik-ident")
+    auto = PORT == 113
+    env = dict(RUSTIK_IDENT_PORT=str(PORT), RUSTIK_IDENT_AUTO=str(int(auto)),
+               RUSTIK_IDENT_GATEWAY_PORTS="[5000]")
+    request = dict(id=1, peer="127.0.0.1:6697", user="test", seconds=10,
+                   mode="Auto" if auto else "Direct")
+    body = json.dumps({"Begin": request}).encode()
+    parent, child = socket.socketpair()
+    with parent, child, subprocess.Popen([helper], stdin=child, env=env) as worker:
+        child.close()
+        try:
+            parent.settimeout(5)
+            parent.sendall(struct.pack(">H", len(body)) + body)
+            with parent.makefile("rb") as stream:
+                size, = struct.unpack(">H", stream.read(2))
+                assert size <= 1024
+                reply = json.loads(stream.read(size))
+            assert "listening" in reply["notice"], reply
+            status = Path(f"/proc/{worker.pid}/status").read_text()
+            fields = dict(line.split(":", 1) for line in status.splitlines() if ":" in line)
+            start = int(Path("/proc/sys/net/ipv4/ip_unprivileged_port_start").read_text())
+            for field in ("CapEff", "CapPrm", "CapInh", "CapAmb"):
+                keep = auto and PORT < start and field in ("CapEff", "CapPrm")
+                assert int(fields[field], 16) == (1 << 10 if keep else 0), field
+            assert int(fields["Seccomp"]) == 2 and int(fields["NoNewPrivs"]) == 1
+        finally:
+            parent.close()
+            try:
+                worker.wait(timeout=6)
+            except subprocess.TimeoutExpired:
+                worker.kill()
+                raise
+        assert worker.returncode == 0
+    print(f"PASS helper capabilities, seccomp and no_new_privs on TCP {PORT}")
 
 
 def ident(host, client_port, server_port, expected):
@@ -71,6 +112,8 @@ def welcome_without_ident(term, listener, port):
 
 
 def main(binary):
+    if sys.platform == "linux":
+        linux_worker_status(binary)
     openssl = shutil.which("openssl") or r"C:\Program Files\Git\usr\bin\openssl.exe"
     with tempfile.TemporaryDirectory() as tmp, loopback() as first, loopback() as second, \
             socket.create_server(("::1", 0), family=socket.AF_INET6) as third:

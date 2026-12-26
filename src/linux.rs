@@ -37,6 +37,8 @@ pub struct Policy {
     mode: Mode,
     #[serde(default)]
     extra_ports: Vec<u16>,
+    #[serde(default)]
+    ident_gateway_ports: crate::ident::GatewayPorts,
 }
 
 #[derive(Clone, Default)]
@@ -48,6 +50,10 @@ pub struct State {
 }
 
 impl State {
+    pub fn ident_gateway_ports(&self) -> &crate::ident::GatewayPorts {
+        &self.policy.ident_gateway_ports
+    }
+
     pub fn new(policy: Policy) -> Result<Self> {
         ensure!(
             policy.extra_ports.len() <= 128 && !policy.extra_ports.contains(&0),
@@ -217,7 +223,8 @@ pub fn prepare(
     if version > 0 {
         protect_files(&options, root, ABI::from(version)).context("Applying Landlock policy")?;
         if version >= 12 {
-            kernel::deny_namespaces_and_capabilities().context("Restricting capabilities")?;
+            kernel::restrict_namespaces_and_capabilities(false)
+                .context("Restricting capabilities")?;
         }
     }
     if version < 6 {

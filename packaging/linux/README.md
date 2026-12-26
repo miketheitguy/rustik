@@ -37,9 +37,23 @@ The [CFI exception](cfi.ignore) matches functions containing `min_stack_size`. R
 
 ### Ident
 
-Keep the worker beside the client. When enabled, it handles ident and optional gateway requests through a private control stream. The IRC client retains its restrictions on binding and listening. The worker requires Landlock ABI 6 or newer even in client compatibility mode. Its TCP bind rule allows just the selected port. Auto needs TCP access for gateway HTTP requests.
+Keep the matching worker beside the client. When enabled, it handles ident and optional gateway requests through a private control stream. The IRC client retains its restrictions on binding and listening. The worker requires Landlock ABI 6 or newer even in client compatibility mode. Its TCP bind rule allows just the selected port. Seccomp prevents creating new UNIX sockets, launching threads and performing terminal control operations. The worker can still set sockets to nonblocking mode.
 
 Both address families use TCP 113 in Auto. On systems with privileged low ports, grant `CAP_NET_BIND_SERVICE` only to an administrator-owned, access-controlled installed worker if required. Avoid granting capabilities to the client or a development build. Direct mode also accepts an unprivileged high port if you forward TCP 113 and preserve the IRC server's source address.
+
+At startup the worker clears inheritable and ambient capabilities and strips all permitted and effective capabilities. It retains an existing `CAP_NET_BIND_SERVICE` only for TCP 113 when `/proc/sys/net/ipv4/ip_unprivileged_port_start` confirms that port is privileged. With [Landlock ABI 12](https://docs.kernel.org/userspace-api/landlock.html), a second layer denies acquiring namespaces and using capabilities, with the same narrow binding exception.
+
+Direct denies every outgoing TCP connection. Auto permits UPnP HTTP requests only to the gateway IP on an allowed TCP port. Rustik checks the IP and Landlock enforces the port list. The default ports are 2189, 5000, 5431 and 49000. To narrow the list or support another gateway, set `LinuxSandbox.IdentGatewayPorts` to the gateway's verified description and control ports and restart. For example, a router using only TCP 5000 needs this setting in the Linux profile.
+
+```json
+{
+  "LinuxSandbox": {
+    "IdentGatewayPorts": [5000]
+  }
+}
+```
+
+The list replaces the defaults and accepts up to 16 nonzero ports. An empty list blocks all outbound TCP even in Auto. PCP and NAT-PMP use UDP and remain available. The client's `ExtraPorts` list is independent. Discovery cannot change either policy.
 
 ## Policy
 

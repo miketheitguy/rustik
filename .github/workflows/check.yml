@@ -26,6 +26,7 @@ jobs:
           rustup toolchain install nightly-2026-10-01 --profile minimal --component rust-src
           bash packaging/linux/release.sh
           cargo test --locked --bin rustik -- --ignored --exact linux::tests::strict_policy --nocapture
+          cargo test --locked --bin rustik-ident -- --ignored --exact helper_policy --nocapture
       - name: Build stack-protected Windows releases
         if: runner.os == 'Windows'
         shell: pwsh

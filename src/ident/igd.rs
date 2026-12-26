@@ -160,7 +160,17 @@ impl Endpoint {
         } else {
             request.push_str("\r\n");
         }
-        let mut tcp = TcpStream::connect(self.server).await?;
+        let connection = TcpStream::connect(self.server).await;
+        #[cfg(target_os = "linux")]
+        if let Err(e) = &connection
+            && e.kind() == std::io::ErrorKind::PermissionDenied
+        {
+            bail!(
+                "IGD TCP port {} denied. Check LinuxSandbox.IdentGatewayPorts",
+                self.server.port()
+            );
+        }
+        let mut tcp = connection?;
         tcp.write_all(request.as_bytes()).await?;
         let mut data = Vec::new();
         tcp.take(MAX as u64 + 1).read_to_end(&mut data).await?;
