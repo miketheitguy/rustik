@@ -4,7 +4,7 @@ A Windows-first IRC client written in Rust with a Ratatui interface. Runs in Win
 
 ## Isolated Windows preview
 
-The [Windows MSIX bundle](packaging/windows/README.md) includes native x64 and ARM64 builds with ident and Windows certificate-store support. It uses Win32 app isolation and the `rustik.exe` console alias. It requires Windows 11 24H2 with app silo support and a trusted package signature. Configuration and the server directory live in the package's LocalState folder. The following setup instructions cover the ordinary unpackaged builds.
+The [Windows MSIX bundle](packaging/windows/README.md) includes native x64 and ARM64 builds with ident and Windows certificate-store support. It uses Win32 app isolation and the `rustik.exe` console alias. It requires Windows 11 24H2 with app silo support and a trusted package signature. The packaged client reads `HKCU\Software\rustik` first and falls back to `LocalState\config.json` when the key is absent. Server lists and themes stay in LocalState. The following setup instructions cover the ordinary unpackaged builds.
 
 ## Start chatting
 
@@ -32,9 +32,9 @@ The Linux release script enables LLVM Control-Flow Integrity (CFI) by default on
 
 Configure one profile, then launch `target\release\rustik.exe` on Windows or `target/linux/<target-triple>/release/rustik` on Linux. The Linux script prints the exact path. Rustik takes no command-line arguments.
 
-- **Windows** reads `HKCU\Software\rustik`. Edit a copy of [config.example.reg](config.example.reg) before importing it, or create the values in Registry Editor. If the key is absent, rustik reads `%APPDATA%\rustik\config.json`.
+- **Windows desktop and MSIX** read `HKCU\Software\rustik`. Edit a copy of [config.example.reg](config.example.reg) before importing it, or create the values in Registry Editor. If the key is absent, desktop builds read `%APPDATA%\rustik\config.json` and MSIX builds read `%LOCALAPPDATA%\Packages\<PackageFamilyName>\LocalState\config.json`. Restart Rustik after editing the profile.
 - **Linux** reads `$XDG_CONFIG_HOME/rustik/config.json` or `~/.config/rustik/config.json` by default.
-- **Both** accept an explicit absolute JSON path through the `RUSTIK_CONFIG` environment variable. This takes precedence over all other locations. Rustik reads one profile and stops if it is invalid.
+- **Unpackaged builds** accept an explicit absolute JSON path through the `RUSTIK_CONFIG` environment variable. This takes precedence over all other locations. Rustik reads one profile and stops if it is invalid.
 
 For JSON, copy [config.example.json](config.example.json) to the desired location and replace the example server and nickname. Use UTF-8. For Libera.Chat, a minimal profile is `{"Server":"irc.libera.chat","Nick":"YourNick"}`. Choose your own nickname.
 
@@ -63,7 +63,7 @@ Names can contain 1–48 letters, numbers, underscores or hyphens. Windows devic
 
 ## Settings
 
-The table gives the JSON property names and corresponding registry value types. Use JSON strings for REG_SZ except for the IdentUsers object. Use an array for REG_MULTI_SZ, numbers for ports and timeouts, and booleans for switches. Registry paths must be absolute. Relative paths in JSON resolve from the file's directory.
+The table gives the JSON property names and corresponding registry value types. Use JSON strings for REG_SZ except for the IdentUsers object. Use an array for REG_MULTI_SZ, numbers for ports and timeouts, and booleans for switches. On Windows desktop, registry certificate paths must be absolute. In MSIX, all certificate file paths must be relative to LocalState, including those in the registry. Relative paths in ordinary JSON profiles resolve from the file's directory.
 
 | Name | Registry type | Meaning |
 | --- | --- | --- |

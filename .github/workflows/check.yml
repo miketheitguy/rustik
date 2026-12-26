@@ -50,6 +50,10 @@ jobs:
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           cargo test --locked --features msix
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          cargo test --locked --bin rustik config::registry::native_registry_profile -- --ignored --exact
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          cargo test --locked --features msix --bin rustik config::registry::native_registry_profile -- --ignored --exact
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
           ./packaging/windows/release.ps1 -Architecture arm64
           ./packaging/windows/build.ps1
           python tests/msix.py --desktop

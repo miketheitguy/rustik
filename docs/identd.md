@@ -22,7 +22,7 @@ Add these properties to a UTF-8 profile. This example enables automatic gateway 
 }
 ```
 
-On Windows desktop use the same names in `HKCU\Software\rustik`. The isolated package reads its LocalState profile.
+On Windows desktop and MSIX use the same names in `HKCU\Software\rustik`. If the key is absent, the isolated package reads `LocalState\config.json`.
 
 | Property | Registry type | Behavior |
 | --- | --- | --- |

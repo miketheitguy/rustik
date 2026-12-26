@@ -34,7 +34,7 @@ The [manifest](AppxManifest.xml) sets the [UAP18 isolation attributes](https://l
 
 [The Rust startup guard](../../src/isolation.rs) queries the process token for both [TokenIsAppContainer and TokenIsAppSilo](https://learn.microsoft.com/en-us/windows-hardware/drivers/ddi/ntifs/ne-ntifs-_token_information_class). A false value, an unsupported query or an unexpected result size stops startup before profile resolution. The single Win32 unsafe block is limited to that fixed-size query. Package data comes from Windows.Storage.ApplicationData.Current.LocalFolder. The isolated binary cannot serve as an unpackaged fallback.
 
-Avoid launching from folders containing secrets. Microsoft describes [working-directory access for UWP console aliases](https://learn.microsoft.com/en-us/windows/uwp/launch-resume/console-uwp#uwp-console-app-behavior). Verify effective permissions with the [Application Capability Profiler](https://learn.microsoft.com/en-us/windows/win32/secauthz/app-isolation-capability-profiler) on the target OS. The client ignores the working directory, HKCU profile, home directory server list and RUSTIK_CONFIG for package data.
+Avoid launching from folders containing secrets. Microsoft describes [working-directory access for UWP console aliases](https://learn.microsoft.com/en-us/windows/uwp/launch-resume/console-uwp#uwp-console-app-behavior). Verify effective permissions with the [Application Capability Profiler](https://learn.microsoft.com/en-us/windows/win32/secauthz/app-isolation-capability-profiler) on the target OS. The client ignores the working directory, home directory server list and `RUSTIK_CONFIG` for package data.
 
 ## Sign and verify on a test system
 
@@ -52,11 +52,15 @@ Add-AppxPackage -Path $file
 ./packaging/windows/test-installed.ps1
 ```
 
-The package depends on the matching x64 or ARM64 Microsoft.VCLibs.140.00.UWPDesktop framework. Run the [installed smoke test](test-installed.ps1) in a clean account **before** creating config.json. It resolves the WindowsApps alias and expects a missing profile under the installed family's LocalState. Only the guarded path can produce that diagnostic. An alias disabled in Settings or shadowed by another rustik.exe must be resolved before testing.
+The package depends on the matching x64 or ARM64 Microsoft.VCLibs.140.00.UWPDesktop framework. Run the [installed smoke test](test-installed.ps1) before creating `LocalState\config.json`. With no registry key it checks for the missing JSON file. With a valid registry profile it checks that Rustik reaches the terminal check after validating that profile. The test redirects standard input to prevent an IRC connection. An alias disabled in Settings or shadowed by another rustik.exe must be resolved before testing.
 
 ## Configure and use
 
-After installation, copy the UTF-8 profile template once, edit the nickname and server, and launch from a terminal with `rustik`. No application options are needed.
+Run `rustik` from a terminal. After verifying AppContainer and app-silo activation, Rustik opens `HKEY_CURRENT_USER\Software\rustik` with [value query access](https://learn.microsoft.com/en-us/windows/win32/api/winreg/nf-winreg-regenumvaluew). Edit this key in Registry Editor using the [same names and types as the desktop client](../../README.md#settings). A minimal profile needs two string values, `Server` and `Nick`. For example, set `Server` to `irc.libera.chat` and `Nick` to your nickname. Restart Rustik after editing.
+
+Both Windows builds share the key. The client never creates the key or writes settings. Windows still enforces [AppContainer access checks](https://learn.microsoft.com/en-us/windows/win32/secauthz/appcontainer-isolation). An invalid or inaccessible key stops startup with a registry diagnostic. Rustik never combines registry and JSON settings.
+
+If the key is absent, Rustik reads the UTF-8 profile in LocalState. To use that fallback, copy the template once and edit the server and nickname.
 
 ```powershell
 $family = (Get-AppxPackage -Name Rustik.Client).PackageFamilyName
@@ -66,7 +70,7 @@ $profilePath = Join-Path $state 'config.json'
 [IO.File]::Copy((Resolve-Path config.example.json).Path, $profilePath, $false)
 ```
 
-The settings follow the [ordinary JSON schema](../../README.md). For Libera.Chat use `{"Server":"irc.libera.chat","Nick":"YourNick"}` with your own nickname. The first `/servers` lookup seeds servers.json in LocalState. Put PEM material under LocalState and use relative paths. Protect that directory and keep a backup before uninstalling. The server list and profile are separate from the unpackaged app.
+The settings follow the [ordinary JSON schema](../../README.md). For Libera.Chat use `{"Server":"irc.libera.chat","Nick":"YourNick"}` with your own nickname. The first `/servers` lookup seeds servers.json in LocalState. For either profile source, place PEM material under LocalState and use relative paths in `CaFile`, `ClientCert` and `ClientKey`. Use `ClientCertThumbprint` for certificates in the Windows store. Protect that directory and keep a backup before uninstalling. The server list and JSON fallback are separate from the unpackaged app.
 
 The isolated build stores [editable themes](../../README.md#color-themes) in `LocalState\themes`. Run `/theme path` to locate the folder. At startup rustik creates any missing starter files from the JSON included in the executable. Use `/theme export Harbor Midnight` to make a copy, edit the JSON, then run `/theme reload` and `/theme Midnight`. The same folder holds all user-added themes. No extra package capabilities are needed. Back up any edits before uninstalling.
 

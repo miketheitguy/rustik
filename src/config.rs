@@ -248,8 +248,10 @@ pub fn load() -> Result<Config> {
     );
     #[cfg(all(windows, feature = "msix"))]
     {
-        let path = crate::isolation::state_dir()?.join("config.json");
-        load_file(&path)
+        // Verify the package token before reading either profile. File paths
+        // from both sources remain relative to this package's LocalState.
+        let state = crate::isolation::state_dir()?;
+        registry::load(&state, || load_file(&state.join("config.json")))
     }
     #[cfg(not(all(windows, feature = "msix")))]
     load_unpacked()
@@ -266,12 +268,15 @@ fn load_unpacked() -> Result<Config> {
         return load_file(&file);
     }
     #[cfg(windows)]
-    let root = {
-        if let Some(config) = registry::read().context(r"Reading HKCU\Software\rustik")? {
-            return Ok(config);
-        }
-        PathBuf::from(env::var_os("APPDATA").context("Missing APPDATA")?)
-    };
+    return registry::load(Path::new(""), load_default_json);
+    #[cfg(unix)]
+    load_default_json()
+}
+
+#[cfg(not(all(windows, feature = "msix")))]
+fn load_default_json() -> Result<Config> {
+    #[cfg(windows)]
+    let root = PathBuf::from(env::var_os("APPDATA").context("Missing APPDATA")?);
     #[cfg(unix)]
     let root = env::var_os("XDG_CONFIG_HOME")
         .map(PathBuf::from)
@@ -285,13 +290,13 @@ fn load_unpacked() -> Result<Config> {
     load_file(&root.join("rustik").join("config.json"))
 }
 
-#[cfg(all(windows, not(feature = "msix")))]
+#[cfg(windows)]
 mod registry {
     use super::*;
     use serde_json::{Map, Value};
     use winreg::{
         RegKey,
-        enums::{HKEY_CURRENT_USER, KEY_READ, REG_DWORD, REG_MULTI_SZ, REG_SZ},
+        enums::{HKEY_CURRENT_USER, KEY_QUERY_VALUE, REG_DWORD, REG_MULTI_SZ, REG_SZ},
     };
 
     const NAMES: &[&str] = &[
@@ -318,18 +323,25 @@ mod registry {
         "ClientCertThumbprint",
     ];
 
-    pub(super) fn read() -> Result<Option<Config>> {
-        let key = match RegKey::predef(HKEY_CURRENT_USER)
-            .open_subkey_with_flags(r"Software\rustik", KEY_READ)
-        {
-            Ok(key) => key,
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
-            Err(e) => return Err(e.into()),
-        };
-        from_key(&key).map(Some)
+    pub(super) fn load(base: &Path, fallback: impl FnOnce() -> Result<Config>) -> Result<Config> {
+        load_at(r"Software\rustik", base, fallback)
     }
 
-    fn from_key(key: &RegKey) -> Result<Config> {
+    fn load_at(
+        path: &str,
+        base: &Path,
+        fallback: impl FnOnce() -> Result<Config>,
+    ) -> Result<Config> {
+        let key =
+            match RegKey::predef(HKEY_CURRENT_USER).open_subkey_with_flags(path, KEY_QUERY_VALUE) {
+                Ok(key) => key,
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => return fallback(),
+                Err(e) => return Err(e).with_context(|| format!(r"Opening HKCU\{path}")),
+            };
+        from_key(&key, base).with_context(|| format!(r"Reading HKCU\{path}"))
+    }
+
+    fn from_key(key: &RegKey, base: &Path) -> Result<Config> {
         let mut values = Map::new();
         for entry in key.enum_values() {
             let (name, raw) = entry?;
@@ -387,7 +399,7 @@ mod registry {
             values.insert(field.into(), value);
         }
         let profile: Profile = serde_json::from_value(Value::Object(values))?;
-        profile.validate(Path::new(""))
+        profile.validate(base)
     }
 
     fn decode(bytes: &[u8]) -> Result<String> {
@@ -406,19 +418,29 @@ mod registry {
     #[test]
     #[ignore = "creates a disposable key in the current user's registry"]
     fn native_registry_profile() -> Result<()> {
-        use winreg::enums::{KEY_WRITE, REG_CREATED_NEW_KEY, REG_OPTION_VOLATILE};
+        use winreg::enums::{KEY_SET_VALUE, REG_CREATED_NEW_KEY, REG_OPTION_VOLATILE};
         let parent = RegKey::predef(HKEY_CURRENT_USER);
         let path = format!(r"Software\rustik-test-{}", std::process::id());
-        let (key, disposition) = parent.create_subkey_with_options_flags(
-            &path,
-            REG_OPTION_VOLATILE,
-            KEY_READ | KEY_WRITE,
-        )?;
+        let (key, disposition) =
+            parent.create_subkey_with_options_flags(&path, REG_OPTION_VOLATILE, KEY_SET_VALUE)?;
         ensure!(
             matches!(disposition, REG_CREATED_NEW_KEY),
             "Test registry key already exists"
         );
         let result = (|| -> Result<()> {
+            let base = if cfg!(feature = "msix") {
+                Path::new(r"C:\Test\LocalState")
+            } else {
+                Path::new("")
+            };
+            let json_profile = || json(br#"{"Server":"fallback.test","Nick":"fallback"}"#, base);
+            let read = || load_at(&path, base, json_profile);
+            let fallback = load_at(&format!(r"{path}\absent"), base, json_profile)?;
+            ensure!(
+                fallback.server == "fallback.test",
+                "Missing key did not use JSON"
+            );
+            ensure!(read().is_err(), "An incomplete key must fail");
             key.set_value("IdentEnabled", &1u32)?;
             key.set_value("IdentUser", &"test")?;
             key.set_value("IdentUsers", &r#"{"Libera.Chat":"other"}"#)?;
@@ -431,7 +453,7 @@ mod registry {
             key.set_value("Join", &vec!["#test", "#東京"])?;
             key.set_value("Sasl", &"EXTERNAL")?;
             key.set_value("ClientCertThumbprint", &"ab".repeat(64))?;
-            let c = from_key(&key)?;
+            let c = read()?;
             ensure!(
                 c.ident.user.as_deref() == Some("test")
                     && c.ident.seconds == 15
@@ -452,8 +474,25 @@ mod registry {
                 ),
                 "Wrong identity type"
             );
+            key.set_value("CaFile", &r"tls\root.pem")?;
+            if cfg!(feature = "msix") {
+                ensure!(
+                    read()?.ca_file == Some(base.join(r"tls\root.pem")),
+                    "Wrong LocalState path"
+                );
+                key.set_value("CaFile", &r"..\root.pem")?;
+                ensure!(read().is_err(), "Traversal was accepted");
+            } else {
+                ensure!(read().is_err(), "Relative registry path was accepted");
+            }
+            key.set_value("CaFile", &r"C:\root.pem")?;
+            ensure!(
+                read().is_err() == cfg!(feature = "msix"),
+                "Wrong absolute path policy"
+            );
+            key.delete_value("CaFile")?;
             key.set_value("Port", &"6698")?;
-            ensure!(from_key(&key).is_err(), "Wrong value type was accepted");
+            ensure!(read().is_err(), "Wrong value type was accepted");
             Ok(())
         })();
         drop(key);

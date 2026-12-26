@@ -54,10 +54,11 @@ The harness launches rustik without arguments and supplies a temporary UTF-8 JSO
 
 Build the [Windows MSIX bundle](../packaging/windows/README.md#build) and run `python tests/msix.py` before signing. The test checks that the bundle contains exactly the x64 and ARM64 packages, with matching identities, the full capability set, isolated app declarations and the console alias. It compares both executables to the hardened builds, checks PE security flags and inspects ARM64 instructions for signed returns and branch landing pads. To include the desktop tools, build them with `./packaging/windows/release.ps1` and `./packaging/windows/release.ps1 -Architecture arm64`, then run `python tests/msix.py --desktop`. Native ARM64 runtime tests require an ARM64 machine.
 
-Run these optional checks in PowerShell after building the release binaries and installing pywinpty. The registry test creates a unique volatile test key under HKCU\Software and removes it afterward. The store test runs rustik-cert with the Software KSP, checks the non-exportable key, then tests SASL EXTERNAL by Windows thumbprint, SHA-256 fingerprint and SHA-512 fingerprint. It deletes the newly generated client certificate and private key in a cleanup block. It never enrolls Windows Hello or provisions TPM keys.
+Run these optional checks in PowerShell after building the release binaries and installing pywinpty. The registry test creates a unique volatile test key under HKCU\Software and removes it afterward. Run it with both feature sets to check the query-only reader, JSON fallback and certificate path rules. These tests run outside AppContainer. The [installed alias test](../packaging/windows/README.md#sign-and-verify-on-a-test-system) verifies the active token and profile selection after signing and installation. The store test runs rustik-cert with the Software KSP, checks the non-exportable key, then tests SASL EXTERNAL by Windows thumbprint, SHA-256 fingerprint and SHA-512 fingerprint. It deletes the newly generated client certificate and private key in a cleanup block. It never enrolls Windows Hello or provisions TPM keys.
 
 ```powershell
 cargo test --locked --bin rustik config::registry::native_registry_profile -- --ignored --exact
+cargo test --locked --features msix --bin rustik config::registry::native_registry_profile -- --ignored --exact
 .\tests\windows-store.ps1
 ```
 
