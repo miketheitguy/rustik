@@ -36,8 +36,7 @@ function New-RustikLogo([string]$Path, [int]$Size) {
 
 Push-Location $root
 try {
-    cargo build --release --locked --features msix --bin rustik --target-dir target/msix-build --target x86_64-pc-windows-msvc
-    if ($LASTEXITCODE) { throw 'Cargo build failed' }
+    & "$PSScriptRoot\release.ps1" -Msix
     $binary = "$root\target\msix-build\x86_64-pc-windows-msvc\release\rustik.exe"
     $stage = Join-Path "$root\target\msix" ([guid]::NewGuid().ToString('N'))
     $null = New-Item -ItemType Directory -Path "$stage\Assets"

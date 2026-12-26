@@ -25,6 +25,7 @@ inherits = "dev"
 panic = "unwind"
 
 [features]
+hardened = []
 msix = ["dep:windows"]
 
 [dependencies]

@@ -8,7 +8,16 @@ The [Windows MSIX build](packaging/windows/README.md) uses Win32 app isolation a
 
 ## Start chatting
 
-Build with stable Rust and `cargo build --release --locked`. Windows builds use the MSVC toolchain and Visual Studio C++ Build Tools. Linux builds require a C compiler and standard build tools. Have CMake available for native dependencies.
+On Windows x64, install Visual Studio C++ Build Tools, the Windows SDK and CMake. Build the client and certificate helper from PowerShell with the pinned MSVC nightly and Rust sources.
+
+```powershell
+rustup toolchain install nightly-2026-10-01 --profile minimal --component rust-src
+./packaging/windows/release.ps1
+```
+
+Windows release and MSIX scripts enable `-Z stack-protector=all` for target Rust code, including the rebuilt standard library. The build checks for stack protection and the required MSVC flags. A direct stable `cargo build --release` is a development build without the nightly stack protection.
+
+On Linux, use stable Rust and `cargo build --release --locked` with a C compiler, CMake and standard build tools.
 
 Configure one profile, then launch `target\release\rustik.exe` on Windows or `target/release/rustik` on Linux. Rustik takes no command-line arguments.
 

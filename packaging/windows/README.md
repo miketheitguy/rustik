@@ -4,15 +4,16 @@ This is an experimental x64 build for [Win32 app isolation](https://learn.micros
 
 ## Build
 
-From the repository root in PowerShell on Windows, with stable Rust for x64 MSVC and Python 3 installed, run
+From the repository root in PowerShell on Windows, with rustup for x64 MSVC and Python 3 installed, run
 
 ```powershell
+rustup toolchain install nightly-2026-10-01 --profile minimal --component rust-src
 ./packaging/windows/build.ps1
 ./packaging/windows/build.ps1 -SharedUserCertificates
 python tests/msix.py
 ```
 
-The build uses the Rust `msix` feature, a separate Cargo output directory and the SDK's MakeAppx validator. It stages only the client, manifest and logos. No certificate generator, profile, password, private key or full-trust helper is bundled. Both outputs are **unsigned** and have the same package identity. Choose one per installation.
+The build calls [release.ps1](release.ps1) with the `msix` feature and a separate Cargo output directory. Both variants use the desktop release's stack protection and linker checks. The SDK's MakeAppx validator checks the package. It stages only the client, manifest and logos. No certificate generator, profile, password, private key or full-trust helper is bundled. Both outputs are **unsigned** and have the same package identity. Choose one per installation.
 
 | File under target/msix | Requested capabilities |
 | --- | --- |

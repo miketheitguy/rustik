@@ -20,7 +20,15 @@ jobs:
       - run: cargo fmt --check
       - run: cargo clippy --locked --all-targets -- -D warnings
       - run: cargo test --locked
-      - run: cargo build --locked --release
+      - if: runner.os == 'Linux'
+        run: cargo build --locked --release
+      - name: Build stack-protected Windows releases
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          rustup toolchain install nightly-2026-10-01 --profile minimal --component rust-src
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          ./packaging/windows/release.ps1
       - if: runner.os == 'Windows'
         run: |
           python -m pip install pywinpty==3.1.2

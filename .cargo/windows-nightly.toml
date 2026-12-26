@@ -1,4 +1,4 @@
-# Merge with the stable MSVC flags for the additional nightly build.
+# Windows release builds merge these with the MSVC flags in config.toml.
 [build]
 target = "x86_64-pc-windows-msvc"
 

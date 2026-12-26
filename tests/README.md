@@ -6,8 +6,9 @@ Run these commands from the repository root.
 cargo fmt --check
 cargo clippy --locked --all-targets -- -D warnings
 cargo test --locked
-cargo build --locked --release
 ```
+
+Before running terminal tests, build the release binaries with [the Windows release script](../README.md#start-chatting) or `cargo build --locked --release` on Linux.
 
 ## Native terminal test
 
@@ -91,13 +92,13 @@ Save the unmodified [Modern IRC HTML](https://modern.ircdocs.horse/) as `target/
 
 ### Security checks
 
-Run `cargo deny --locked check advisories`, `cargo clippy --locked --all-targets -- -D warnings` and `cargo test --locked`. For the optional hardening builds use an x64 Visual Studio developer shell with the Windows SDK, the MSVC AddressSanitizer runtime on PATH, and the pinned nightly with rust-src.
+Run `cargo deny --locked check advisories`, `cargo clippy --locked --all-targets -- -D warnings` and `cargo test --locked`. For Windows releases use an x64 Visual Studio developer shell with the Windows SDK and the pinned nightly with rust-src. The optional ASan test also needs the MSVC AddressSanitizer runtime on PATH.
 
 ```powershell
 cargo test-release
-cargo +nightly-2026-10-01 --config .cargo/windows-nightly.toml build --locked --release
+./packaging/windows/release.ps1
 cargo +nightly-2026-10-01 --config .cargo/windows-nightly.toml --config .cargo/asan.toml test --locked --profile asan --target-dir target/asan
 dumpbin /headers /loadconfig target\release\rustik.exe
 ```
 
-Inspect both executable headers for high entropy ASLR, dynamic base, NX compatibility, CET compatibility and populated Guard CF tables. The additional nightly path rebuilds the Rust standard library and requests stack protectors on all functions. EH continuation guard is omitted because the AWS-LC assembly objects lack the required metadata. No linker override suppresses that diagnostic. ASan covers instrumented Rust code and the rebuilt standard library. It does not instrument every native dependency.
+Inspect both executable headers for high entropy ASLR, dynamic base, NX compatibility, CET compatibility and populated Guard CF tables. The Windows release scripts rebuild the Rust standard library and request stack protectors on all functions. The `hardened` feature checks the effective target flags in `build.rs`. PE headers alone cannot establish stack canary coverage. EH continuation guard is omitted because the AWS-LC assembly objects lack the required metadata. No linker override suppresses that diagnostic. ASan covers instrumented Rust code and the rebuilt standard library. Native dependencies use their own compiler settings.
