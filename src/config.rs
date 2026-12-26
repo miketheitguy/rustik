@@ -1,0 +1,402 @@
+//! The registry and JSON describe one complete profile. Never combine profiles.
+use anyhow::{Context, Result, ensure};
+use serde::Deserialize;
+use std::{
+    env, fs,
+    path::{Path, PathBuf},
+};
+
+#[derive(Deserialize, Default)]
+#[serde(rename_all = "UPPERCASE")]
+enum Sasl {
+    #[default]
+    None,
+    Plain,
+    External,
+}
+
+fn default_port() -> u16 {
+    6697
+}
+fn default_name() -> String {
+    "rustik".into()
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "PascalCase")]
+struct Profile {
+    server: String,
+    nick: String,
+    #[serde(default = "default_port")]
+    port: u16,
+    #[serde(default = "default_name")]
+    user: String,
+    #[serde(default = "default_name")]
+    real_name: String,
+    #[serde(default)]
+    join: Vec<String>,
+    ca_file: Option<PathBuf>,
+    #[serde(default)]
+    use_server_password: bool,
+    #[serde(default)]
+    sasl: Sasl,
+    sasl_account: Option<String>,
+    sasl_authzid: Option<String>,
+    client_cert: Option<PathBuf>,
+    client_key: Option<PathBuf>,
+    client_cert_thumbprint: Option<String>,
+}
+
+pub enum Identity {
+    Pem {
+        cert: PathBuf,
+        key: PathBuf,
+    },
+    #[cfg(windows)]
+    Windows(Vec<u8>),
+}
+
+pub enum Authentication {
+    None,
+    Plain(String),
+    External { identity: Identity, authzid: String },
+}
+
+pub struct Config {
+    pub server: String,
+    pub nick: String,
+    pub port: u16,
+    pub user: String,
+    pub real_name: String,
+    pub join: Vec<String>,
+    pub ca_file: Option<PathBuf>,
+    pub use_server_password: bool,
+    pub auth: Authentication,
+}
+
+#[cfg(any(windows, test))]
+fn thumbprint(value: &str) -> Result<Vec<u8>> {
+    // MMC may include directional marks and spaces in a copied thumbprint.
+    let hex: String = value
+        .chars()
+        .filter(|c| !c.is_ascii_whitespace() && !matches!(c, ':' | '-' | '\u{200e}' | '\u{200f}'))
+        .collect();
+    ensure!(
+        matches!(hex.len(), 40 | 64) && hex.bytes().all(|c| c.is_ascii_hexdigit()),
+        "ClientCertThumbprint must be exactly 40 or 64 hexadecimal digits"
+    );
+    (0..hex.len())
+        .step_by(2)
+        .map(|i| u8::from_str_radix(&hex[i..i + 2], 16).context("Invalid certificate thumbprint"))
+        .collect()
+}
+
+impl Profile {
+    fn validate(self, base: &Path) -> Result<Config> {
+        ensure!(
+            !self.server.trim().is_empty()
+                && !self.server.contains(['\0', '\r', '\n'])
+                && self.port != 0,
+            "Invalid Server or Port"
+        );
+        for field in [&self.nick, &self.user, &self.real_name] {
+            ensure!(
+                !field.is_empty() && !field.contains(['\0', '\r', '\n']),
+                "Invalid Nick, User or RealName"
+            );
+        }
+        let path = |p: PathBuf| -> Result<PathBuf> {
+            ensure!(!p.as_os_str().is_empty(), "Empty certificate path");
+            ensure!(
+                p.is_absolute() || !base.as_os_str().is_empty(),
+                "Registry certificate paths must be absolute"
+            );
+            Ok(base.join(p))
+        };
+        let identity = match (
+            self.client_cert,
+            self.client_key,
+            self.client_cert_thumbprint,
+        ) {
+            (None, None, None) => None,
+            (Some(cert), Some(key), None) => Some(Identity::Pem {
+                cert: path(cert)?,
+                key: path(key)?,
+            }),
+            #[cfg(windows)]
+            (None, None, Some(value)) => Some(Identity::Windows(thumbprint(&value)?)),
+            #[cfg(not(windows))]
+            (None, None, Some(_)) => anyhow::bail!("ClientCertThumbprint requires Windows"),
+            _ => anyhow::bail!("Choose ClientCertThumbprint or both ClientCert and ClientKey"),
+        };
+        let auth = match (self.sasl, self.sasl_account, self.sasl_authzid, identity) {
+            (Sasl::None, None, None, None) => Authentication::None,
+            (Sasl::Plain, Some(account), None, None)
+                if !account.is_empty() && !account.contains('\0') =>
+            {
+                Authentication::Plain(account)
+            }
+            (Sasl::External, None, authzid, Some(identity)) => {
+                let authzid = authzid.unwrap_or_default();
+                ensure!(!authzid.contains('\0'), "Invalid SaslAuthzid");
+                Authentication::External { identity, authzid }
+            }
+            _ => anyhow::bail!(
+                "PLAIN requires SaslAccount only. EXTERNAL requires a certificate and accepts optional SaslAuthzid. NONE takes no credentials."
+            ),
+        };
+        Ok(Config {
+            server: self.server,
+            nick: self.nick,
+            port: self.port,
+            user: self.user,
+            real_name: self.real_name,
+            join: self.join,
+            ca_file: self.ca_file.map(path).transpose()?,
+            use_server_password: self.use_server_password,
+            auth,
+        })
+    }
+}
+
+fn json(data: &[u8], base: &Path) -> Result<Config> {
+    let text = std::str::from_utf8(data).context("Config must be UTF-8")?;
+    let profile: Profile = serde_json::from_str(text.trim_start_matches('\u{feff}'))?;
+    profile.validate(base)
+}
+
+fn load_file(path: &Path) -> Result<Config> {
+    let data = fs::read(path)
+        .with_context(|| format!("Cannot read {}. See config.example.json", path.display()))?;
+    json(&data, path.parent().context("Expected a config file")?)
+        .with_context(|| format!("Invalid {}", path.display()))
+}
+
+pub fn load() -> Result<Config> {
+    ensure!(
+        env::args_os().len() == 1,
+        "rustik takes no command-line arguments. Use the registry or config.json."
+    );
+    if let Some(file) = env::var_os("RUSTIK_CONFIG") {
+        let file = PathBuf::from(file);
+        ensure!(
+            file.is_absolute(),
+            "RUSTIK_CONFIG requires an absolute path"
+        );
+        return load_file(&file);
+    }
+    #[cfg(windows)]
+    let root = {
+        if let Some(config) = registry::read().context(r"Reading HKCU\Software\rustik")? {
+            return Ok(config);
+        }
+        PathBuf::from(env::var_os("APPDATA").context("Missing APPDATA")?)
+    };
+    #[cfg(unix)]
+    let root = env::var_os("XDG_CONFIG_HOME")
+        .map(PathBuf::from)
+        .filter(|p| p.is_absolute())
+        .or_else(|| env::var_os("HOME").map(|s| PathBuf::from(s).join(".config")))
+        .context("Missing HOME")?;
+    ensure!(
+        root.is_absolute(),
+        "Configuration directory must be absolute"
+    );
+    load_file(&root.join("rustik").join("config.json"))
+}
+
+#[cfg(windows)]
+mod registry {
+    use super::*;
+    use serde_json::{Map, Value};
+    use winreg::{
+        RegKey,
+        enums::{HKEY_CURRENT_USER, KEY_READ, REG_DWORD, REG_MULTI_SZ, REG_SZ},
+    };
+
+    const NAMES: &[&str] = &[
+        "Server",
+        "Port",
+        "Nick",
+        "User",
+        "RealName",
+        "Join",
+        "CaFile",
+        "UseServerPassword",
+        "Sasl",
+        "SaslAccount",
+        "SaslAuthzid",
+        "ClientCert",
+        "ClientKey",
+        "ClientCertThumbprint",
+    ];
+
+    pub(super) fn read() -> Result<Option<Config>> {
+        let key = match RegKey::predef(HKEY_CURRENT_USER)
+            .open_subkey_with_flags(r"Software\rustik", KEY_READ)
+        {
+            Ok(key) => key,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+            Err(e) => return Err(e.into()),
+        };
+        from_key(&key).map(Some)
+    }
+
+    fn from_key(key: &RegKey) -> Result<Config> {
+        let mut values = Map::new();
+        for entry in key.enum_values() {
+            let (name, raw) = entry?;
+            if name.is_empty() {
+                continue;
+            }
+            let field = *NAMES
+                .iter()
+                .find(|n| n.eq_ignore_ascii_case(&name))
+                .with_context(|| format!("Unknown registry setting {name}"))?;
+            let value = match (field, raw.vtype) {
+                ("Port" | "UseServerPassword", REG_DWORD) => {
+                    let n =
+                        u32::from_le_bytes(raw.bytes.as_ref().try_into().context("Invalid DWORD")?);
+                    if field == "Port" {
+                        Value::from(n)
+                    } else {
+                        ensure!(n <= 1, "UseServerPassword must be 0 or 1");
+                        Value::Bool(n == 1)
+                    }
+                }
+                ("Join", REG_MULTI_SZ) => {
+                    let s = decode(&raw.bytes)?;
+                    if s.is_empty() {
+                        Value::Array(vec![])
+                    } else {
+                        Value::from(s.split('\0').collect::<Vec<_>>())
+                    }
+                }
+                (_, REG_SZ) if !matches!(field, "Join" | "Port" | "UseServerPassword") => {
+                    let s = decode(&raw.bytes)?;
+                    ensure!(!s.contains('\0'), "Unexpected NUL in {field}");
+                    Value::String(s)
+                }
+                _ => anyhow::bail!("Incorrect registry type for {field}"),
+            };
+            values.insert(field.into(), value);
+        }
+        let profile: Profile = serde_json::from_value(Value::Object(values))?;
+        profile.validate(Path::new(""))
+    }
+
+    fn decode(bytes: &[u8]) -> Result<String> {
+        ensure!(bytes.len().is_multiple_of(2), "Malformed registry string");
+        let units = bytes
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .map(|b| u16::from_le_bytes(*b))
+            .collect::<Vec<_>>();
+        Ok(String::from_utf16(&units)?
+            .trim_end_matches('\0')
+            .to_owned())
+    }
+
+    #[test]
+    #[ignore = "creates a disposable key in the current user's registry"]
+    fn native_registry_profile() -> Result<()> {
+        use winreg::enums::{KEY_WRITE, REG_CREATED_NEW_KEY, REG_OPTION_VOLATILE};
+        let parent = RegKey::predef(HKEY_CURRENT_USER);
+        let path = format!(r"Software\rustik-test-{}", std::process::id());
+        let (key, disposition) = parent.create_subkey_with_options_flags(
+            &path,
+            REG_OPTION_VOLATILE,
+            KEY_READ | KEY_WRITE,
+        )?;
+        ensure!(
+            matches!(disposition, REG_CREATED_NEW_KEY),
+            "Test registry key already exists"
+        );
+        let result = (|| -> Result<()> {
+            key.set_value("Server", &"localhost")?;
+            key.set_value("Port", &6698u32)?;
+            key.set_value("Nick", &"Snow🌐")?;
+            key.set_value("Join", &vec!["#test", "#東京"])?;
+            key.set_value("Sasl", &"EXTERNAL")?;
+            key.set_value("ClientCertThumbprint", &"ab".repeat(20))?;
+            let c = from_key(&key)?;
+            ensure!(
+                c.port == 6698 && c.nick == "Snow🌐" && c.join == ["#test", "#東京"],
+                "Registry profile mismatch"
+            );
+            ensure!(
+                matches!(
+                    c.auth,
+                    Authentication::External {
+                        identity: Identity::Windows(_),
+                        ..
+                    }
+                ),
+                "Wrong identity type"
+            );
+            key.set_value("Port", &"6698")?;
+            ensure!(from_key(&key).is_err(), "Wrong value type was accepted");
+            Ok(())
+        })();
+        drop(key);
+        parent.delete_subkey(path)?;
+        result
+    }
+}
+
+#[cfg(test)]
+pub fn test_profile(text: &str) -> Config {
+    json(text.as_bytes(), Path::new("base")).unwrap()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    fn parse(text: &str) -> Result<Config> {
+        json(text.as_bytes(), Path::new("base"))
+    }
+
+    #[test]
+    fn example_config_is_valid() {
+        let c = parse(include_str!("../config.example.json")).unwrap();
+        assert_eq!(c.join, ["#lobby"]);
+        assert_eq!(c.port, 6697);
+        assert_eq!(c.nick, "YourNick");
+    }
+    #[test]
+    fn defaults_and_unicode() {
+        let c = parse(r##"{"Server":"example.test","Nick":"あ","Join":["#🌐"]}"##).unwrap();
+        assert_eq!(c.nick, "あ");
+        assert_eq!(c.join, ["#🌐"]);
+        assert_eq!(c.port, 6697);
+        assert!(matches!(c.auth, Authentication::None));
+        assert!(json(&[0xff], Path::new("")).is_err());
+    }
+    #[test]
+    fn thumbprints_are_exact() {
+        assert_eq!(
+            thumbprint(&format!("\u{200e}{}", "ab: CD ".repeat(10))).unwrap(),
+            [171, 205].repeat(10)
+        );
+        assert_eq!(thumbprint(&"Fe".repeat(32)).unwrap(), vec![254; 32]);
+        for bad in ["", "FF", "ab cd", &"g0".repeat(20)] {
+            assert!(thumbprint(bad).is_err());
+        }
+    }
+    #[test]
+    fn invalid_and_mixed_profiles_fail_closed() {
+        for extra in [
+            r#""Port":0"#,
+            r#""Port":90000"#,
+            r#""Unknown":true"#,
+            r#""Sasl":"PLAIN""#,
+            r#""Sasl":"EXTERNAL""#,
+            r#""ClientCert":"cert""#,
+            r#""Sasl":"EXTERNAL","ClientCert":"c","ClientKey":"k","ClientCertThumbprint":"ab""#,
+            r#""Sasl":"PLAIN","SaslAccount":"n","ClientCert":"c","ClientKey":"k""#,
+        ] {
+            assert!(parse(&format!(r#"{{"Server":"s","Nick":"n",{extra}}}"#)).is_err());
+        }
+    }
+}

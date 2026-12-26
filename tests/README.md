@@ -28,6 +28,17 @@ On Linux use Python 3.11 or newer with its standard library.
 python3 tests/terminal.py target/release/rustik
 ```
 
+The harness launches rustik without arguments and supplies a temporary UTF-8 JSON profile through `RUSTIK_CONFIG`. It leaves normal profiles untouched.
+
+## Windows native checks
+
+Run these optional checks in PowerShell after building the release binaries and installing pywinpty. The registry test creates a unique volatile test key under HKCU\Software and removes it afterward. The store test runs rustik-cert with the Software KSP, checks the non-exportable key, then tests SASL EXTERNAL by Windows thumbprint and SHA-256 fingerprint. It deletes the newly generated client certificate and private key in a cleanup block. It never enrolls Windows Hello or provisions TPM keys.
+
+```powershell
+cargo test --locked --bin rustik config::registry::native_registry_profile -- --ignored --exact
+.\tests\windows-store.ps1
+```
+
 ## Interoperability fixtures
 
 The four JSON files are UTF-8 conversions of the `tests` arrays in the corresponding YAML files from [ircdocs/parser-tests at 6b417e6](https://github.com/ircdocs/parser-tests/tree/6b417e666de20ba677b14e0189213b3706009df6/tests). Daniel Oaks and contributors released these fixtures under [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/). Upstream credits include grawity, Mozilla and Sadie. Conversion used Python's PyYAML safe loader and JSON encoder with Unicode preserved. No download is required to run the tests.

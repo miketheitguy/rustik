@@ -1,5 +1,7 @@
 """Exercise the real binary over a native PTY and a loopback IRC connection."""
 import base64
+import hashlib
+import json
 import os
 import queue
 from pathlib import Path
@@ -71,7 +73,9 @@ def irc_session(server, terminal):
         expect("CAP REQ :multi-prefix server-time sasl")
         send(":s CAP * ACK :multi-prefix server-time sasl")
         if server.context.verify_mode == ssl.CERT_REQUIRED:
-            assert server.getpeercert()["subject"][0][0] == ("commonName", "Tester")
+            assert server.getpeercert()["subject"][0][0] in (
+                ("commonName", "Tester"), ("commonName", "rustik IRC client")
+            )
             expect("AUTHENTICATE EXTERNAL")
             send("AUTHENTICATE +")
             expect("AUTHENTICATE +")
@@ -137,12 +141,18 @@ def run(binary, cert, context, version, group=None, identity=None):
         listener.bind(("127.0.0.1", 0))
         listener.settimeout(8)
         listener.listen()
-        args = [binary, "127.0.0.1", "Tester", "--ca-file", str(cert), "--port",
-                str(listener.getsockname()[1]), "--join", "#lab"]
-        if identity:
-            args.extend(["--sasl-external", "--client-cert", str(identity[0]), "--client-key", str(identity[1])])
+        args = [binary]
+        profile = dict(Server="127.0.0.1", Nick="Tester", Port=listener.getsockname()[1],
+                       CaFile=str(cert), Join=["#lab"])
+        if isinstance(identity, str):
+            profile.update(Sasl="EXTERNAL", ClientCertThumbprint=identity)
+        elif identity:
+            profile.update(Sasl="EXTERNAL", ClientCert=str(identity[0]), ClientKey=str(identity[1]))
         else:
-            args.extend(["--sasl", "Tester"])
+            profile.update(Sasl="PLAIN", SaslAccount="Tester")
+        config = cert.parent / "config.json"
+        config.write_text(json.dumps(profile), encoding="utf-8")
+        os.environ["RUSTIK_CONFIG"] = str(config)
         if os.name == "nt":
             return windows_test(listener, args, context, version, group)
         master, slave = pty.openpty()
@@ -206,6 +216,16 @@ def main(binary):
         mtls.maximum_version = ssl.TLSVersion.TLSv1_2
         run(binary, cert, mtls, "TLSv1.2", identity=(client, secret))
         print("SASL EXTERNAL passed with a verified client certificate")
+        if os.name == "nt" and "RUSTIK_TEST_PUBLIC_CERT" in os.environ:
+            der = base64.b64decode(os.environ["RUSTIK_TEST_PUBLIC_CERT"], validate=True)
+            mtls = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+            mtls.load_cert_chain(cert, key)
+            mtls.verify_mode = ssl.CERT_REQUIRED
+            mtls.load_verify_locations(cadata=ssl.DER_cert_to_PEM_cert(der))
+            run(binary, cert, mtls, "TLSv1.3", identity=hashlib.sha1(der).hexdigest())
+            mtls.maximum_version = ssl.TLSVersion.TLSv1_2
+            run(binary, cert, mtls, "TLSv1.2", identity=hashlib.sha256(der).hexdigest())
+            print("SASL EXTERNAL passed with both Windows store thumbprint formats")
 
 
 if __name__ == "__main__":

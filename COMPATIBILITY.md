@@ -42,6 +42,7 @@ Certificate verification uses the [provider defaults](https://docs.rs/rustls-web
 ## Remaining verification and gaps
 
 - Confirm behavior against multiple real server implementations, real SASL accounts and a legacy server behind TLS. The native end-to-end tests use local TLS servers with temporary certificates and synthetic credentials. Automated SASL currently covers PLAIN and EXTERNAL during registration.
+- Windows EXTERNAL has been tested with the Software KSP and a non-exportable P-256 key. Verify the Passport and Platform provider paths on an enrolled Windows Hello device and a TPM-equipped device before relying on them.
 - Expand specialized handling for numeric reply sequences, list modes, interleaving during NAMES, safe-channel lifecycle and network-specific extensions. The client displays many responses in protocol form. It does not maintain a complete local replica of every access list or enforce every advertised limit.
 - Verify the complete command and feature matrix with network operators and restricted accounts. Generic command forwarding cannot establish successful execution. The linked IRCv3 extension catalog is broader than the Modern IRC client document.
 - Exercise standalone xterm and additional Windows terminal versions, fonts, input methods, paste behavior and resizing. A pseudo-terminal with xterm settings verifies emitted bytes and keyboard interaction, not an emulator's pixel rendering.

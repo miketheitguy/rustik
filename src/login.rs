@@ -1,52 +1,13 @@
+use crate::config::{Authentication, Config};
 use crate::wire::{Message, validate};
 use anyhow::{Context, Result, bail, ensure};
 use base64::{Engine, engine::general_purpose::STANDARD};
-use clap::Parser;
 use std::{
     collections::{BTreeMap, BTreeSet},
     env,
 };
 
-#[derive(Parser)]
-#[command(version, about)]
-pub struct Options {
-    /// Server hostname or IP address
-    pub server: String,
-    /// Nickname to register
-    pub nick: String,
-    /// TLS port (TLS 1.3 preferred, TLS 1.2 minimum)
-    #[arg(short, long, default_value_t = 6697)]
-    pub port: u16,
-    /// Use this PEM trust bundle instead of the public WebPKI roots
-    #[arg(long)]
-    pub ca_file: Option<std::path::PathBuf>,
-    /// IRC username
-    #[arg(short, long, default_value = "rustik")]
-    user: String,
-    /// Real name sent in USER
-    #[arg(long, default_value = "rustik")]
-    realname: String,
-    /// Join after welcome (repeat or separate channels with commas)
-    #[arg(short, long, value_delimiter = ',')]
-    pub join: Vec<String>,
-    /// Send PASS from RUSTIK_SERVER_PASSWORD over TLS
-    #[arg(long)]
-    password: bool,
-    /// Require SASL PLAIN with this account and RUSTIK_SASL_PASSWORD over TLS
-    #[arg(long, value_name = "ACCOUNT")]
-    sasl: Option<String>,
-    /// Require certificate-based SASL EXTERNAL, optionally with an authorization identity
-    #[arg(long,conflicts_with="sasl",requires_all=["client_cert","client_key"],num_args=0..=1,require_equals=true,default_missing_value="",value_name="AUTHZID")]
-    sasl_external: Option<String>,
-    /// PEM client certificate chain, leaf first
-    #[arg(long, requires = "sasl_external")]
-    pub client_cert: Option<std::path::PathBuf>,
-    /// Matching unencrypted PEM private key
-    #[arg(long, requires = "sasl_external")]
-    pub client_key: Option<std::path::PathBuf>,
-}
-
-impl Options {
+impl Config {
     pub fn registration(&self) -> Result<(Login, Vec<String>)> {
         for s in [&self.nick, &self.user] {
             ensure!(
@@ -62,26 +23,29 @@ impl Options {
             validate(&format!("JOIN {channel}"))?;
         }
         let mut lines = vec!["CAP LS 302".to_string()];
-        if self.password {
+        if self.use_server_password {
             let secret =
                 env::var("RUSTIK_SERVER_PASSWORD").context("Set RUSTIK_SERVER_PASSWORD")?;
             ensure!(!secret.is_empty(), "Empty server password");
             lines.push(format!("PASS :{secret}"));
         }
         lines.push(format!("NICK {}", self.nick));
-        lines.push(format!("USER {} 0 * :{}", self.user, self.realname));
+        lines.push(format!("USER {} 0 * :{}", self.user, self.real_name));
         for line in &lines {
             validate(line)?;
         }
         let mut login = Login::default();
-        if let Some(account) = &self.sasl {
+        if let Authentication::Plain(account) = &self.auth {
             let secret = env::var("RUSTIK_SASL_PASSWORD").context("Set RUSTIK_SASL_PASSWORD")?;
             ensure!(
                 !account.is_empty() && !secret.is_empty(),
                 "Empty SASL credentials"
             );
             login.auth = Auth::Waiting(Mechanism::Plain(account.clone(), secret));
-        } else if let Some(identity) = &self.sasl_external {
+        } else if let Authentication::External {
+            authzid: identity, ..
+        } = &self.auth
+        {
             login.auth = Auth::Waiting(Mechanism::External(identity.clone()));
         }
         Ok((login, lines))
@@ -379,19 +343,7 @@ mod tests {
 
     #[test]
     fn external_requires_identity_files_and_never_downgrades() {
-        assert!(Options::try_parse_from(["rustik", "host", "n", "--sasl-external"]).is_err());
-        let args = [
-            "rustik",
-            "host",
-            "n",
-            "--sasl-external",
-            "--client-cert",
-            "c.pem",
-            "--client-key",
-            "k.pem",
-        ];
-        assert!(Options::try_parse_from(args.into_iter().chain(["--sasl", "a"])).is_err());
-        let mut login = Options::parse_from(args).registration().unwrap().0;
+        let mut login = crate::config::test_profile(r#"{"Server":"host","Nick":"n","Sasl":"EXTERNAL","ClientCert":"c.pem","ClientKey":"k.pem"}"#).registration().unwrap().0;
         assert!(receive(&mut login, "CAP * LS :sasl=PLAIN").is_err());
         assert_eq!(
             receive(&mut login, "CAP * LS :sasl=EXTERNAL,PLAIN").unwrap(),

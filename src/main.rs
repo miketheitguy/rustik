@@ -1,5 +1,6 @@
 mod chat;
 mod commands;
+mod config;
 mod features;
 mod login;
 mod style;
@@ -13,8 +14,8 @@ mod wire;
 
 use anyhow::{Context, Result, bail, ensure};
 use chat::Chat;
-use clap::Parser;
-use login::Options;
+
+use config::Config;
 use std::{
     io::{self, IsTerminal},
     time::Duration,
@@ -30,7 +31,7 @@ use {crossterm::event::EventStream, futures_util::StreamExt};
 
 #[tokio::main(flavor = "current_thread")]
 async fn main() -> Result<()> {
-    let options = Options::parse();
+    let options = config::load()?;
     let (login, lines) = options.registration()?;
     ensure!(
         io::stdin().is_terminal() && io::stdout().is_terminal(),
@@ -63,7 +64,7 @@ async fn send(stream: &mut (impl AsyncWrite + Unpin), lines: Vec<String>) -> Res
 
 async fn run(
     mut stream: impl AsyncRead + AsyncWrite + Unpin,
-    options: &Options,
+    options: &Config,
     chat: &mut Chat,
     lines: Vec<String>,
     transport: &str,
@@ -154,7 +155,7 @@ mod tests {
     use super::*;
     #[tokio::test]
     async fn registration_is_crlf_framed_and_injection_is_atomic() {
-        let options = Options::parse_from(["rustik", "localhost", "bob"]);
+        let options = config::test_profile(r#"{"Server":"localhost","Nick":"bob"}"#);
         assert_eq!(options.port, 6697);
         let (_, lines) = options.registration().unwrap();
         let mut buffer = vec![];
@@ -170,9 +171,5 @@ mod tests {
                 .is_err()
         );
         assert!(buffer.is_empty());
-        assert!(
-            Options::try_parse_from(["rustik", "host", "nick", "--plain", "--sasl", "user"])
-                .is_err()
-        );
     }
 }

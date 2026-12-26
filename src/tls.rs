@@ -1,4 +1,5 @@
 //! Server-authenticated TLS with mandatory client support for hybrid key exchange.
+use crate::config::{Authentication, Config, Identity};
 use anyhow::{Context, Result, ensure};
 use std::{path::Path, sync::Arc, time::Duration};
 use tokio::{net::TcpStream, time::timeout};
@@ -13,7 +14,44 @@ use tokio_rustls::{
     },
 };
 
-fn config(ca_file: Option<&Path>, identity: Option<(&Path, &Path)>) -> Result<ClientConfig> {
+#[cfg(windows)]
+fn windows_identity(hash: &[u8]) -> Result<rustls_cng::config::CngCredentials> {
+    use rustls_cng::{
+        config::CngCredentials,
+        store::{CertStore, CertStoreType},
+    };
+    let store =
+        CertStore::open(CertStoreType::CurrentUser, "MY").context("Opening CurrentUser\\My")?;
+    let found = match hash.len() {
+        20 => store.find_by_sha1(hash),
+        32 => store.find_by_sha256(hash),
+        _ => anyhow::bail!("Invalid thumbprint length"),
+    }
+    .context("Searching CurrentUser\\My")?;
+    ensure!(
+        found.len() == 1,
+        "Expected one certificate in CurrentUser\\My for ClientCertThumbprint, found {}",
+        found.len()
+    );
+    let leaf = &found[0];
+    let chain = leaf
+        .as_chain_der()
+        .context("Building Windows client certificate chain")?;
+    ensure!(
+        chain.first().is_some_and(|der| der == leaf.as_der()),
+        "Missing selected certificate in chain"
+    );
+    // The KSP can prompt for user presence (Windows Hello or a hardware key).
+    let key = leaf
+        .acquire_key(false)
+        .context("Acquiring the selected certificate's CNG private key")?;
+    Ok(CngCredentials {
+        key,
+        chain: chain.into_iter().map(Into::into).collect(),
+    })
+}
+
+fn config(ca_file: Option<&Path>, identity: Option<&Identity>) -> Result<ClientConfig> {
     let roots = if let Some(path) = ca_file {
         let mut store = RootCertStore::empty();
         for cert in CertificateDer::pem_file_iter(path).context("Opening CA certificate bundle")? {
@@ -41,28 +79,37 @@ fn config(ca_file: Option<&Path>, identity: Option<(&Path, &Path)>) -> Result<Cl
     let builder = ClientConfig::builder_with_provider(Arc::new(provider))
         .with_protocol_versions(&[&version::TLS13, &version::TLS12])?
         .with_root_certificates(roots);
-    if let Some((cert, key)) = identity {
-        let chain = CertificateDer::pem_file_iter(cert)
-            .context("Opening client certificate chain")?
-            .collect::<Result<Vec<_>, _>>()
-            .context("Reading client certificate chain")?;
-        ensure!(!chain.is_empty(), "Missing client certificate");
-        let key = PrivateKeyDer::from_pem_file(key).context("Reading PEM client private key")?;
-        builder
-            .with_client_auth_cert(chain, key)
-            .context("Invalid client certificate or mismatched key")
-    } else {
-        Ok(builder.with_no_client_auth())
+    match identity {
+        #[cfg(windows)]
+        Some(Identity::Windows(hash)) => {
+            use rustls_cng::config::WithClientCngCredentials;
+            builder
+                .with_client_cng_credentials(windows_identity(hash)?)
+                .context("Setting up Windows TLS client certificate")
+        }
+        Some(Identity::Pem { cert, key }) => {
+            let chain = CertificateDer::pem_file_iter(cert)
+                .context("Opening client certificate chain")?
+                .collect::<Result<Vec<_>, _>>()
+                .context("Reading client certificate chain")?;
+            ensure!(!chain.is_empty(), "Missing client certificate");
+            let key =
+                PrivateKeyDer::from_pem_file(key).context("Reading PEM client private key")?;
+            builder
+                .with_client_auth_cert(chain, key)
+                .context("Invalid client certificate or mismatched key")
+        }
+        None => Ok(builder.with_no_client_auth()),
     }
 }
 
-pub async fn connect(options: &crate::login::Options) -> Result<(TlsStream<TcpStream>, String)> {
+pub async fn connect(options: &Config) -> Result<(TlsStream<TcpStream>, String)> {
     let host = options.server.as_str();
     let port = options.port;
-    let identity = options
-        .client_cert
-        .as_deref()
-        .zip(options.client_key.as_deref());
+    let identity = match &options.auth {
+        Authentication::External { identity, .. } => Some(identity),
+        _ => None,
+    };
     let name = ServerName::try_from(host.to_owned())?;
     let connector = TlsConnector::from(Arc::new(config(options.ca_file.as_deref(), identity)?));
     let limit = Duration::from_secs(20);

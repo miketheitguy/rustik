@@ -4,3 +4,5 @@
 *.p12
 *.pfx
 .env
+config.json
+config.reg
