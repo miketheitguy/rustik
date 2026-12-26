@@ -15,6 +15,18 @@ use tokio_rustls::{
 };
 
 #[cfg(windows)]
+pub fn windows_leaf(hash: &[u8]) -> Result<Vec<u8>> {
+    use rustls_cng::store::{CertStore, CertStoreType};
+    let store = CertStore::open(CertStoreType::CurrentUser, "MY")?;
+    let certs = store.find_by_sha1(hash)?;
+    ensure!(
+        certs.len() == 1,
+        "Expected one matching Windows certificate"
+    );
+    Ok(certs[0].as_der().to_vec())
+}
+
+#[cfg(windows)]
 fn windows_identity(hash: &[u8]) -> Result<rustls_cng::config::CngCredentials> {
     use aws_lc_rs::digest::{SHA512, digest};
     use rustls_cng::{
@@ -87,6 +99,12 @@ fn config(ca_file: Option<&Path>, identity: Option<&Identity>) -> Result<ClientC
         .with_protocol_versions(&[&version::TLS13, &version::TLS12])?
         .with_root_certificates(roots);
     match identity {
+        #[cfg(target_os = "linux")]
+        Some(Identity::Ready(key)) => Ok(builder.with_client_cert_resolver(Arc::new(
+            tokio_rustls::rustls::sign::SingleCertAndKey::from(key.clone()),
+        ))),
+        #[cfg(target_os = "linux")]
+        Some(Identity::Managed(_)) => anyhow::bail!("Unresolved client certificate"),
         #[cfg(windows)]
         Some(Identity::Windows(hash)) => {
             use rustls_cng::config::WithClientCngCredentials;

@@ -3,6 +3,7 @@ use anyhow::{Context, Result, ensure};
 
 const RESERVED: &[&str] = &[
     "CONFIG",
+    "CERT",
     "SET",
     "UNSET",
     "CONNECT",

@@ -52,7 +52,7 @@ Use `/config` to see the startup profile's location and editable fields. `/confi
 | `/set IdentUser jun`, then `/set IdentEnabled on` | Configure the alias before enabling ident. |
 | `/set IdentUsers {"Libera.Chat":"work"}` | Replace the JSON object of per-network or per-URL aliases. |
 | `/set IdentLocalPort 113`, `/set IdentGatewayMode Auto`, `/set IdentTimeoutSeconds 30` | Configure ident. Both IPv4 and IPv6 need port 113 in Auto mode. |
-| `/set Thumbprint <hex>` | Select Windows SASL EXTERNAL with a Personal store certificate. Paste 40, 64 or 128 hex digits. `ClientCertThumbprint` also works. |
+| `/set Thumbprint <hex>` | Select SASL EXTERNAL by SHA-256 or SHA-512 fingerprint. Windows also accepts 40-digit Personal store thumbprints. |
 | `/set SaslAuthzid jun` | Choose an optional EXTERNAL authorization identity. |
 | `/set Sasl PLAIN jun`, `/set Sasl NONE` | Select a PLAIN account or disable SASL. Switching methods clears incompatible identity settings. |
 | `/set UseServerPassword on` | Enable PASS using the configured password source. |
@@ -103,11 +103,51 @@ The table gives the JSON property names and corresponding registry value types. 
 | UseServerPassword | REG_DWORD | Set to 1 to send PASS from `RUSTIK_SERVER_PASSWORD`. Default 0 |
 | Sasl | REG_SZ | NONE (default), PLAIN or EXTERNAL |
 | SaslAccount | REG_SZ | PLAIN account. Set the password in `RUSTIK_SASL_PASSWORD` |
-| ClientCertThumbprint | REG_SZ | Windows EXTERNAL identity in the user's Personal store |
+| ClientCertThumbprint | REG_SZ | Fingerprint in the Windows Personal store or Linux certificate catalogue |
+| ClientCertProvider | Linux JSON | Optional PEM or PKCS11 filter for fingerprint lookup |
+| ClientCertUri, ClientKeyUri | Linux JSON | Paired PKCS#11 selectors for the public certificate and signing key |
 | ClientCert, ClientKey | REG_SZ | Alternative EXTERNAL identity using a PEM chain with leaf first and an unencrypted PEM key |
 | SaslAuthzid | REG_SZ | Optional EXTERNAL authorization identity, empty by default |
 
 The configured profile requires verified TLS, prefers TLS 1.3 and accepts TLS 1.2 with ECDHE. The header shows the negotiated version and key exchange group. PLAIN and EXTERNAL stop login on failure. Omit fields for unused mechanisms. Keep passwords out of configuration files and private keys outside the repository.
+
+## Certificate commands
+
+The IRC client manages certificates directly. Commands work offline and edit the startup profile. Existing IRC sessions keep their current credentials until Rustik restarts.
+
+| Command | Result |
+| --- | --- |
+| `/cert providers`, `/cert list` | Show configured providers and the numbered startup catalogue |
+| `/cert show 1` | Display the public certificate’s SHA-256 and SHA-512 fingerprints |
+| `/cert create`, then `/cert create Libera CREATE` | Generate a one-year self-signed P-256 client certificate and unencrypted PEM key under a new name |
+| `/cert select Libera` or `/cert select 1` | Save the identity and enable SASL EXTERNAL |
+| `/cert fingerprint` | Display the saved selection’s SHA-512 fingerprint |
+| `/cert clear` | Disable EXTERNAL and leave the certificate and key intact |
+
+Numbers are local to the catalogue. Use the displayed fingerprint to verify an identity before selecting it. Creation never replaces files or changes your account. On Linux the client creates a private `certificates/<name>/` folder next to the JSON profile with `certificate.pem` and `private-key.pem`. Windows uses the profile directory, `%APPDATA%\rustik` for a desktop registry profile, or LocalState for MSIX. Keep backups of the key private. For a non-exportable key, use an existing token or Windows Personal store identity.
+
+While already identified to [Libera.Chat](https://libera.chat/guides/certfp), use `/msg NickServ HELP CERT` and register the **public SHA-512 fingerprint** shown by `/cert show`. Verify registration before switching away from your working login. Never send a private key or PIN. Restart and check the SASL result with F2. Only the configured TLS host and port receive the identity.
+
+## Linux client certificates
+
+For a managed PEM identity, `/cert select` stores `Sasl` as `EXTERNAL`, `ClientCertProvider` as `PEM`, and the SHA-512 digest of the leaf certificate DER in `ClientCertThumbprint`. Existing `ClientCert` and `ClientKey` paths still work for external files and chains. Choose one method per profile. Restart after adding files or inserting a token.
+
+For PKCS#11, set `RUSTIK_PKCS11_MODULE` to the absolute path of a trusted, installed module. Examples include [tpm2-pkcs11](https://github.com/tpm2-software/tpm2-pkcs11) for TPM 2.0 and [YKCS11](https://developers.yubico.com/yubico-piv-tool/YKCS11/) for YubiKey PIV. Provision the token with its vendor tools first. Rustik loads one module inside the client before sandboxing. It needs a public X.509 certificate and one P-256 or P-384 signing key with the same object ID and support for CKM_ECDSA. Device-specific middleware may require additional access. See [Linux isolation](packaging/linux/README.md#certificate-access).
+
+Use `/cert list` and `/cert select <number>` to pin the certificate by SHA-512. Alternatively, specify a pair of [PKCS#11 URIs](https://www.rfc-editor.org/rfc/rfc7512.html) in the JSON profile. For example, a token named Rustik with binary ID 01 can use the following profile.
+
+```json
+{
+  "Server": "irc.libera.chat",
+  "Nick": "YourNick",
+  "Sasl": "EXTERNAL",
+  "ClientCertProvider": "PKCS11",
+  "ClientCertUri": "pkcs11:token=Rustik;id=%01;type=cert",
+  "ClientKeyUri": "pkcs11:token=Rustik;id=%01;type=private"
+}
+```
+
+Each URI requires `token` or `serial`, `object` or `id`, and the matching `type`. Percent-encode spaces and binary IDs. Queries, PINs and module paths in URIs are rejected. An optional thumbprint further restricts the match. Missing or ambiguous identities fail closed. A token that requires login needs a protected authentication path or `RUSTIK_PKCS11_PIN_FILE` pointing to a private, user-owned, single-line file. Store that file outside Rustik’s writable directories.
 
 ## Windows client certificates
 
@@ -186,6 +226,7 @@ The first directory lookup copies [servers.json](servers.json) to `~/.rustik/ser
 | `/join !!room`, `/creator !ABCDEroom` | Request creation of an RFC 2811 safe channel or look up its creator |
 | `/silence +*!*@host` | Request server-side filtering where SILENCE is advertised |
 | `/config [name]`, `/set name value`, `/unset name` | [Inspect and edit the saved startup profile](#editing-settings-in-rustik) |
+| `/cert`, `/cert list`, `/cert select <id>` | [Manage SASL EXTERNAL certificates](#certificate-commands) |
 | `/theme`, `/theme Dusk` | List themes or switch for the current session |
 | `/theme path`, `/theme reload` | Show the theme folder or reread its files |
 | `/theme validate Dusk` | Check the saved theme and its contrast without applying it |

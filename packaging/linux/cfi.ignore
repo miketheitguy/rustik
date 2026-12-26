@@ -1,3 +1,8 @@
 # glibc resolves __pthread_get_minstack from a DSO via dlsym.
 [cfi]
 fun:*min_stack_size*
+# PKCS#11 function pointers come from an external module's C_GetFunctionList.
+fun:*cryptoki*context*
+fun:*cryptoki*session*
+fun:*cryptoki_sys*GetFunctionList*
+fun:*cryptoki_sys*GetInterface*

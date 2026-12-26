@@ -1,6 +1,7 @@
 //! Restrict the process before starting Tokio, DNS workers or terminal threads.
 mod filter;
 mod kernel;
+pub use kernel::user_id;
 mod secret;
 #[cfg(test)]
 mod tests;
@@ -43,6 +44,8 @@ pub struct Policy {
 
 #[derive(Clone, Default)]
 pub struct State {
+    pub cert_dir: Option<std::path::PathBuf>,
+    pub token_store: Option<std::path::PathBuf>,
     policy: Policy,
     ports: BTreeSet<u16>,
     pub server: Option<Password>,
@@ -88,6 +91,20 @@ fn protect_files(options: &Config, root: &Path, abi: ABI) -> Result<()> {
     // use create_new. Existing files never need to be truncated in place.
     let writable = Fs::ReadFile | Fs::ReadDir | Fs::WriteFile | Fs::MakeReg | Fs::RemoveFile;
     rules = rules.add_rule(PathBeneath::new(PathFd::new(root)?, writable))?;
+    if let Some(dir) = &options.linux.token_store {
+        rules = rules.add_rule(PathBeneath::new(
+            PathFd::new(dir)?,
+            Fs::ReadFile | Fs::ReadDir,
+        ))?;
+    }
+    if let Some(dir) = &options.linux.cert_dir {
+        // No directory enumeration, read, unlink, rename or truncate rights.
+        // Generated files are created read-only through a write-only new handle.
+        rules = rules.add_rule(PathBeneath::new(
+            PathFd::new(dir)?,
+            Fs::WriteFile | Fs::MakeDir | Fs::MakeReg,
+        ))?;
+    }
     for path in [
         "/etc/hosts",
         "/etc/resolv.conf",

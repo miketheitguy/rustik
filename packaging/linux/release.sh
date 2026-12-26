@@ -35,6 +35,9 @@ export RUSTFLAGS="$RUSTFLAGS -C link-arg=-Wl,-z,now,-z,relro,-z,noexecstack,-z,s
 # A loader must also honor the ELF property. Never mark incompatible libraries by force.
 if [[ "$cfi" == 1 ]]; then
     RUSTFLAGS="$RUSTFLAGS -Z unstable-options -C linker-features=+lld -C linker-plugin-lto -Z sanitizer=cfi"
+    # Cargo hashes the flag string but cannot detect edits to the ignorelist.
+    cfi_hash=$(sha256sum packaging/linux/cfi.ignore)
+    RUSTFLAGS="$RUSTFLAGS -C metadata=${cfi_hash%% *}"
     # Preserve spaces in the absolute ignorelist path across dependency builds.
     export CARGO_ENCODED_RUSTFLAGS="${RUSTFLAGS// /$'\x1f'}"$'\x1f-Z\x1f'"sanitizer-ignorelist=$PWD/packaging/linux/cfi.ignore"
     unset RUSTFLAGS

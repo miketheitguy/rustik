@@ -22,6 +22,7 @@ enum Source {
 }
 
 pub struct Editor {
+    certs: crate::cert::Catalog,
     source: Source,
     base: PathBuf,
     values: Values,
@@ -45,7 +46,6 @@ const FIELDS: &[&str] = &[
     "Sasl",
     "SaslAccount",
     "SaslAuthzid",
-    #[cfg(windows)]
     "ClientCertThumbprint",
 ];
 
@@ -53,7 +53,6 @@ fn field(name: &str) -> Result<&'static str> {
     let name = match name.to_ascii_lowercase().as_str() {
         "username" => "User",
         "nickname" => "Nick",
-        #[cfg(windows)]
         "thumbprint" => "ClientCertThumbprint",
         _ => name,
     };
@@ -72,6 +71,9 @@ fn clear_auth(values: &mut Values) {
         "ClientCert",
         "ClientKey",
         "ClientCertThumbprint",
+        "ClientCertProvider",
+        "ClientCertUri",
+        "ClientKeyUri",
     ] {
         values.remove(key);
     }
@@ -129,7 +131,6 @@ fn change(values: &mut Values, name: &str, input: &str) -> Result<()> {
                     values.insert("Sasl".into(), "PLAIN".into());
                     values.insert("SaslAccount".into(), arg.into());
                 }
-                #[cfg(windows)]
                 "EXTERNAL" if !arg.is_empty() => change(values, "ClientCertThumbprint", arg)?,
                 _ => bail!(
                     "Use /set Sasl NONE or /set Sasl PLAIN account. Never enter passwords here"
@@ -137,7 +138,6 @@ fn change(values: &mut Values, name: &str, input: &str) -> Result<()> {
             }
             return Ok(());
         }
-        #[cfg(windows)]
         "ClientCertThumbprint" => {
             let bytes = super::thumbprint(input)?;
             let authzid = values.remove("SaslAuthzid");
@@ -158,6 +158,7 @@ impl Editor {
     #[cfg(windows)]
     pub(super) fn registry(path: &str, base: &Path, values: Values) -> Self {
         Self {
+            certs: Default::default(),
             source: Source::Registry(path.into()),
             base: base.into(),
             values,
@@ -166,6 +167,7 @@ impl Editor {
 
     pub(crate) fn file(path: &Path, data: &str) -> Result<Self> {
         Ok(Self {
+            certs: Default::default(),
             source: Source::File {
                 path: path.into(),
                 #[cfg(target_os = "linux")]
@@ -181,12 +183,46 @@ impl Editor {
         validate(&self.values, &self.base)
     }
 
+    pub fn prepare_certificates(
+        &mut self,
+        config: &mut Config,
+        notices: &mut Vec<String>,
+    ) -> Result<()> {
+        self.certs = crate::cert::Catalog::open(&self.base, config, notices)?;
+        Ok(())
+    }
+
     pub fn command(&mut self, op: &str, args: &str, themes: &mut Themes) -> Result<Vec<String>> {
         ensure!(
             !args.chars().any(char::is_control),
             "Control characters are not allowed"
         );
         let args = args.trim();
+        if op == "CERT" {
+            use crate::cert::Edit;
+            match self.certs.command(args, &self.values, &self.base)? {
+                Edit::Info(rows) => return Ok(rows),
+                Edit::Clear => {
+                    ensure!(
+                        self.values.get("Sasl").and_then(Value::as_str) == Some("EXTERNAL"),
+                        "No EXTERNAL selection"
+                    );
+                    return self.command("UNSET", "Sasl", themes);
+                }
+                Edit::Select(fields) => {
+                    let mut next = self.values.clone();
+                    clear_auth(&mut next);
+                    next.insert("Sasl".into(), "EXTERNAL".into());
+                    next.extend(fields);
+                    validate(&next, &self.base)?.validate_registration()?;
+                    if next != self.values {
+                        self.save(&next)?;
+                        self.values = next;
+                    }
+                    return Ok(vec!["Saved SASL EXTERNAL · restart Rustik to apply".into()]);
+                }
+            }
+        }
         if args.is_empty() && op != "UNSET" {
             let source = match &self.source {
                 #[cfg(windows)]
@@ -201,7 +237,6 @@ impl Editor {
             rows.push(
                 "/set Sasl PLAIN account · /set Sasl NONE · never type passwords here".into(),
             );
-            #[cfg(windows)]
             rows.push("/set Thumbprint hex selects SASL EXTERNAL".into());
             return Ok(rows);
         }
@@ -231,6 +266,16 @@ impl Editor {
             _ => bail!("Use /config name, /set name value or /unset name"),
         }
         let candidate = validate(&next, &self.base)?;
+        #[cfg(target_os = "linux")]
+        if op == "SET"
+            && matches!(name, "Sasl" | "ClientCertThumbprint")
+            && let super::Authentication::External {
+                identity: super::Identity::Managed(selection),
+                ..
+            } = &candidate.auth
+        {
+            self.certs.check(selection)?;
+        }
         candidate.validate_registration()?;
         let theme = (name == "Theme")
             .then(|| themes.lookup(&candidate.theme).cloned())

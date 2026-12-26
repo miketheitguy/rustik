@@ -1,3 +1,4 @@
+mod cert;
 mod chat;
 mod commands;
 mod config;
@@ -51,8 +52,9 @@ fn main() -> Result<()> {
         .block_on(start(options, editor))
 }
 
-async fn start(options: config::Config, editor: config::Editor) -> Result<()> {
+async fn start(mut options: config::Config, mut editor: config::Editor) -> Result<()> {
     let mut notices = Vec::<String>::new();
+    editor.prepare_certificates(&mut options, &mut notices)?;
     let service = if options.ident.user.is_some() {
         match ident::Service::start(&options) {
             Ok(service) => Some(service),

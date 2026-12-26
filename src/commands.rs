@@ -17,6 +17,7 @@ const HELP: &str = "Join with /join #room   ·   Chat with /msg nick text or /qu
 /connect [network | URL | host [port]]   /disconnect [reason]   /reconnect   /clear [-all]
 /theme [name | path | reload | validate name | export name [copy]]
 /config [setting]   /set setting value   /unset setting   (saved profile)
+/cert [providers | list | show id | create | select id | fingerprint | clear]
 /servers [filter]   /servers show name   /servers add name URL   /servers remove name
 /ignore [nick or mask]   /unignore mask   /alias [name /command $1 $*]   /unalias name
 /op /deop /voice /devoice [#room] nick...   /ban /unban [#room] [nick or mask...]
@@ -70,7 +71,7 @@ impl Chat {
         if let Some(command) = line.strip_prefix('/') {
             let (name, args) = split(command);
             match name.to_ascii_uppercase().as_str() {
-                op @ ("SET" | "UNSET" | "CONFIG") => {
+                op @ ("SET" | "UNSET" | "CONFIG" | "CERT") => {
                     return Ok(Action::Settings(op.into(), args.into()));
                 }
                 "THEME" => return Ok(Action::Theme(args.into())),
@@ -652,7 +653,7 @@ mod tests {
     #[test]
     fn profile_edits_are_local_and_reserved() {
         let mut c = chat();
-        for op in ["set", "config", "unset"] {
+        for op in ["set", "config", "unset", "cert"] {
             for ready in [true, false] {
                 c.login.ready = ready;
                 assert_eq!(

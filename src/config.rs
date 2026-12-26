@@ -64,6 +64,12 @@ struct Profile {
     client_cert: Option<PathBuf>,
     client_key: Option<PathBuf>,
     client_cert_thumbprint: Option<String>,
+    #[cfg(target_os = "linux")]
+    client_cert_provider: Option<String>,
+    #[cfg(target_os = "linux")]
+    client_cert_uri: Option<String>,
+    #[cfg(target_os = "linux")]
+    client_key_uri: Option<String>,
 }
 
 #[derive(Clone)]
@@ -74,6 +80,10 @@ pub enum Identity {
     },
     #[cfg(windows)]
     Windows(Vec<u8>),
+    #[cfg(target_os = "linux")]
+    Managed(Box<crate::cert::Selection>),
+    #[cfg(target_os = "linux")]
+    Ready(std::sync::Arc<tokio_rustls::rustls::sign::CertifiedKey>),
 }
 
 #[derive(Clone)]
@@ -101,8 +111,7 @@ pub struct Config {
     pub auth: Authentication,
 }
 
-#[cfg(any(windows, test))]
-fn thumbprint(value: &str) -> Result<Vec<u8>> {
+pub(crate) fn thumbprint(value: &str) -> Result<Vec<u8>> {
     // MMC may include directional marks and spaces in a copied thumbprint.
     let hex: String = value
         .chars()
@@ -147,20 +156,35 @@ impl Profile {
             );
             Ok(base.join(p))
         };
+        #[cfg(target_os = "linux")]
+        let selection = crate::cert::Selection::parse(
+            self.client_cert_provider,
+            self.client_cert_uri,
+            self.client_key_uri,
+            self.client_cert_thumbprint.as_deref(),
+        )?;
+        #[cfg(target_os = "linux")]
+        let managed = selection.map(Box::new).map(Identity::Managed);
+        #[cfg(windows)]
+        let managed: Option<Identity> = None;
+        ensure!(
+            managed.is_none() || (self.client_cert.is_none() && self.client_key.is_none()),
+            "Choose a managed certificate or PEM paths"
+        );
         let identity = match (
             self.client_cert,
             self.client_key,
             self.client_cert_thumbprint,
         ) {
-            (None, None, None) => None,
+            (None, None, None) => managed,
             (Some(cert), Some(key), None) => Some(Identity::Pem {
                 cert: path(cert)?,
                 key: path(key)?,
             }),
             #[cfg(windows)]
             (None, None, Some(value)) => Some(Identity::Windows(thumbprint(&value)?)),
-            #[cfg(not(windows))]
-            (None, None, Some(_)) => anyhow::bail!("ClientCertThumbprint requires Windows"),
+            #[cfg(target_os = "linux")]
+            (None, None, Some(_)) => managed,
             _ => anyhow::bail!("Choose ClientCertThumbprint or both ClientCert and ClientKey"),
         };
         let auth = match (self.sasl, self.sasl_account, self.sasl_authzid, identity) {

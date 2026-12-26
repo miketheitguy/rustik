@@ -23,6 +23,14 @@ GLIBC_TUNABLES=glibc.mem.tagging=3:glibc.cpu.aarch64_gcs=2 target/linux/aarch64-
 
 Unsupported tunables may be ignored. The displayed MTE status reports the thread's tag fault mode. It cannot attest to coverage of individual allocations.
 
+### Certificate access
+
+The [certificate manager](../../README.md#linux-client-certificates) runs in the client. Only load PKCS#11 libraries you trust with the full application and its secrets. The module initializes and opens the selected key before Landlock and seccomp take effect. Rustls signs using the retained session under the sandbox and verifies each returned signature against the selected public certificate. Device prompts can block the client. A provider that needs to reopen a device, load plugins or start threads later can fail under isolation.
+
+The managed certificate directory is next to the JSON profile. Keep it private (0700) and dedicated to Rustik. Startup reads the public catalogue and loads the selected managed key. Landlock permits directory and file creation and writes there for `/cert create`. The client creates files with mode 0400 and exclusive creation. No read, enumeration, removal or truncation rights are added for that directory. Keep it separate from the writable theme and server tree.
+
+For file-backed PKCS#11 modules that reopen token files during signing, optionally set `RUSTIK_PKCS11_STORE` to an absolute, user-owned private directory containing only that token store. The selected PKCS#11 profile grants Landlock read and directory listing access to that tree. The provider still needs its own configuration pointing to the same store. Keep PIN files elsewhere with mode 0600 or 0400.
+
 ### LLVM Control-Flow Integrity
 
 The release script enables CFI by default on GNU/Linux x86-64 and ARM64. A failed CFI build stops the release. To explicitly build the GNU ld fallback in a separate directory, run
@@ -33,7 +41,9 @@ CARGO_TARGET_DIR="$PWD/target/linux-bfd" RUSTIK_CFI=0 bash packaging/linux/relea
 
 [LLVM CFI](https://doc.rust-lang.org/unstable-book/compiler-flags/sanitizer.html#controlflowintegrity) checks indirect call targets against the expected function type. A failed check terminates the process. CFI builds use Rust's bundled LLD and linker-plugin LTO for Rust code, including the rebuilt standard library. Native AWS-LC code is outside this CFI coverage. The pinned LLD lacks GNU ld's memory-seal property. Runtime MDWE and mseal still apply.
 
-The [CFI exception](cfi.ignore) matches functions containing `min_stack_size`. Rust's Unix thread setup resolves glibc's private `__pthread_get_minstack` dynamically. Without the exception, CFI terminated the client when it started its first terminal worker. Recheck this exception and run the [CFI, terminal and protocol tests](../../tests/README.md) whenever the toolchain or glibc changes. The release script builds a separate CFI probe under `release/examples`. Distribute the client and, for [optional ident](../../docs/identd.md), the matching `rustik-ident` worker from the same release directory. Exclude the probe.
+The [CFI exceptions](cfi.ignore) cover Rust's dynamic lookup of glibc's private `__pthread_get_minstack`, the cryptoki context and session wrappers and the two cryptoki-sys provider entry points. Vendor function tables come from independently compiled shared libraries outside Rust's CFI type metadata. The matching functions lack indirect-call checking even when used with a trusted provider. The release flags include a digest of the exception list to force recompilation after changes. Recheck these exceptions with the [CFI, SoftHSM and terminal tests](../../tests/README.md) after updating Rust, cryptoki or glibc.
+
+The release script builds a separate CFI probe under `release/examples`. Distribute the client and, for [optional ident](../../docs/identd.md), the matching `rustik-ident` worker from the same release directory. Exclude the probe.
 
 ### Ident
 
