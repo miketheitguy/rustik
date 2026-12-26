@@ -1,0 +1,339 @@
+//! A local directory. No service is contacted to browse or change the list.
+use anyhow::{Context, Result, bail, ensure};
+use std::{
+    collections::BTreeMap,
+    fs,
+    io::Write,
+    net::Ipv6Addr,
+    path::{Path, PathBuf},
+};
+use tokio_rustls::rustls::pki_types::ServerName;
+
+const BUNDLED: &str = include_str!("../servers.json");
+
+#[derive(Debug, PartialEq, Eq)]
+pub struct Endpoint {
+    pub host: String,
+    pub port: u16,
+    pub tls: bool,
+    pub channel: Option<String>,
+}
+
+impl Endpoint {
+    pub fn parse(url: &str) -> Result<Self> {
+        let (scheme, address) = url
+            .split_once("://")
+            .context("Use ircs://host[:port] or irc://host[:port]")?;
+        let tls = match scheme.to_ascii_lowercase().as_str() {
+            "ircs" => true,
+            "irc" => false,
+            _ => bail!("Expected ircs:// or irc://"),
+        };
+        ensure!(
+            !address.contains(['?', '@', '\\']) && !address.contains(char::is_whitespace),
+            "Invalid IRC URL or embedded credentials"
+        );
+        let (authority, path) = address.split_once('/').unwrap_or((address, ""));
+        let (host, port) = if let Some(ip) = authority.strip_prefix('[') {
+            let (ip, tail) = ip.split_once(']').context("Missing ] in IPv6 address")?;
+            ip.parse::<Ipv6Addr>()?;
+            (
+                ip,
+                if tail.is_empty() {
+                    None
+                } else {
+                    Some(tail.strip_prefix(':').context("Invalid IPv6 URL")?)
+                },
+            )
+        } else {
+            match authority.split_once(':') {
+                Some((host, port)) => (host, Some(port)),
+                None => (authority, None),
+            }
+        };
+        ServerName::try_from(host).context("Invalid IRC server hostname")?;
+        let port = match port {
+            None if tls => 6697,
+            None => 6667,
+            Some(p) => p
+                .parse::<u16>()
+                .ok()
+                .filter(|&n| n > 0 && !p.starts_with('+'))
+                .context("Invalid IRC port")?,
+        };
+        let channel = if path.is_empty() {
+            None
+        } else {
+            Some(decode_channel(path)?)
+        };
+        Ok(Self {
+            host: host.into(),
+            port,
+            tls,
+            channel,
+        })
+    }
+}
+
+fn decode_channel(path: &str) -> Result<String> {
+    let mut bytes = path.bytes();
+    let mut decoded = vec![];
+    while let Some(b) = bytes.next() {
+        if b == b'%' {
+            let mut hex = || {
+                bytes
+                    .next()
+                    .and_then(|b| char::from(b).to_digit(16))
+                    .context("Invalid URL escape")
+            };
+            decoded.push((hex()? * 16 + hex()?) as u8);
+        } else {
+            decoded.push(b);
+        }
+    }
+    let mut name = String::from_utf8(decoded).context("IRC channel must be UTF-8")?;
+    ensure!(
+        !name.contains(['/', ',', ':'])
+            && !name.contains(char::is_whitespace)
+            && !name.contains(char::is_control),
+        "Invalid channel in IRC URL"
+    );
+    if !name.starts_with(['#', '&', '+', '!']) {
+        name.insert(0, '#');
+    }
+    ensure!(
+        name.len() > 1 && name.len() <= 505,
+        "Invalid channel length"
+    );
+    Ok(name)
+}
+
+#[derive(Debug)]
+pub struct Directory {
+    path: PathBuf,
+    networks: BTreeMap<String, Vec<String>>,
+}
+
+fn valid_name(name: &str) -> Result<()> {
+    ensure!(
+        !name.is_empty()
+            && !name.contains(char::is_whitespace)
+            && !name.contains(char::is_control)
+            && !name.contains(['/', ':', '@']),
+        "Use a single word for the network name"
+    );
+    Ok(())
+}
+
+impl Directory {
+    pub fn open() -> Result<Self> {
+        let home = std::env::home_dir()
+            .filter(|p| p.is_absolute())
+            .context("Missing home directory")?;
+        let path = home.join(".rustik").join("servers.json");
+        Self::load(&path).with_context(|| format!("Reading {}", path.display()))
+    }
+
+    fn load(path: &Path) -> Result<Self> {
+        if !path.try_exists()? {
+            fs::create_dir_all(path.parent().context("Missing directory")?)?;
+            fs::File::create_new(path)?.write_all(BUNDLED.as_bytes())?;
+        }
+        let data = fs::read_to_string(path)?;
+        let mut networks: BTreeMap<String, Vec<String>> =
+            serde_json::from_str(data.trim_start_matches('\u{feff}'))?;
+        let mut keys = std::collections::BTreeSet::new();
+        for (name, urls) in &mut networks {
+            valid_name(name)?;
+            ensure!(keys.insert(name.to_lowercase()), "Duplicate network {name}");
+            ensure!(!urls.is_empty(), "No servers for {name}");
+            for url in urls.iter() {
+                Endpoint::parse(url).with_context(|| format!("Invalid server for {name}"))?;
+            }
+            prefer_tls(urls);
+        }
+        Ok(Self {
+            path: path.into(),
+            networks,
+        })
+    }
+
+    fn key(&self, name: &str) -> Option<&str> {
+        let query = name.to_lowercase();
+        self.networks
+            .keys()
+            .find(|k| k.to_lowercase() == query)
+            .or_else(|| {
+                self.networks
+                    .keys()
+                    .find(|k| query == "libera" && k.eq_ignore_ascii_case("Libera.Chat"))
+            })
+            .map(String::as_str)
+    }
+
+    pub fn lookup(&self, name: &str) -> Result<Option<Endpoint>> {
+        self.key(name)
+            .map(|key| Endpoint::parse(&self.networks[key][0]))
+            .transpose()
+    }
+
+    fn save(&self) -> Result<()> {
+        let tmp = self
+            .path
+            .with_extension(format!("{}.tmp", std::process::id()));
+        let mut file = fs::File::create_new(&tmp)?;
+        let result = (|| -> Result<()> {
+            serde_json::to_writer_pretty(&mut file, &self.networks)?;
+            writeln!(file)?;
+            file.sync_all()?;
+            drop(file);
+            fs::rename(&tmp, &self.path)?;
+            Ok(())
+        })();
+        if result.is_err() {
+            let _ = fs::remove_file(tmp);
+        }
+        result
+    }
+
+    pub fn command(mut self, args: &str) -> Result<Vec<String>> {
+        let mut words = args.split_whitespace();
+        let op = words.next().unwrap_or_default();
+        let name = words.next().unwrap_or_default();
+        match op.to_ascii_uppercase().as_str() {
+            "ADD" => {
+                let url = words
+                    .next()
+                    .context("Use /servers add name ircs://host:port")?;
+                ensure!(words.next().is_none(), "Use /servers add name URL");
+                valid_name(name)?;
+                Endpoint::parse(url)?;
+                let key = self.key(name).unwrap_or(name).to_owned();
+                let urls = self.networks.entry(key).or_default();
+                ensure!(!urls.iter().any(|u| u == url), "Server already listed");
+                urls.push(url.into());
+                prefer_tls(urls);
+                self.save()?;
+                Ok(vec![format!("Added {name} · {url}")])
+            }
+            "REMOVE" => {
+                ensure!(
+                    !name.is_empty() && words.next().is_none(),
+                    "Use /servers remove name"
+                );
+                let key = self.key(name).context("Unknown network")?.to_owned();
+                self.networks.remove(&key);
+                self.save()?;
+                Ok(vec![format!("Removed network {key}")])
+            }
+            "SHOW" => {
+                ensure!(
+                    !name.is_empty() && words.next().is_none(),
+                    "Use /servers show name"
+                );
+                let key = self.key(name).context("Unknown network")?;
+                Ok(self.networks[key]
+                    .iter()
+                    .map(|url| format!("{key} · {url}"))
+                    .collect())
+            }
+            _ => {
+                let filter = args.to_lowercase();
+                let mut rows = vec![];
+                for (name, urls) in &self.networks {
+                    if name.to_lowercase().contains(&filter)
+                        || urls.iter().any(|url| url.to_lowercase().contains(&filter))
+                    {
+                        rows.push(format!("{name} · {}", urls[0]));
+                    }
+                }
+                rows.push(format!(
+                    "{} networks · /servers show name · /connect name",
+                    rows.len()
+                ));
+                Ok(rows)
+            }
+        }
+    }
+}
+
+fn prefer_tls(urls: &mut [String]) {
+    urls.sort_by_key(|url| !url.to_ascii_lowercase().starts_with("ircs://"));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn urls_validate_authority_utf8_and_one_channel() {
+        let e = Endpoint::parse("IRCS://[::1]:7001/%23caf%C3%A9").unwrap();
+        assert_eq!(
+            e,
+            Endpoint {
+                host: "::1".into(),
+                port: 7001,
+                tls: true,
+                channel: Some("#café".into())
+            }
+        );
+        assert_eq!(Endpoint::parse("ircs://example.org/").unwrap().port, 6697);
+        assert_eq!(Endpoint::parse("irc://example.org").unwrap().port, 6667);
+        for s in [
+            "https://host",
+            "ircs://user:pass@host",
+            "ircs://:22",
+            "irc://host:0",
+            "irc://host:65536",
+            "ircs://host/a/b",
+            "ircs://host/%ff",
+            "ircs://host/%0d%0aQUIT",
+            "ircs://host/%23a,%23b",
+            "irc://host?pass=p",
+            "ircs://[::1]bad",
+        ] {
+            assert!(Endpoint::parse(s).is_err(), "{s}");
+        }
+    }
+
+    #[test]
+    fn seeds_libera_once_and_prefers_tls_even_after_user_edits() {
+        let path = std::env::temp_dir().join(format!(
+            "rustik-servers-{}-{}.json",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let directory = Directory::load(&path).unwrap();
+        for name in ["Libera.Chat", "libera", "LIBERA.CHAT"] {
+            assert_eq!(
+                directory.lookup(name).unwrap(),
+                Some(Endpoint::parse("ircs://irc.libera.chat:6697").unwrap())
+            );
+        }
+        directory.command("add Démo irc://plain.example").unwrap();
+        Directory::load(&path)
+            .unwrap()
+            .command("add démo ircs://secure.example")
+            .unwrap();
+        let d = Directory::load(&path).unwrap();
+        assert_eq!(d.lookup("DÉMO").unwrap().unwrap().host, "secure.example");
+        assert_eq!(d.command("show Démo").unwrap().len(), 2);
+        Directory::load(&path)
+            .unwrap()
+            .command("remove Démo")
+            .unwrap();
+        assert!(
+            Directory::load(&path)
+                .unwrap()
+                .lookup("Démo")
+                .unwrap()
+                .is_none()
+        );
+        fs::write(&path, "bad json").unwrap();
+        assert!(Directory::load(&path).is_err());
+        assert_eq!(fs::read_to_string(&path).unwrap(), "bad json");
+        fs::remove_file(path).unwrap();
+    }
+}

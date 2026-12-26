@@ -25,6 +25,20 @@ pub struct Buffer {
 }
 
 impl Buffer {
+    pub fn clear_history(&mut self) {
+        self.log.clear();
+        self.scroll = 0;
+        self.unread = 0;
+    }
+
+    fn leave(&mut self) {
+        self.joined = false;
+        self.users.clear();
+        self.modes.clear();
+        self.topic.clear();
+        self.names_in_progress = false;
+    }
+
     fn new(name: &str) -> Self {
         Self {
             name: name.into(),
@@ -101,6 +115,8 @@ pub struct Chat {
     pub active: usize,
     pub user_modes: String,
     pub away: bool,
+    pub aliases: BTreeMap<String, String>,
+    pub ignores: Vec<String>,
 }
 
 impl Chat {
@@ -113,7 +129,31 @@ impl Chat {
             active: 0,
             user_modes: String::new(),
             away: false,
+            aliases: BTreeMap::new(),
+            ignores: Vec::new(),
         }
+    }
+    pub fn reset_connection(&mut self) {
+        self.login = Login::default();
+        self.features = Features::default();
+        self.user_modes.clear();
+        self.away = false;
+        for b in &mut self.buffers {
+            b.leave();
+        }
+    }
+
+    fn ignored(&self, m: &Message<'_>) -> bool {
+        !m.source.is_empty()
+            && !self.features.same(m.nick(), &self.nick)
+            && self.ignores.iter().any(|mask| {
+                let sender = if mask.contains(['!', '@']) {
+                    m.source
+                } else {
+                    m.nick()
+                };
+                self.features.matches(mask, sender)
+            })
     }
     pub fn current(&self) -> &Buffer {
         &self.buffers[self.active]
@@ -220,6 +260,7 @@ impl Chat {
         let second = m.arg(1);
         let time = m.tags.get("time").map(String::as_str);
         match m.command.as_str() {
+            "PRIVMSG" | "NOTICE" | "TAGMSG" | "INVITE" if self.ignored(m) => return Ok(out),
             "PING" | "AUTHENTICATE" => return Ok(out),
             "001" if !first.is_empty() => self.nick = first.into(),
             "005" if m.params.len() > 1 => self.features.update(&m.params[1..]),
@@ -251,9 +292,7 @@ impl Chat {
                     } else {
                         b.remove(&self.features, who);
                         if own {
-                            b.joined = false;
-                            b.users.clear();
-                            b.names_in_progress = false;
+                            b.leave();
                         }
                     }
                     self.log(

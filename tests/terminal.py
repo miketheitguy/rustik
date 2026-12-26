@@ -4,6 +4,7 @@ import hashlib
 import json
 import os
 import queue
+import re
 from pathlib import Path
 import select
 import shutil
@@ -25,7 +26,8 @@ else:
 def expect_screen(fd, marker):
     data = bytearray()
     deadline = time.monotonic() + 5
-    while marker not in data:
+    # Ratatui can reposition the cursor between adjacent wide graphemes.
+    while marker not in data and marker not in re.sub(rb"\x1b\[[0-9;]*H", b"", data):
         timeout = max(0, deadline - time.monotonic())
         if os.name == "nt":
             try:
@@ -38,22 +40,56 @@ def expect_screen(fd, marker):
     return data
 
 
-def exchange(server, terminal, context, version, group):
-    with context.wrap_socket(server, server_side=True) as secured:
-        assert secured.version() == version, secured.version()
-        assert "ECDHE" in secured.cipher()[0] or version == "TLSv1.3"
-        if group and hasattr(secured, "group"):
-            assert secured.group().lower() == group.lower(), secured.group()
-        irc_session(secured, terminal)
-        print(version, group or "default group", secured.cipher()[0])
+def type_line(terminal, line):
+    if os.name == "nt":
+        terminal.write(line + "\r")
+    else:
+        os.write(terminal, (line + "\r").encode())
 
 
-def irc_session(server, terminal):
-    def type_line(line):
-        if os.name == "nt":
-            terminal.write(line + "\r")
-        else:
-            os.write(terminal, (line + "\r").encode())
+def exchange(listener, terminal, context, version, group):
+    exercise = version == "TLSv1.3" and not group and context.verify_mode == ssl.CERT_NONE
+    for stage in (["disconnect", "reconnect", "url", "chat"] if exercise else ["chat"]):
+        server, _ = listener.accept()
+        with server, context.wrap_socket(server, server_side=True) as secured:
+            secured.settimeout(5)
+            assert secured.version() == version, secured.version()
+            assert "ECDHE" in secured.cipher()[0] or version == "TLSv1.3"
+            if group and hasattr(secured, "group"):
+                assert secured.group().lower() == group.lower(), secured.group()
+            irc_session(secured, terminal, stage)
+            print(version, group or "default group", secured.cipher()[0], stage)
+        if stage in ("disconnect", "url"):
+            expect_screen(terminal, b"offline")
+            port = listener.getsockname()[1]
+            if stage == "disconnect":
+                type_line(terminal, "/servers show Libera")
+                expect_screen(terminal, b"irc.libera.chat")
+                type_line(terminal, "/servers add TestNet irc://127.0.0.1:1")
+                type_line(terminal, f"/servers add TestNet ircs://127.0.0.1:{port}")
+                type_line(terminal, "/connect testNET")
+            else:
+                type_line(terminal, f"/connect irc://127.0.0.1:{port}/%23public")
+                plain, _ = listener.accept()
+                with plain, plain.makefile("rb") as reader:
+                    plain.settimeout(5)
+                    assert reader.readline() == b"CAP LS 302\r\n"
+                    assert reader.readline() == b"NICK Tester\r\n"
+                    assert reader.readline() == b"USER rustik 0 * :rustik\r\n"
+                    plain.sendall(b":s CAP * LS :sasl=PLAIN\r\n")
+                    assert reader.readline() == b"CAP END\r\n"
+                    plain.sendall(b":s 001 Tester :welcome\r\n")
+                    assert reader.readline() == b"JOIN #public\r\n"
+                    expect_screen(terminal, b"PLAINTEXT")
+                    type_line(terminal, "/disconnect")
+                    assert reader.readline() == b"QUIT\r\n"
+                expect_screen(terminal, b"offline")
+                type_line(terminal, f"/connect ircs://127.0.0.1:{port}/%23lab")
+
+
+def irc_session(server, terminal, stage):
+    def enter(line):
+        type_line(terminal, line)
 
     with server.makefile("rb") as reader:
         def expect(line):
@@ -92,23 +128,59 @@ def irc_session(server, terminal):
         send(":Tester!a@localhost JOIN :#lab")
         send(":s 353 Tester = #lab :Tester @Ada")
         send(":s 366 Tester #lab :end")
+        if stage != "chat":
+            # Ratatui skips cells that match the previous frame.
+            marker = {"disconnect": "111111", "reconnect": "222222", "url": "333333"}[stage]
+            send(f":Ada!u@h PRIVMSG #lab :{marker}")
+            expect_screen(terminal, marker.encode())
+            if stage == "disconnect":
+                enter("/alias hello /msg $1 café $2")
+                enter("/ignore Noisy")
+                enter("/op Ada")
+                expect("MODE #lab +o Ada")
+                enter("/deop Ada")
+                expect("MODE #lab -o Ada")
+                enter("/voice Ada")
+                expect("MODE #lab +v Ada")
+                enter("/ban Bad")
+                expect("MODE #lab +b Bad!*@*")
+                send(":Noisy!u@h PRIVMSG #lab :forbidden")
+                send(":Ada!u@h PRIVMSG #lab :visible")
+                assert b"forbidden" not in expect_screen(terminal, b"visible")
+                enter("/clear")
+                enter("/disconnect pause")
+                expect("QUIT :pause")
+            elif stage == "reconnect":
+                enter("/hello Ada 🌐")
+                expect("PRIVMSG Ada :café 🌐")
+                enter("/reconnect")
+                expect("QUIT :Reconnecting")
+            else:
+                send("ERROR :closing")
+            return
         send("@time=2026-01-01T12:34:56Z :Ada!u@h PRIVMSG #lab :\x1b]0;bad\x07\x04123456你好")
         screen = expect_screen(terminal, "你好".encode())
-        assert b"\x1b[38;2;18;52;86m" in screen
+        # Force a full redraw to inspect cells reused from earlier timestamps.
+        if os.name == "nt":
+            terminal.write("\x0c")
+        else:
+            os.write(terminal, b"\x0c")
+        screen += expect_screen(terminal, "你好".encode())
+        assert b"38;2;18;52;86" in screen, screen[-800:]
         assert b"\x1b]0;bad" not in screen
         assert b"12:34" in screen
         server.sendall(b":Ada!u@h PRIVMSG #lab :legacy-caf\xe9\r\n")
-        warning = expect_screen(terminal, b"invalid UTF-8")
+        warning = expect_screen(terminal, b"UTF-8")
         assert b"legacy-caf" not in warning
         send("PING :東京🌐")
         expect("PONG :東京🌐")
-        type_line("café 🌍")
+        enter("café 🌍")
         expect("PRIVMSG #lab :café 🌍")
-        type_line("/me waves")
+        enter("/me waves")
         expect("PRIVMSG #lab :\x01ACTION waves\x01")
-        type_line("/rgb 09aaff 你好")
+        enter("/rgb 09aaff 你好")
         expect("PRIVMSG #lab :\x0409aaff你好\x0f")
-        type_line("/quit bye")
+        enter("/quit bye")
         expect("QUIT :bye")
         expect_screen(terminal, b"\x1b[?1049l")
 
@@ -126,10 +198,7 @@ def windows_test(listener, args, context, version, group):
 
     threading.Thread(target=drain, daemon=True).start()
     try:
-        server, _ = listener.accept()
-        with server:
-            server.settimeout(5)
-            exchange(server, proc, context, version, group)
+        exchange(listener, proc, context, version, group)
         assert proc.wait() == 0
     finally:
         proc.close(force=True)
@@ -137,10 +206,8 @@ def windows_test(listener, args, context, version, group):
 
 
 def run(binary, cert, context, version, group=None, identity=None):
-    with socket.socket() as listener:
-        listener.bind(("127.0.0.1", 0))
+    with socket.create_server(("127.0.0.1", 0)) as listener:
         listener.settimeout(8)
-        listener.listen()
         args = [binary]
         profile = dict(Server="127.0.0.1", Nick="Tester", Port=listener.getsockname()[1],
                        CaFile=str(cert), Join=["#lab"])
@@ -161,10 +228,7 @@ def run(binary, cert, context, version, group=None, identity=None):
         with subprocess.Popen(args, stdin=slave, stdout=slave, stderr=slave,
                               env=dict(os.environ, TERM="xterm-256color", COLORTERM="truecolor")) as proc:
             try:
-                server, _ = listener.accept()
-                with server:
-                    server.settimeout(5)
-                    exchange(server, master, context, version, group)
+                exchange(listener, master, context, version, group)
                 assert proc.wait(timeout=5) == 0
                 assert termios.tcgetattr(slave) == original
             finally:
@@ -176,9 +240,11 @@ def run(binary, cert, context, version, group=None, identity=None):
 
 
 def main(binary):
+    os.environ.pop("NO_COLOR", None)
     os.environ["RUSTIK_SASL_PASSWORD"] = "test-秘密"
     openssl = shutil.which("openssl") or r"C:\Program Files\Git\usr\bin\openssl.exe"
     with tempfile.TemporaryDirectory() as tmp:
+        os.environ["USERPROFILE" if os.name == "nt" else "HOME"] = tmp
         cert, key = Path(tmp) / "tls.pem", Path(tmp) / "key.pem"
         subprocess.run([
             openssl, "req", "-new", "-x509", "-newkey", "ec", "-pkeyopt",

@@ -1,3 +1,6 @@
+mod aliases;
+mod moderation;
+
 use crate::{
     chat::Chat,
     wire::{Message, chat_lines, validate},
@@ -9,8 +12,22 @@ const HELP: &str = "Join with /join #room   ·   Chat with /msg nick text or /qu
 /topic [#room] [text]   /mode #room +o nick   /kick #room nick [reason]
 /whois nick   /names   /list   /away [reason]   /nick newname
 /go name or number   /close   /find mask   /features   /raw COMMAND args   //literal slash
-Any IRC command works as /command args. Use /raw HELP for server help.
+/connect [network | URL | host [port]]   /disconnect [reason]   /reconnect   /clear [-all]
+/servers [filter]   /servers show name   /servers add name URL   /servers remove name
+/ignore [nick or mask]   /unignore mask   /alias [name /command $1 $*]   /unalias name
+/op /deop /voice /devoice [#room] nick...   /ban /unban [#room] [nick or mask...]
+Use /raw HELP for server help or /raw CONNECT for the operator command.
 Tab switches buffers   Shift+Tab goes back   PgUp/PgDn scroll   Ctrl+C quits";
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum Action {
+    Servers(String),
+    Connect(Option<(String, Option<u16>)>),
+    Disconnect(String),
+    Reconnect,
+    Send(Vec<String>),
+    Quit(String),
+}
 
 fn split(s: &str) -> (&str, &str) {
     let (first, rest) = s.split_once(' ').unwrap_or((s, ""));
@@ -37,6 +54,80 @@ fn trailing(cmd: &str, args: &str, middle: usize) -> String {
 }
 
 impl Chat {
+    pub fn dispatch(&mut self, line: &str) -> Result<Action> {
+        ensure!(
+            !line.contains(['\r', '\n', '\0']),
+            "Only one IRC line is allowed"
+        );
+        let line = self.expand(line)?;
+        if let Some(command) = line.strip_prefix('/') {
+            let (name, args) = split(command);
+            match name.to_ascii_uppercase().as_str() {
+                "SERVERS" => return Ok(Action::Servers(args.into())),
+                "CONNECT" if args.is_empty() => return Ok(Action::Connect(None)),
+                "CONNECT" => {
+                    let (host, port) = split(args);
+                    ensure!(
+                        !host.contains(char::is_whitespace),
+                        "Use /connect host [port]"
+                    );
+                    let port = if port.is_empty() {
+                        None
+                    } else {
+                        Some(
+                            port.parse::<u16>()
+                                .ok()
+                                .filter(|&n| n > 0)
+                                .context("Use a port from 1 to 65535")?,
+                        )
+                    };
+                    return Ok(Action::Connect(Some((host.into(), port))));
+                }
+                "RECONNECT" => {
+                    ensure!(args.is_empty(), "Use /reconnect without arguments");
+                    return Ok(Action::Reconnect);
+                }
+                "DISCONNECT" => {
+                    let quit = trailing("QUIT", args, 0);
+                    validate(&quit)?;
+                    return Ok(Action::Disconnect(quit));
+                }
+                _ => {}
+            }
+        }
+        let mut lines = self.input(&line)?;
+        if lines.len() == 1 && Message::parse(&lines[0]).is_some_and(|m| m.command == "QUIT") {
+            return Ok(Action::Quit(lines.remove(0)));
+        }
+        Ok(Action::Send(lines))
+    }
+
+    fn ignore(&mut self, mask: &str, remove: bool) -> Result<()> {
+        ensure!(!mask.contains(' '), "Use one nickname or hostmask");
+        let pos = self
+            .ignores
+            .iter()
+            .position(|m| self.features.same(m, mask));
+        if remove {
+            ensure!(!mask.is_empty(), "Use /unignore mask");
+            self.ignores.remove(pos.context("Unknown ignore mask")?);
+            self.info(format!("Removed ignore for {mask}"));
+        } else if mask.is_empty() {
+            if self.ignores.is_empty() {
+                self.info("No ignores. Use /ignore nick or /ignore *!*@host");
+            }
+            for entry in self.ignores.clone() {
+                self.info(format!("Ignoring {entry}"));
+            }
+        } else {
+            if pos.is_none() {
+                self.ignores.push(mask.into());
+            }
+            self.info(format!("Ignoring {mask}"));
+        }
+        Ok(())
+    }
+
     fn say(&mut self, cmd: &str, target: &str, text: &str, action: bool) -> Result<Vec<String>> {
         ensure!(
             !target.is_empty() && !text.is_empty(),
@@ -84,7 +175,7 @@ impl Chat {
         Ok(lines)
     }
 
-    pub fn input(&mut self, line: &str) -> Result<Vec<String>> {
+    pub(crate) fn input(&mut self, line: &str) -> Result<Vec<String>> {
         ensure!(
             !line.contains(['\r', '\n', '\0']),
             "Only one IRC line is allowed"
@@ -100,6 +191,28 @@ impl Chat {
         let cmd = cmd.to_ascii_uppercase();
         let (first, rest) = split(args);
         let output = match cmd.as_str() {
+            "ALIAS" | "UNALIAS" => {
+                self.alias(args, cmd == "UNALIAS")?;
+                return Ok(vec![]);
+            }
+            "IGNORE" | "UNIGNORE" => {
+                self.ignore(args, cmd == "UNIGNORE")?;
+                return Ok(vec![]);
+            }
+            "CLEAR" => {
+                if args.eq_ignore_ascii_case("-all") {
+                    for b in &mut self.buffers {
+                        b.clear_history();
+                    }
+                } else {
+                    ensure!(args.is_empty(), "Use /clear or /clear -all");
+                    self.current_mut().clear_history();
+                }
+                return Ok(vec![]);
+            }
+            "OP" | "DEOP" | "VOICE" | "DEVOICE" | "BAN" | "UNBAN" => {
+                return self.moderate(&cmd, args);
+            }
             "HELP" if args.is_empty() => {
                 for line in HELP.lines() {
                     self.info(line);
@@ -233,6 +346,123 @@ mod tests {
         let mut c = Chat::new("me", Login::default());
         c.login.ready = true;
         c
+    }
+
+    #[test]
+    fn connection_commands_stay_local() {
+        let mut c = chat();
+        assert_eq!(c.dispatch("/connect").unwrap(), Action::Connect(None));
+        assert_eq!(
+            c.dispatch("/connect irc.test 1234").unwrap(),
+            Action::Connect(Some(("irc.test".into(), Some(1234))))
+        );
+        assert_eq!(
+            c.dispatch("/disconnect back later").unwrap(),
+            Action::Disconnect("QUIT :back later".into())
+        );
+        assert_eq!(c.dispatch("/reconnect").unwrap(), Action::Reconnect);
+        assert_eq!(
+            c.dispatch("/raw CONNECT host 123").unwrap(),
+            Action::Send(vec!["CONNECT host 123".into()])
+        );
+        assert_eq!(
+            c.dispatch("/raw QUIT :bye").unwrap(),
+            Action::Quit("QUIT :bye".into())
+        );
+        for cmd in [
+            "/connect host 0",
+            "/connect host xyz",
+            "/connect h 123 extra",
+            "/reconnect extra",
+            "/disconnect a\nQUIT",
+        ] {
+            assert!(c.dispatch(cmd).is_err(), "{cmd}");
+        }
+    }
+
+    #[test]
+    fn aliases_expand_one_command_safely() {
+        let mut c = chat();
+        c.dispatch("/alias greet /msg $1 hello $2").unwrap();
+        assert_eq!(
+            c.dispatch("/GREET Sam 🌍").unwrap(),
+            Action::Send(vec!["PRIVMSG Sam :hello 🌍".into()])
+        );
+        assert!(c.dispatch("/greet Sam").is_err());
+        c.dispatch("/alias tell /msg Sam $*").unwrap();
+        assert_eq!(
+            c.dispatch("/tell hello  there").unwrap(),
+            Action::Send(vec!["PRIVMSG Sam :hello  there".into()])
+        );
+        c.dispatch("/alias dm msg").unwrap();
+        assert_eq!(
+            c.dispatch("/dm Sam hey").unwrap(),
+            Action::Send(vec!["PRIVMSG Sam :hey".into()])
+        );
+        assert!(c.dispatch("/alias quit /msg Sam").is_err());
+        assert!(c.dispatch("/tell a\r\nQUIT").is_err());
+        c.dispatch("/alias a /b").unwrap();
+        c.dispatch("/alias b /a").unwrap();
+        assert!(c.dispatch("/a").is_err());
+        c.dispatch("/unalias tell").unwrap();
+        assert!(!c.aliases.contains_key("TELL"));
+    }
+
+    #[test]
+    fn ignore_filters_messages_before_creating_buffers() {
+        let mut c = chat();
+        c.dispatch("/ignore [Sam]").unwrap();
+        c.dispatch("/ignore *!*@*.test").unwrap();
+        for msg in [
+            ":{sam}!a@b PRIVMSG me :hi",
+            ":joe!u@bad.test NOTICE me :no",
+            ":joe!u@bad.test TAGMSG #dev",
+            ":joe!u@bad.test INVITE me #test",
+        ] {
+            assert!(c.receive(&Message::parse(msg).unwrap()).unwrap().is_empty());
+        }
+        assert_eq!(c.buffers.len(), 1);
+        c.dispatch("/unignore {SAM}").unwrap();
+        c.receive(&Message::parse(":[Sam]!a@b PRIVMSG me :hello").unwrap())
+            .unwrap();
+        assert_eq!(c.buffers[1].unread, 1);
+        c.dispatch("/clear").unwrap();
+        assert!(c.current().log.is_empty());
+        assert_eq!(c.buffers[1].unread, 1);
+        c.dispatch("/clear -all").unwrap();
+        assert!(
+            c.buffers
+                .iter()
+                .all(|b| b.log.is_empty() && b.unread == 0 && b.scroll == 0)
+        );
+    }
+
+    #[test]
+    fn moderation_uses_explicit_or_current_channel_and_negotiated_batches() {
+        let mut c = chat();
+        assert!(c.input("/op Sam").is_err());
+        c.receive(&Message::parse(":me JOIN #lab").unwrap())
+            .unwrap();
+        c.features.update(&["MODES=2"]);
+        assert_eq!(
+            c.input("/op A B C").unwrap(),
+            ["MODE #lab +oo A B", "MODE #lab +o C"]
+        );
+        assert_eq!(c.input("/deop #other Sam").unwrap(), ["MODE #other -o Sam"]);
+        assert_eq!(c.input("/voice Sam").unwrap(), ["MODE #lab +v Sam"]);
+        assert_eq!(c.input("/devoice Sam").unwrap(), ["MODE #lab -v Sam"]);
+        assert_eq!(
+            c.input("/ban *!*@bad.test").unwrap(),
+            ["MODE #lab +b *!*@bad.test"]
+        );
+        assert_eq!(
+            c.input("/unban #lab Sam").unwrap(),
+            ["MODE #lab -b Sam!*@*"]
+        );
+        assert_eq!(c.input("/ban").unwrap(), ["MODE #lab +b"]);
+        assert!(c.input("/voice").is_err());
+        assert!(c.input("/ban :bad").is_err());
+        assert!(c.input("/op #lab Sam\nQUIT").is_err());
     }
     #[test]
     fn command_coverage() {

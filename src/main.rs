@@ -3,6 +3,8 @@ mod commands;
 mod config;
 mod features;
 mod login;
+mod servers;
+mod session;
 mod style;
 mod tls;
 mod ui;
@@ -12,35 +14,29 @@ mod vectors;
 mod windows_input;
 mod wire;
 
-use anyhow::{Context, Result, bail, ensure};
-use chat::Chat;
-
-use config::Config;
+use anyhow::{Context, Result, ensure};
+use session::Session;
 use std::{
     io::{self, IsTerminal},
     time::Duration,
 };
 use tokio::{
-    io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt},
-    time::{Instant, interval, timeout},
+    io::{AsyncWrite, AsyncWriteExt},
+    time::{interval, timeout},
 };
 use ui::Terminal;
-use wire::{Framer, Message, validate};
+use wire::validate;
 #[cfg(unix)]
 use {crossterm::event::EventStream, futures_util::StreamExt};
 
 #[tokio::main(flavor = "current_thread")]
 async fn main() -> Result<()> {
     let options = config::load()?;
-    let (login, lines) = options.registration()?;
     ensure!(
         io::stdin().is_terminal() && io::stdout().is_terminal(),
         "Run rustik in an interactive UTF-8 terminal"
     );
-    let mut chat = Chat::new(&options.nick, login);
-    let (stream, transport) = tls::connect(&options).await?;
-    chat.info(format!("Connected over {transport}"));
-    run(stream, &options, &mut chat, lines, &transport).await
+    run(Session::new(options)).await
 }
 
 async fn send(stream: &mut (impl AsyncWrite + Unpin), lines: Vec<String>) -> Result<()> {
@@ -62,89 +58,43 @@ async fn send(stream: &mut (impl AsyncWrite + Unpin), lines: Vec<String>) -> Res
     Ok(())
 }
 
-async fn run(
-    mut stream: impl AsyncRead + AsyncWrite + Unpin,
-    options: &Config,
-    chat: &mut Chat,
-    lines: Vec<String>,
-    transport: &str,
-) -> Result<()> {
-    send(&mut stream, lines).await?;
+async fn run(mut session: Session) -> Result<()> {
     let mut term = Terminal::enter()?;
     #[cfg(unix)]
     let mut events = EventStream::new();
     #[cfg(windows)]
     let mut events = windows_input::Input::new()?;
-    let mut framer = Framer::default();
     let mut buf = [0; 8192];
     let mut tick = interval(Duration::from_millis(33));
-    let start = Instant::now();
     let mut dirty = true;
-    let mut last_received = start;
-    let mut pinged = false;
     loop {
         tokio::select! {
             _ = tick.tick() => {
-                let idle = last_received.elapsed();
-                ensure!(chat.login.ready || start.elapsed() < Duration::from_secs(120), "Registration timed out");
-                ensure!(idle < Duration::from_secs(240), "IRC server timed out");
-                if chat.login.ready && !pinged && idle > Duration::from_secs(120) {
-                    let ping = format!("PING :rustik-{}", start.elapsed().as_secs());
-                    send(&mut stream, vec![ping]).await?;
-                    pinged = true;
+                if let Err(error)=session.tick().await {
+                    session.failed(error);
+                    dirty=true;
                 }
                 if dirty {
-                    term.draw(chat, &options.server, transport)?;
+                    term.draw(&session.chat,session.host(),session.status())?;
                     dirty = false;
                 }
             }
             event = events.next() => {
                 let event = event.context("Terminal closed")??;
                 dirty = true;
-                let Some(line) = term.event(chat, event) else { continue };
-                let lines = match chat.input(&line) {
-                    Ok(lines) => lines,
-                    Err(error) => {
-                        chat.info(error.to_string());
-                        continue;
-                    }
-                };
-                let quit = lines.iter().any(|l| Message::parse(l).is_some_and(|m| m.command == "QUIT"));
-                send(&mut stream, lines).await?;
-                if quit {
-                    let _ = timeout(Duration::from_secs(2), stream.shutdown()).await;
-                    return Ok(());
-                }
-                term.switch(chat);
+                let Some(line) = term.event(&mut session.chat, event) else { continue };
+                if session.command(&line).await {return Ok(());}
+                term.switch(&session.chat);
             }
-            count = stream.read(&mut buf) => {
-                let count = count?;
-                ensure!(count > 0, "IRC server closed the connection");
-                last_received = Instant::now();
-                pinged = false;
-                for &byte in &buf[..count] {
-                    let Some(frame) = framer.push(byte) else { continue };
-                    let Ok(line) = frame else {
-                        chat.info("Dropped an IRC message with invalid UTF-8");
-                        dirty = true;
-                        continue;
-                    };
-                    let Some(m) = Message::parse(&line) else { continue };
-                    if m.command == "ERROR" {
-                        bail!("IRC server error: {}", style::clean(m.arg(0)));
-                    }
-                    let previous = chat.active;
-                    let ready = chat.login.ready;
-                    let mut replies = chat.receive(&m)?;
-                    if !ready && chat.login.ready {
-                        replies.extend(options.join.iter().map(|s| format!("JOIN {s}")));
-                    }
-                    send(&mut stream, replies).await?;
-                    if chat.active != previous {
-                        term.switch(chat);
-                    }
-                    dirty = true;
-                }
+            count = session.read(&mut buf) => {
+                let previous=session.chat.active;
+                let result=match count{
+                    Ok(n)=>session.receive(&buf[..n]).await,
+                    Err(error)=>Err(error),
+                };
+                if let Err(error)=result{session.failed(error);}
+                if session.chat.active!=previous { term.switch(&session.chat); }
+                dirty=true;
             }
         }
     }

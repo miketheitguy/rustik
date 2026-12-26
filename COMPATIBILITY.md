@@ -16,7 +16,7 @@ Server routing, channel enforcement, service hosting and server-to-server links 
 
 ## TLS policy
 
-All connections require TLS before registration. Rustik uses rustls with AWS-LC and certificate verification. TLS 1.3 is preferred and TLS 1.2 is the minimum. Only groups with an ephemeral elliptic-curve component are enabled. The client offers the following groups in order.
+Profiles and bare hostnames require TLS before registration. Network names prefer TLS. Plaintext is available through an explicit `irc://` URL or a network with only plaintext entries. These connections have no configured credentials. TLS errors never fall back to plaintext. Rustik uses rustls with AWS-LC and certificate verification. TLS 1.3 is preferred and TLS 1.2 is the minimum. Only groups with an ephemeral elliptic-curve component are enabled. The client offers the following groups in order.
 
 1. X25519MLKEM768
 2. SecP384r1MLKEM1024

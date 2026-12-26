@@ -1,0 +1,181 @@
+{
+  "AllNetwork": [
+    "irc://irc.allnetwork.org:6667"
+  ],
+  "AnimeFriends": [
+    "ircs://irc.animefriends.moe:7000"
+  ],
+  "AyoChat": [
+    "ircs://irc.ayochat.or.id:6697",
+    "irc://irc.ayochat.or.id:6667"
+  ],
+  "Chaat": [
+    "ircs://irc.chaat.fr:6697",
+    "irc://irc.chaat.fr:6667"
+  ],
+  "ChatLife": [
+    "ircs://irc.chatlife.net:6697",
+    "irc://irc.chatlife.net:6667"
+  ],
+  "Chattersnet": [
+    "ircs://irc.chattersnet.nl:6697",
+    "irc://irc.chattersnet.nl:6667"
+  ],
+  "Chatzona": [
+    "ircs://irc.chatzona.org:6697",
+    "irc://irc.chatzona.org:6667"
+  ],
+  "CyberIRC": [
+    "ircs://irc.cyberirc.org:6697",
+    "irc://irc.cyberirc.org:6667"
+  ],
+  "DALnet": [
+    "ircs://irc.dal.net:6697",
+    "irc://irc.dal.net:6667",
+    "irc://ix.dal.net:6667"
+  ],
+  "DigitalIRC": [
+    "ircs://irc.digitalirc.org:6697",
+    "irc://irc.digitalirc.org:6667",
+    "irc://mooo.digitalirc.org:6667"
+  ],
+  "EFnet": [
+    "ircs://irc.efnet.org:6697",
+    "irc://irc.efnet.org:6667",
+    "irc://irc.efnet.nl:6667"
+  ],
+  "EfesNet": [
+    "ircs://irc.efes.net:6697",
+    "ircs://irc.adres.net:6697",
+    "ircs://irc.hasret.net:6697"
+  ],
+  "EsperNet": [
+    "ircs://irc.esper.net:6697",
+    "irc://chocobo.esper.net:6667",
+    "irc://damocles.esper.net:6667",
+    "irc://irc.esper.net:6667"
+  ],
+  "EuropNet": [
+    "ircs://irc.europnet.org:6697",
+    "irc://irc.europnet.org:6667"
+  ],
+  "FlexChat": [
+    "ircs://irc.flexchat.org:6697",
+    "irc://irc.flexchat.org:6667"
+  ],
+  "FreeUniBG": [
+    "ircs://irc.freeunibg.eu:6697",
+    "ircs://irc.unibg.net:6697",
+    "irc://irc.freeunibg.eu:6667",
+    "irc://irc.unibg.net:6667"
+  ],
+  "GameSurge": [
+    "ircs://irc.gamesurge.net:6697",
+    "irc://irc.gamesurge.net:6667",
+    "irc://nuclearfallout.wa.us.gamesurge.net:6667"
+  ],
+  "Global-Irc.Eu": [
+    "ircs://irc.global-irc.eu:6697",
+    "irc://irc.global-irc.eu:6667",
+    "irc://enschede.global-irc.eu:6667",
+    "irc://rotterdam.global-irc.eu:6667"
+  ],
+  "HybridIRC": [
+    "ircs://irc.hybridirc.com:6697",
+    "irc://irc.hybridirc.com:6667"
+  ],
+  "IRCHighWay": [
+    "ircs://irc.irchighway.net:6697",
+    "irc://irc.irchighway.net:6667"
+  ],
+  "IRCnet": [
+    "ircs://irc.fu-berlin.de:6697",
+    "ircs://irc.us.ircnet.net:6697",
+    "irc://irc.us.ircnet.net:6667",
+    "irc://irc.atw-inter.net:6667",
+    "irc://irc.uni-erlangen.de:6667"
+  ],
+  "KampungChat": [
+    "ircs://irc.kampungchat.org:6697",
+    "irc://irc.kampungchat.org:6667"
+  ],
+  "Libera.Chat": [
+    "ircs://irc.libera.chat:6697",
+    "irc://irc.libera.chat:6667"
+  ],
+  "Nether.RIP": [
+    "ircs://irc.nether.rip:6697"
+  ],
+  "OFTC": [
+    "ircs://irc.oftc.net:6697",
+    "irc://irc.oftc.net:6667"
+  ],
+  "OptiLan": [
+    "irc://irc.optilan.eu:6667",
+    "irc://irc.lt-tech.org:6667",
+    "irc://irc.troian.net:6667"
+  ],
+  "P2P-NET": [
+    "irc://irc.p2p-irc.net:6667",
+    "irc://irc.p2p-network.net:6667"
+  ],
+  "PTirc": [
+    "ircs://irc.ptirc.org:6697"
+  ],
+  "QuakeNet": [
+    "irc://irc.quakenet.org:6667",
+    "irc://euroserv.fr.quakenet.org:6667",
+    "irc://port80a.se.quakenet.org:6667",
+    "irc://port80b.se.quakenet.org:6667",
+    "irc://servercentral.il.us.quakenet.org:6667"
+  ],
+  "Rizon": [
+    "ircs://irc.rizon.net:6697",
+    "irc://irc.as.rizon.net:6667",
+    "irc://irc.eu.rizon.net:6667",
+    "irc://irc.rizon.net:6667",
+    "irc://irc.us.rizon.net:7000"
+  ],
+  "Shelltalk": [
+    "ircs://shelltalk.net:6697",
+    "irc://shelltalk.net:6667"
+  ],
+  "SimosNap": [
+    "ircs://irc.simosnap.com:6697",
+    "irc://irc.simosnap.com:6667"
+  ],
+  "SkyChatz": [
+    "ircs://irc.skychatz.org:6697",
+    "irc://irc.skychatz.org:6668"
+  ],
+  "Snoonet": [
+    "ircs://irc.snoonet.org:6697",
+    "irc://irc.snoonet.org:6667"
+  ],
+  "Undernet": [
+    "irc://eu.undernet.org:6667",
+    "irc://irc.undernet.org:6667",
+    "irc://amsterdam.nl.eu.undernet.org:6667",
+    "irc://denver.us.ix.undernet.org:6667"
+  ],
+  "VirtuaLife": [
+    "ircs://irc.virtualife.com.br:6697",
+    "irc://irc.virtualife.com.br:6667",
+    "irc://irc.virtualife.org:6667"
+  ],
+  "darkfasel.net": [
+    "ircs://irc.darkfasel.net:6697"
+  ],
+  "freenode": [
+    "ircs://chat.freenode.net:6697",
+    "irc://chat.freenode.net:6667"
+  ],
+  "hackint": [
+    "ircs://irc.hackint.eu:6697",
+    "ircs://irc.hackint.org:6697"
+  ],
+  "synIRC": [
+    "ircs://irc.synirc.net:6697",
+    "irc://irc.synirc.net:6667"
+  ]
+}

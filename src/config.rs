@@ -47,6 +47,7 @@ struct Profile {
     client_cert_thumbprint: Option<String>,
 }
 
+#[derive(Clone)]
 pub enum Identity {
     Pem {
         cert: PathBuf,
@@ -56,13 +57,16 @@ pub enum Identity {
     Windows(Vec<u8>),
 }
 
+#[derive(Clone)]
 pub enum Authentication {
     None,
     Plain(String),
     External { identity: Identity, authzid: String },
 }
 
+#[derive(Clone)]
 pub struct Config {
+    pub tls: bool,
     pub server: String,
     pub nick: String,
     pub port: u16,
@@ -146,6 +150,7 @@ impl Profile {
             ),
         };
         Ok(Config {
+            tls: true,
             server: self.server,
             nick: self.nick,
             port: self.port,

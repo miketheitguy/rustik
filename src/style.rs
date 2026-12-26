@@ -1,8 +1,11 @@
-//! Only locally generated SGR sequences reach the terminal.
+//! Translate IRC control codes to Ratatui spans, stripping other controls.
+use ratatui::{
+    style::{Color, Modifier, Style},
+    text::{Line, Span},
+};
 use unicode_segmentation::UnicodeSegmentation;
 use unicode_width::UnicodeWidthStr;
 
-pub const RESET: &str = "\x1b[0m";
 pub const INK: u32 = 0xdbe5ef;
 pub const MUTED: u32 = 0x869db5;
 pub const MINT: u32 = 0x59e4bf;
@@ -30,15 +33,8 @@ pub fn clip(s: &str, width: usize) -> String {
         .collect()
 }
 
-fn rgb(kind: u8, c: u32) -> String {
-    format!("\x1b[{kind};2;{};{};{}m", c >> 16, (c >> 8) & 255, c & 255)
-}
-
-pub fn fg(c: u32) -> String {
-    rgb(38, c)
-}
-pub fn bg(c: u32) -> String {
-    rgb(48, c)
+pub const fn rgb(c: u32) -> Color {
+    Color::Rgb((c >> 16) as u8, (c >> 8) as u8, c as u8)
 }
 
 const PALETTE: [u32; 99] = [
@@ -75,25 +71,29 @@ fn color(input: &mut &str, hex: bool) -> Option<u32> {
 }
 
 #[derive(Default)]
-struct Style {
+struct IrcStyle {
     fg: Option<u32>,
     bg: Option<u32>,
     flags: u8,
 }
 
-impl Style {
-    fn sgr(&self) -> String {
-        let mut s = format!(
-            "{RESET}{}{}",
-            fg(self.fg.unwrap_or(INK)),
-            bg(self.bg.unwrap_or(BASE))
-        );
-        for (bit, code) in [(1, 1), (2, 3), (4, 4), (8, 9), (16, 7)] {
+impl IrcStyle {
+    fn style(&self) -> Style {
+        let mut style = Style::default()
+            .fg(rgb(self.fg.unwrap_or(INK)))
+            .bg(rgb(self.bg.unwrap_or(BASE)));
+        for (bit, modifier) in [
+            (1, Modifier::BOLD),
+            (2, Modifier::ITALIC),
+            (4, Modifier::UNDERLINED),
+            (8, Modifier::CROSSED_OUT),
+            (16, Modifier::REVERSED),
+        ] {
             if self.flags & bit != 0 {
-                s.push_str(&format!("\x1b[{code}m"));
+                style = style.add_modifier(modifier);
             }
         }
-        s
+        style
     }
 
     fn control(&mut self, c: char, text: &mut &str) {
@@ -123,31 +123,40 @@ impl Style {
     }
 }
 
-pub fn wrap(mut text: &str, width: usize) -> Vec<String> {
-    let mut style = Style::default();
-    let mut line = style.sgr();
+pub fn wrap(mut text: &str, width: usize) -> Vec<Line<'_>> {
+    let mut style = IrcStyle::default();
+    let mut line = Line::default();
     let mut lines = vec![];
     let mut used = 0;
     while !text.is_empty() {
         let n = text.find(char::is_control).unwrap_or(text.len());
-        for g in text[..n].graphemes(true) {
+        let mut start = 0;
+        let run = &text[..n];
+        for (i, g) in run.grapheme_indices(true) {
             let w = g.width();
-            if w > width {
-                continue;
-            }
             if used + w > width {
-                lines.push(line);
-                line = style.sgr();
+                if start < i {
+                    line.push_span(Span::styled(&run[start..i], style.style()));
+                }
+                if used > 0 {
+                    lines.push(std::mem::take(&mut line));
+                }
+                start = i;
                 used = 0;
             }
-            line.push_str(g);
+            if w > width {
+                start = i + g.len();
+                continue;
+            }
             used += w;
+        }
+        if start < n {
+            line.push_span(Span::styled(&run[start..], style.style()));
         }
         text = &text[n..];
         if let Some(c) = text.chars().next() {
             text = &text[c.len_utf8()..];
             style.control(c, &mut text);
-            line.push_str(&style.sgr());
         }
     }
     lines.push(line);
@@ -162,15 +171,18 @@ mod tests {
         assert_eq!(clip("a界😃", 4), "a界");
         assert_eq!(clean("x\x1b]52;c;test\x07\u{009b}"), "x]52;c;test");
         let lines = wrap("\x04123456,00ffaa界界e\u{301}\x1b[2J", 4);
-        assert!(lines[0].contains("38;2;18;52;86m"));
-        assert!(lines[1].contains("48;2;0;255;170m"));
-        assert!(!lines.concat().contains("\x1b[2J"));
+        assert_eq!(lines[0].spans[0].style.fg, Some(Color::Rgb(18, 52, 86)));
+        assert_eq!(lines[1].spans[0].style.bg, Some(Color::Rgb(0, 255, 170)));
+        assert!(lines.iter().all(|l| !l.to_string().contains('\x1b')));
     }
     #[test]
     fn decimal_and_toggles() {
-        let s = wrap("\x0304,hello\x02bold\x02\x0f!", 60).concat();
-        assert!(s.contains("38;2;255;0;0m"));
-        assert!(s.contains(",hello"));
-        assert!(s.contains("\x1b[1mbold"));
+        let lines = wrap("\x0304,hello\x02bold\x02\x0f!", 60);
+        let spans = &lines[0].spans;
+        assert_eq!(spans[0].style.fg, Some(Color::Rgb(255, 0, 0)));
+        assert_eq!(spans[0].content, ",hello");
+        assert_eq!(spans[1].content, "bold");
+        assert!(spans[1].style.add_modifier.contains(Modifier::BOLD));
+        assert!(!spans[2].style.add_modifier.contains(Modifier::BOLD));
     }
 }

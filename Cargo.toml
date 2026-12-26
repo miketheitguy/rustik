@@ -20,6 +20,7 @@ tokio-rustls = "0.26"
 webpki-roots = "1"
 unicode-segmentation = "1"
 unicode-width = "0.2"
+ratatui = { version = "0.30", default-features = false, features = ["crossterm"] }
 
 [target.'cfg(windows)'.dependencies]
 aws-lc-rs = { version = "1", default-features = false }

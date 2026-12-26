@@ -1,0 +1,412 @@
+use crate::{
+    chat::Chat,
+    commands::Action,
+    config::{Authentication, Config},
+    login::Login,
+    send,
+    servers::{Directory, Endpoint},
+    style, tls,
+    wire::{Framer, Message, validate},
+};
+use anyhow::{Context, Result, bail, ensure};
+use std::{
+    future::{Future, pending},
+    pin::Pin,
+    rc::Rc,
+    time::Duration,
+};
+use tokio::{
+    io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt},
+    net::TcpStream,
+    time::{Instant, timeout},
+};
+trait IrcStream: AsyncRead + AsyncWrite + Unpin {}
+impl<T: AsyncRead + AsyncWrite + Unpin> IrcStream for T {}
+
+struct Connection {
+    stream: Box<dyn IrcStream>,
+    transport: String,
+    framer: Framer,
+    start: Instant,
+    last_received: Instant,
+    pinged: bool,
+}
+
+type Handshake = Pin<Box<dyn Future<Output = Result<(Box<Connection>, Login)>>>>;
+
+enum State {
+    Offline,
+    Connecting(Handshake),
+    Online(Box<Connection>),
+}
+
+pub struct Session {
+    pub chat: Chat,
+    profile: Rc<Config>,
+    target: Rc<Config>,
+    state: State,
+    rejoin: Vec<String>,
+}
+
+impl Session {
+    pub fn new(profile: Config) -> Self {
+        let profile = Rc::new(profile);
+        let mut session = Self {
+            chat: Chat::new(&profile.nick, Login::default()),
+            target: profile.clone(),
+            profile,
+            state: State::Offline,
+            rejoin: vec![],
+        };
+        session.start();
+        session
+    }
+
+    pub fn host(&self) -> &str {
+        &self.target.server
+    }
+
+    pub fn status(&self) -> &str {
+        match &self.state {
+            State::Offline => "offline",
+            State::Connecting(_) => "connecting",
+            State::Online(c) => &c.transport,
+        }
+    }
+
+    fn destination(&self, address: Option<(String, Option<u16>)>) -> Result<Rc<Config>> {
+        let Some((name, port)) = address else {
+            return Ok(self.profile.clone());
+        };
+        let endpoint = if name.contains("://") {
+            ensure!(port.is_none(), "Specify the port inside the URL");
+            Endpoint::parse(&name)?
+        } else if port.is_none()
+            && let Some(endpoint) = Directory::open()?.lookup(&name)?
+        {
+            endpoint
+        } else {
+            let host = name.trim_start_matches('[').trim_end_matches(']');
+            tokio_rustls::rustls::pki_types::ServerName::try_from(host)
+                .context("Invalid hostname or unknown network")?;
+            let default = if host.eq_ignore_ascii_case(&self.profile.server) {
+                self.profile.port
+            } else {
+                6697
+            };
+            Endpoint {
+                host: host.into(),
+                port: port.unwrap_or(default),
+                tls: true,
+                channel: None,
+            }
+        };
+        Ok(self.for_endpoint(endpoint))
+    }
+
+    fn for_endpoint(&self, endpoint: Endpoint) -> Rc<Config> {
+        let Endpoint {
+            host,
+            port,
+            tls,
+            channel,
+        } = endpoint;
+        // Credentials and private trust roots belong only to the configured TLS endpoint.
+        let mut target = if tls
+            && host.eq_ignore_ascii_case(&self.profile.server)
+            && port == self.profile.port
+        {
+            self.profile.clone()
+        } else {
+            Rc::new(Config {
+                server: host,
+                port,
+                tls,
+                nick: self.profile.nick.clone(),
+                user: "rustik".into(),
+                real_name: "rustik".into(),
+                join: vec![],
+                auth: Authentication::None,
+                ca_file: None,
+                use_server_password: false,
+            })
+        };
+        if let Some(channel) = channel
+            && !target.join.contains(&channel)
+        {
+            Rc::make_mut(&mut target).join.push(channel);
+        }
+        target
+    }
+
+    fn start(&mut self) {
+        let config = self.target.clone();
+        self.chat.nick.clone_from(&config.nick);
+        self.state = State::Connecting(Box::pin(async move {
+            let (login, lines) = config.registration()?;
+            let (mut stream, transport): (Box<dyn IrcStream>, String) = if config.tls {
+                let (stream, transport) = tls::connect(&config).await?;
+                (Box::new(stream), transport)
+            } else {
+                ensure!(
+                    !config.use_server_password && matches!(config.auth, Authentication::None),
+                    "Credentials require TLS"
+                );
+                let stream = timeout(
+                    Duration::from_secs(20),
+                    TcpStream::connect((config.server.as_str(), config.port)),
+                )
+                .await
+                .context("Connection timed out")??;
+                (Box::new(stream), "PLAINTEXT".into())
+            };
+            send(&mut stream, lines).await?;
+            let start = Instant::now();
+            Ok((
+                Box::new(Connection {
+                    stream,
+                    transport,
+                    framer: Framer::default(),
+                    start,
+                    last_received: start,
+                    pinged: false,
+                }),
+                login,
+            ))
+        }));
+    }
+
+    fn offline(&mut self) {
+        if self.chat.login.ready {
+            self.rejoin = self
+                .chat
+                .buffers
+                .iter()
+                .filter(|b| {
+                    b.joined
+                        && self.chat.features.channel(&b.name)
+                        && !b.name.contains([' ', ',', '\x07'])
+                        && validate(&format!("JOIN {}", b.name)).is_ok()
+                })
+                .map(|b| b.name.clone())
+                .collect();
+        }
+        self.chat.reset_connection();
+        self.state = State::Offline;
+    }
+
+    pub fn failed(&mut self, error: anyhow::Error) {
+        self.offline();
+        self.chat
+            .info(format!("Disconnected · {error:#} · /reconnect to retry"));
+    }
+
+    async fn close(&mut self, quit: String) {
+        if let State::Online(c) = &mut self.state {
+            let _ = timeout(Duration::from_secs(2), async {
+                send(&mut c.stream, vec![quit]).await?;
+                c.stream.shutdown().await?;
+                Ok::<_, anyhow::Error>(())
+            })
+            .await;
+        }
+        self.offline();
+    }
+
+    // Returns true only when the user asked to exit the terminal.
+    pub async fn command(&mut self, line: &str) -> bool {
+        match self.chat.dispatch(line) {
+            Err(error) => self.chat.info(error.to_string()),
+            Ok(Action::Servers(args)) => match Directory::open().and_then(|d| d.command(&args)) {
+                Ok(rows) => {
+                    for row in rows {
+                        self.chat.info(row);
+                    }
+                }
+                Err(error) => self.chat.info(format!("{error:#}")),
+            },
+            Ok(Action::Quit(quit)) => {
+                self.close(quit).await;
+                return true;
+            }
+            Ok(Action::Disconnect(quit)) => {
+                self.close(quit).await;
+                self.chat
+                    .info("Disconnected · /connect or /reconnect to return");
+            }
+            Ok(Action::Reconnect) => {
+                self.close("QUIT :Reconnecting".into()).await;
+                self.start();
+            }
+            Ok(Action::Connect(address)) => {
+                if !matches!(self.state, State::Offline) {
+                    self.chat
+                        .info("Use /disconnect first, or /reconnect to restart this connection");
+                    return false;
+                }
+                let target = match self.destination(address) {
+                    Ok(target) => target,
+                    Err(error) => {
+                        self.chat.info(format!("{error:#}"));
+                        return false;
+                    }
+                };
+                if !target.server.eq_ignore_ascii_case(self.host())
+                    || target.port != self.target.port
+                    || target.tls != self.target.tls
+                {
+                    self.chat = Chat::new(&target.nick, Login::default());
+                    self.rejoin.clear();
+                }
+                self.target = target;
+                self.start();
+            }
+            Ok(Action::Send(lines)) if !lines.is_empty() => {
+                if let State::Online(c) = &mut self.state {
+                    if let Err(error) = send(&mut c.stream, lines).await {
+                        self.failed(error);
+                    }
+                } else {
+                    self.chat.info("No active connection · use /connect");
+                }
+            }
+            Ok(Action::Send(_)) => {}
+        }
+        false
+    }
+
+    // The pinned handshake survives select! cancellation. Writes after a read
+    // run outside select! so a keystroke cannot interrupt a partially sent line.
+    pub async fn read(&mut self, buf: &mut [u8]) -> Result<usize> {
+        match &mut self.state {
+            State::Offline => pending().await,
+            State::Connecting(handshake) => {
+                let (c, login) = handshake.await?;
+                self.chat.login = login;
+                self.chat.info(format!("Connected over {}", c.transport));
+                self.state = State::Online(c);
+                Ok(0)
+            }
+            State::Online(c) => {
+                let n = c.stream.read(buf).await?;
+                ensure!(n > 0, "IRC server closed the connection");
+                c.last_received = Instant::now();
+                c.pinged = false;
+                Ok(n)
+            }
+        }
+    }
+
+    pub async fn receive(&mut self, data: &[u8]) -> Result<()> {
+        let State::Online(c) = &mut self.state else {
+            return Ok(());
+        };
+        for &byte in data {
+            let Some(frame) = c.framer.push(byte) else {
+                continue;
+            };
+            let Ok(line) = frame else {
+                self.chat.info("Dropped an IRC message with invalid UTF-8");
+                continue;
+            };
+            let Some(m) = Message::parse(&line) else {
+                continue;
+            };
+            if m.command == "ERROR" {
+                bail!("IRC server error: {}", style::clean(m.arg(0)));
+            }
+            let ready = self.chat.login.ready;
+            let mut replies = self.chat.receive(&m)?;
+            if !ready && self.chat.login.ready {
+                replies.extend(self.target.join.iter().map(|s| format!("JOIN {s}")));
+                for channel in &self.rejoin {
+                    if !self
+                        .target
+                        .join
+                        .iter()
+                        .flat_map(|s| s.split(','))
+                        .any(|s| self.chat.features.same(s, channel))
+                    {
+                        replies.push(format!("JOIN {channel}"));
+                    }
+                }
+            }
+            send(&mut c.stream, replies).await?;
+        }
+        Ok(())
+    }
+
+    pub async fn tick(&mut self) -> Result<()> {
+        let State::Online(c) = &mut self.state else {
+            return Ok(());
+        };
+        let idle = c.last_received.elapsed();
+        ensure!(
+            self.chat.login.ready || c.start.elapsed() < Duration::from_secs(120),
+            "Registration timed out"
+        );
+        ensure!(idle < Duration::from_secs(240), "IRC server timed out");
+        if self.chat.login.ready && !c.pinged && idle > Duration::from_secs(120) {
+            let ping = format!("PING :rustik-{}", c.start.elapsed().as_secs());
+            send(&mut c.stream, vec![ping]).await?;
+            c.pinged = true;
+        }
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn credentials_and_autojoin_are_scoped_to_the_tls_endpoint() {
+        let profile = crate::config::test_profile(
+            r##"{"Server":"irc.example.org","Port":7001,"Nick":"Tester","Join":["#private"],"Sasl":"PLAIN","SaslAccount":"account","UseServerPassword":true,"CaFile":"ca.pem"}"##,
+        );
+        let session = Session::new(profile);
+        let selected =
+            session.for_endpoint(Endpoint::parse("ircs://IRC.EXAMPLE.ORG:7001/café").unwrap());
+        assert!(selected.use_server_password && selected.tls);
+        assert_eq!(selected.join, ["#private", "#café"]);
+        assert_eq!(session.profile.join, ["#private"]);
+        for url in [
+            "ircs://elsewhere.org:7001",
+            "ircs://irc.example.org",
+            "irc://irc.example.org:7001",
+        ] {
+            let selected = session.for_endpoint(Endpoint::parse(url).unwrap());
+            assert!(selected.join.is_empty() && selected.ca_file.is_none());
+            assert!(!selected.use_server_password && matches!(selected.auth, Authentication::None));
+            let (_, lines) = selected.registration().unwrap();
+            assert_eq!(
+                lines,
+                ["CAP LS 302", "NICK Tester", "USER rustik 0 * :rustik"]
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn disconnect_keeps_drafts_and_forgets_negotiated_state() {
+        let mut s = Session::new(crate::config::test_profile(
+            r#"{"Server":"localhost","Nick":"Tester"}"#,
+        ));
+        s.chat.login.ready = true;
+        s.chat.login.enabled.insert("echo-message".into());
+        s.chat.features.update(&["NETWORK=Test"]);
+        s.chat
+            .receive(&Message::parse(":Tester JOIN #manual").unwrap())
+            .unwrap();
+        s.chat.current_mut().draft = "draft 🌐".into();
+        assert!(!s.command("/disconnect").await);
+        assert_eq!(s.status(), "offline");
+        assert!(!s.chat.login.ready && s.chat.login.enabled.is_empty());
+        assert!(s.chat.features.tokens.is_empty() && s.chat.current().users.is_empty());
+        assert_eq!(s.chat.current().draft, "draft 🌐");
+        assert_eq!(s.rejoin, ["#manual"]);
+        assert!(!s.command("/reconnect").await);
+        assert_eq!(s.status(), "connecting");
+        assert!(s.command("/quit").await);
+        assert_eq!(s.status(), "offline");
+    }
+}
