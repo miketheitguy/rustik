@@ -4,7 +4,7 @@ A Windows-first IRC client written in Rust with a Ratatui interface. Runs in Win
 
 ## Isolated Windows preview
 
-The [Windows MSIX build](packaging/windows/README.md) uses Win32 app isolation and the `rustik.exe` console alias. It requires Windows 11 24H2 with app silo support and a trusted package signature. Configuration and the server directory live in the package's LocalState folder. The following setup instructions cover the ordinary unpackaged builds.
+The [Windows MSIX bundle](packaging/windows/README.md) includes native x64 and ARM64 builds with ident and Windows certificate-store support. It uses Win32 app isolation and the `rustik.exe` console alias. It requires Windows 11 24H2 with app silo support and a trusted package signature. Configuration and the server directory live in the package's LocalState folder. The following setup instructions cover the ordinary unpackaged builds.
 
 ## Start chatting
 

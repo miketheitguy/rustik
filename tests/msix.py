@@ -1,5 +1,6 @@
-"""Check the unsigned Windows packages without installing them or modifying trust."""
+"""Check the unsigned Windows bundle and its packages without installing them or modifying trust."""
 import argparse
+from io import BytesIO
 import platform
 from pathlib import Path
 import struct
@@ -47,12 +48,17 @@ def check_image(path, arch):
     print("PASS", arch, path)
 
 
-def check_package(shared, arch, binary, ident=False):
-    variant = "isolated-usercerts" if shared else "isolated"
-    if ident:
-        variant += "-ident"
-    package = TARGET / "msix" / f"rustik-{variant}-{arch}.msix"
-    with ZipFile(package) as z:
+def check_package(bundle, identity, entry):
+    arch = entry.attrib["Architecture"]
+    package = f"rustik-{arch}.msix"
+    assert entry.get("Type") == "application"
+    assert entry.get("Version") == identity.get("Version")
+    assert entry.get("FileName") == package
+    assert int(entry.attrib["Size"]) == bundle.getinfo(package).file_size
+    target = ARCHES[arch][0] + "-pc-windows-msvc"
+    binary = TARGET / "msix-build" / target / "release/rustik.exe"
+    check_image(binary, arch)
+    with ZipFile(BytesIO(bundle.read(package))) as z:
         assert sorted(z.namelist()) == sorted([
             "rustik.exe", "Assets/StoreLogo.png", "Assets/Square44.png",
             "Assets/Square150.png", "AppxManifest.xml", "AppxBlockMap.xml",
@@ -60,8 +66,10 @@ def check_package(shared, arch, binary, ident=False):
         ])
         assert z.read("rustik.exe") == binary.read_bytes()
         root = ET.fromstring(z.read("AppxManifest.xml"))
-    identity, = root.findall("./{*}Identity")
-    assert identity.get("ProcessorArchitecture") == arch
+    inner, = root.findall("./{*}Identity")
+    assert inner.attrib == {**identity.attrib, "ProcessorArchitecture": arch}
+    dependency, = root.findall("./{*}Dependencies/{*}PackageDependency")
+    assert dependency.get("Name") == "Microsoft.VCLibs.140.00.UWPDesktop"
     app, = root.findall("./{*}Applications/{*}Application")
     assert app.get("Executable") == "rustik.exe"
     assert app.get(UAP18 + "EntryPoint") == "Isolated.App"
@@ -75,40 +83,56 @@ def check_package(shared, arch, binary, ident=False):
     assert alias.get(UAP10 + "Subsystem") == "console"
     command, = alias.findall("./{*}ExecutionAlias")
     assert command.get("Alias") == "rustik.exe"
-    allowed = ["internetClientServer", "privateNetworkClientServer"] if ident else ["internetClient"]
-    if shared:
-        allowed.append("sharedUserCertificates")
-    assert [c.get("Name") for c in root.findall("./{*}Capabilities/*")] == allowed
-    print("PASS", package.name, allowed)
+    caps = root.findall("./{*}Capabilities/*")
+    foundation = "{http://schemas.microsoft.com/appx/manifest/foundation/windows10}Capability"
+    assert [(cap.tag, cap.get("Name")) for cap in caps] == [
+        (foundation, "internetClientServer"),
+        (foundation, "privateNetworkClientServer"),
+        ("{" + NS.rstrip("/") + "}Capability", "sharedUserCertificates"),
+    ]
+    print("PASS", package, "isolation, alias, networking and certificate capabilities")
+    if arch == "arm64" and platform.machine().lower() not in ("arm64", "aarch64"):
+        print("SKIP direct ARM64 activation on", platform.machine())
+        return
+    # Outside the package the client must stop before accessing user data.
+    result = subprocess.run([binary], capture_output=True, timeout=8)
+    assert result.returncode != 0 and b"requires Win32 app isolation" in result.stderr, result
+    print("PASS direct activation refused")
+
+
+def check_bundle():
+    path = TARGET / "msix" / "rustik.msixbundle"
+    manifest = "AppxMetadata/AppxBundleManifest.xml"
+    with ZipFile(path) as bundle:
+        assert sorted(bundle.namelist()) == sorted([
+            "rustik-x64.msix", "rustik-arm64.msix", manifest,
+            "AppxBlockMap.xml", "[Content_Types].xml",
+        ])
+        root = ET.fromstring(bundle.read(manifest))
+        identity, = root.findall("./{*}Identity")
+        template = ET.parse(TARGET.parent / "packaging/windows/AppxManifest.xml")
+        expected, = template.findall("./{*}Identity")
+        for key in ("Name", "Version"):
+            assert identity.get(key) == expected.attrib[key]
+        assert identity.get("Publisher")
+        entries = root.findall("./{*}Packages/{*}Package")
+        assert sorted(p.get("Architecture") for p in entries) == sorted(ARCHES)
+        for entry in entries:
+            check_package(bundle, identity, entry)
+    print("PASS", path.name, identity.attrib)
 
 
 if __name__ == "__main__":
     if not __debug__:
         raise RuntimeError("Run Python with assertions enabled")
     parser = argparse.ArgumentParser()
-    parser.add_argument("arch", nargs="?", choices=ARCHES, default="x64")
-    parser.add_argument("--desktop", action="store_true", help="also check both desktop tools")
-    parser.add_argument("--ident", action="store_true", help="also check the opt-in ident packages")
+    parser.add_argument("--desktop", action="store_true", help="also check desktop tools for both architectures")
     args = parser.parse_args()
-    arch = args.arch
     if args.desktop:
-        desktop = TARGET / "release"
-        if arch == "arm64":
-            desktop /= "arm64"
-        for name in ("rustik.exe", "rustik-cert.exe"):
-            check_image(desktop / name, arch)
-    target = ARCHES[arch][0] + "-pc-windows-msvc"
-    binary = TARGET / "msix-build" / target / "release/rustik.exe"
-    check_image(binary, arch)
-    for shared in (False, True):
-        check_package(shared, arch, binary)
-        if args.ident:
-            check_package(shared, arch, binary, True)
-    if arch == "arm64" and platform.machine().lower() not in ("arm64", "aarch64"):
-        print("SKIP direct ARM64 activation on", platform.machine())
-        raise SystemExit(0)
-    # Execute the build output directly, outside the package. The guard
-    # must run before registry, configuration, terminal or network access.
-    result = subprocess.run([binary], capture_output=True, timeout=8)
-    assert result.returncode != 0 and b"requires Win32 app isolation" in result.stderr, result
-    print("PASS direct activation refused")
+        for arch in ARCHES:
+            desktop = TARGET / "release"
+            if arch == "arm64":
+                desktop /= "arm64"
+            for name in ("rustik.exe", "rustik-cert.exe"):
+                check_image(desktop / name, arch)
+    check_bundle()

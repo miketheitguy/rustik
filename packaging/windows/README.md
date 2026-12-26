@@ -1,50 +1,32 @@
 # Isolated Windows terminal client
 
-The experimental x64 and ARM64 packages use [Win32 app isolation](https://learn.microsoft.com/en-us/windows/win32/secauthz/app-isolation-overview). Microsoft lists the feature as a preview. The manifest targets Windows 11 24H2 build 26100.2161 or newer, using the [release notes](https://learn.microsoft.com/en-us/windows/win32/secauthz/app-isolation-release-notes) for the isolation manifest support floor. Use an up-to-date Windows SDK 10.0.26100 or later and Visual Studio 2022 17.10.2 or newer with C++ build tools.
+The experimental installer includes native x64 and ARM64 packages. Both use [Win32 app isolation](https://learn.microsoft.com/en-us/windows/win32/secauthz/app-isolation-overview). Microsoft lists the feature as a preview. The manifest targets Windows 11 24H2 build 26100.2161 or newer, using the [release notes](https://learn.microsoft.com/en-us/windows/win32/secauthz/app-isolation-release-notes) for the isolation manifest support floor. Use an up-to-date Windows SDK 10.0.26100 or later and Visual Studio 2022 17.10.2 or newer with C++ build tools.
 
 ## Build
 
-From the repository root in PowerShell on Windows, with rustup for x64 MSVC and Python 3 installed, run
+Build on Windows x64 with Rustup, Python 3, the Windows SDK and the [MSVC x64, ARM64 and Clang tools](../../README.md#start-chatting). From the repository root in PowerShell, run
 
 ```powershell
 rustup toolchain install nightly-2026-10-01 --profile minimal --component rust-src
 ./packaging/windows/build.ps1
-./packaging/windows/build.ps1 -SharedUserCertificates
 python tests/msix.py
 ```
 
-For ARM64, also install the [ARM64 compiler and Clang prerequisites](../../README.md#start-chatting). The same pinned nightly can cross-compile on x64. After installing the toolchain, run
+The single release file is **`target/msix/rustik.msixbundle`**. Windows selects the applicable architecture at deployment. The build calls [release.ps1](release.ps1) with the `msix` feature for both targets, preserving the release hardening flags. MakeAppx validates each package and bundles just the two new packages, using the version from [AppxManifest.xml](AppxManifest.xml). Both share the same publisher, application identity, console alias and capabilities. Ignore any standalone MSIX files left from older builds.
 
-```powershell
-./packaging/windows/build.ps1 -Architecture arm64
-./packaging/windows/build.ps1 -Architecture arm64 -SharedUserCertificates
-python tests/msix.py arm64
-```
+Sign the **bundle** before installation. The component packages can remain unsigned. Microsoft’s [bundling guidance](https://learn.microsoft.com/en-us/windows/msix/packaging-tool/bundle-msix-packages) advises continuing to distribute updates as bundles once you publish one. Increment the manifest version for each release.
 
-The ARM64 files end in `-arm64.msix`. Choose the package and VCLibs framework matching the destination architecture. The package identity, alias and requested capabilities stay the same. Cross-host checks skip direct ARM64 execution. Run the activation checks on a native ARM64 system.
+### Required capabilities
 
-The build calls [release.ps1](release.ps1) with the `msix` feature and a separate Cargo output directory. All variants use the desktop release's stack protection and linker checks. The SDK's MakeAppx validator checks the package. It stages only the client, manifest and logos. No certificate generator, profile, password, private key or full-trust helper is bundled. All outputs are **unsigned** and have the same package identity. Choose one per installation.
+Every installation includes all three [Windows capabilities](https://learn.microsoft.com/en-us/windows/apps/package-and-deploy/app-capability-declarations).
 
-| File under target/msix | Requested capabilities |
+| Capability | Purpose |
 | --- | --- |
-| rustik-isolated-x64.msix | internetClient |
-| rustik-isolated-usercerts-x64.msix | internetClient and sharedUserCertificates |
-| rustik-isolated-arm64.msix | internetClient |
-| rustik-isolated-usercerts-arm64.msix | internetClient and sharedUserCertificates |
+| `internetClientServer` | Outbound IRC connections and inbound [ident](../../docs/identd.md) callbacks |
+| `privateNetworkClientServer` | Access to local gateways for PCP, NAT-PMP and UPnP IGD, plus LAN connections |
+| `sharedUserCertificates` | Access to the user's certificate store for SASL EXTERNAL |
 
-The default requests outbound Internet access. Neither standard variant requests private network access, broad filesystem access, runFullTrust, an inbound listener or a loopback exemption. AppContainer network isolation can prevent access to LAN, loopback and VPN endpoints. Use the ordinary binary for the repository's loopback IRC fixtures.
-
-### Optional ident packages
-
-For [temporary ident replies](../../docs/identd.md), build the inbound-capable variants as well. Add `-Architecture arm64` to both builds and substitute `arm64` in the test for ARM64.
-
-```powershell
-./packaging/windows/build.ps1 -Ident
-./packaging/windows/build.ps1 -Ident -SharedUserCertificates
-python tests/msix.py x64 --ident
-```
-
-The `-ident-x64.msix` and `-usercerts-ident-x64.msix` variants request `internetClientServer` and `privateNetworkClientServer` for callbacks and gateway access. Only the latter adds `sharedUserCertificates`. The worker runs inside the isolated process. The profile must also enable ident. Verify the installed package with an authorized remote IRC server on your network. Offline manifest checks cannot establish firewall reachability.
+The profile controls ident and authentication at runtime. The ident worker runs in the isolated process and opens a listener only during an enabled registration. The bundle contains the client, logos and package metadata. Provision certificates separately. The app requests no full-trust helper, broad filesystem access or loopback exemption. Use the desktop build for loopback IRC fixtures.
 
 ## How isolation works
 
@@ -61,7 +43,7 @@ Use an existing trusted **code-signing** identity whose subject matches the mani
 ```powershell
 $cert = Get-Item -LiteralPath "Cert:\CurrentUser\My\$env:RUSTIK_SIGNING_THUMBPRINT"
 ./packaging/windows/build.ps1 -Publisher $cert.Subject
-$file = (Resolve-Path target/msix/rustik-isolated-x64.msix).Path
+$file = (Resolve-Path target/msix/rustik.msixbundle).Path
 signtool sign /fd SHA256 /sha1 $cert.Thumbprint $file
 if ($LASTEXITCODE) { throw 'Signing failed' }
 signtool verify /pa /v $file
@@ -88,8 +70,8 @@ The settings follow the [ordinary JSON schema](../../README.md). For Libera.Chat
 
 The isolated build stores [editable themes](../../README.md#color-themes) in `LocalState\themes`. Run `/theme path` to locate the folder. At startup rustik creates any missing starter files from the JSON included in the executable. Use `/theme export Harbor Midnight` to make a copy, edit the JSON, then run `/theme reload` and `/theme Midnight`. The same folder holds all user-added themes. No extra package capabilities are needed. Back up any edits before uninstalling.
 
-The optional [sharedUserCertificates capability](https://learn.microsoft.com/en-us/windows/apps/develop/security/certificates) grants broader read access than one configured thumbprint. The client still selects a unique certificate by fingerprint. Provision keys separately using the ordinary rustik-cert tool. Test CNG private-key access and any consent UI under isolation before relying on store-backed EXTERNAL. Verify inherited password variables on the intended terminal. The client stops if required credentials are missing.
+The [sharedUserCertificates capability](https://learn.microsoft.com/en-us/windows/apps/develop/security/certificates) permits broader certificate access than the single configured thumbprint. The client still selects a unique certificate by fingerprint. Provision keys separately using the ordinary rustik-cert tool. Test CNG private-key access and any consent UI under isolation before relying on store-backed EXTERNAL. Verify inherited password variables on the intended terminal. The client stops if required credentials are missing.
 
 ## Evidence and remaining work
 
-MakeAppx validated both unsigned variants for x64 and ARM64. Offline tests check the exact payload, PE and manifest architecture, alias and capabilities. The x64 executable refused to start as an ordinary desktop process. The ARM64 build still needs native runtime testing. A trusted deployment still needs the installed smoke test, interactive Ratatui input and output, TLS connectivity, profile persistence and SASL with the intended provider.
+MakeAppx validated both packages and created the unsigned bundle. Offline tests inspect the bundle manifest, package identities, payloads, PE architecture, alias, isolation and capabilities. The x64 executable refused direct activation outside the package. Verify native ARM64 execution, the installed alias, interactive terminal, ident callbacks, gateway discovery and store-backed SASL on trusted test systems after signing.

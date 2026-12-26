@@ -42,7 +42,7 @@ jobs:
           python tests/conformance.py target/release/rustik.exe
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           python tests/ident.py target/release/rustik.exe
-      - name: Check isolated MSIX packages
+      - name: Build and check the isolated x64 and ARM64 MSIX bundle
         if: runner.os == 'Windows'
         shell: pwsh
         run: |
@@ -50,21 +50,9 @@ jobs:
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           cargo test --locked --features msix
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          ./packaging/windows/build.ps1
-          ./packaging/windows/build.ps1 -SharedUserCertificates
-          ./packaging/windows/build.ps1 -Ident
-          ./packaging/windows/build.ps1 -Ident -SharedUserCertificates
-          python tests/msix.py x64 --desktop --ident
-      - name: Cross-build and inspect hardened ARM64 tools and MSIX packages
-        if: runner.os == 'Windows'
-        shell: pwsh
-        run: |
           ./packaging/windows/release.ps1 -Architecture arm64
-          ./packaging/windows/build.ps1 -Architecture arm64
-          ./packaging/windows/build.ps1 -Architecture arm64 -SharedUserCertificates
-          ./packaging/windows/build.ps1 -Architecture arm64 -Ident
-          ./packaging/windows/build.ps1 -Architecture arm64 -Ident -SharedUserCertificates
-          python tests/msix.py arm64 --desktop --ident
+          ./packaging/windows/build.ps1
+          python tests/msix.py --desktop
       - if: runner.os == 'Linux'
         run: |
           release="target/linux/$(rustc -vV | sed -n 's/^host: //p')/release"
