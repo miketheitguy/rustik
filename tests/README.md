@@ -30,9 +30,12 @@ On Linux use Python 3.11 or newer with its standard library.
 ```sh
 binary=target/linux/$(rustc -vV | sed -n 's/^host: //p')/release/rustik
 python3 tests/elf.py "$binary"
+python3 tests/cfi.py "$(dirname "$binary")/examples/cfi_probe" enabled
 cargo test --locked --bin rustik -- --ignored --exact linux::tests::strict_policy --nocapture
 python3 tests/terminal.py "$binary"
 ```
+
+The CFI probe runs separately with the client's release flags. It checks that a matching indirect call succeeds and a mismatched pointer type triggers a trap. For the GNU ld fallback, run the probe from that build with `disabled` and expect both calls to return. Run cross-built binaries on the target architecture.
 
 The harness launches rustik without arguments and supplies a temporary UTF-8 JSON profile through `RUSTIK_CONFIG`. It leaves normal profiles untouched.
 

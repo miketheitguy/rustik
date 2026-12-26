@@ -20,7 +20,7 @@ jobs:
       - run: cargo fmt --check
       - run: cargo clippy --locked --all-targets -- -D warnings
       - run: cargo test --locked
-      - name: Build and inspect the default x86-64 Linux CFI release
+      - name: Build and inspect the default Linux CFI release
         if: runner.os == 'Linux'
         run: |
           rustup toolchain install nightly-2026-10-01 --profile minimal --component rust-src
@@ -60,13 +60,17 @@ jobs:
           python tests/msix.py arm64 --desktop
       - if: runner.os == 'Linux'
         run: |
-          binary=target/linux/x86_64-unknown-linux-gnu/release/rustik
+          release="target/linux/$(rustc -vV | sed -n 's/^host: //p')/release"
+          python3 tests/cfi.py "$release/examples/cfi_probe" enabled
+          binary="$release/rustik"
           python3 tests/terminal.py "$binary"
           python3 tests/conformance.py "$binary"
       - name: Exercise the Linux GNU ld fallback without CFI
         if: runner.os == 'Linux'
         run: |
           CARGO_TARGET_DIR="$PWD/target/linux-bfd" RUSTIK_CFI=0 bash packaging/linux/release.sh
-          binary=target/linux-bfd/x86_64-unknown-linux-gnu/release/rustik
+          release="target/linux-bfd/$(rustc -vV | sed -n 's/^host: //p')/release"
+          python3 tests/cfi.py "$release/examples/cfi_probe" disabled
+          binary="$release/rustik"
           python3 tests/terminal.py "$binary"
           python3 tests/conformance.py "$binary"

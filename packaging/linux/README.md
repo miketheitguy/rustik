@@ -25,7 +25,7 @@ Unsupported tunables may be ignored. The displayed MTE status reports the thread
 
 ### LLVM Control-Flow Integrity
 
-The release script enables CFI by default on GNU/Linux x86-64. ARM64 defaults to GNU ld with CFI disabled pending runtime validation. A failed CFI build stops the release. To explicitly build the GNU ld fallback in a separate directory, run
+The release script enables CFI by default on GNU/Linux x86-64 and ARM64. A failed CFI build stops the release. To explicitly build the GNU ld fallback in a separate directory, run
 
 ```sh
 CARGO_TARGET_DIR="$PWD/target/linux-bfd" RUSTIK_CFI=0 bash packaging/linux/release.sh
@@ -33,7 +33,7 @@ CARGO_TARGET_DIR="$PWD/target/linux-bfd" RUSTIK_CFI=0 bash packaging/linux/relea
 
 [LLVM CFI](https://doc.rust-lang.org/unstable-book/compiler-flags/sanitizer.html#controlflowintegrity) checks indirect call targets against the expected function type. A failed check terminates the process. CFI builds use Rust's bundled LLD and linker-plugin LTO for Rust code, including the rebuilt standard library. Native AWS-LC code is outside this CFI coverage. The pinned LLD lacks GNU ld's memory-seal property. Runtime MDWE and mseal still apply.
 
-The [CFI exception](cfi.ignore) matches functions containing `min_stack_size`. Rust's Unix thread setup resolves glibc's private `__pthread_get_minstack` dynamically. Without the exception, CFI terminated the client when it started its first terminal worker. Recheck this exception and run the real terminal and protocol tests whenever the toolchain or glibc changes. The CFI variant has been exercised on x86-64 only.
+The [CFI exception](cfi.ignore) matches functions containing `min_stack_size`. Rust's Unix thread setup resolves glibc's private `__pthread_get_minstack` dynamically. Without the exception, CFI terminated the client when it started its first terminal worker. Recheck this exception and run the [CFI, terminal and protocol tests](../../tests/README.md) whenever the toolchain or glibc changes. The release script builds a separate CFI probe under `release/examples`. Distribute only the client.
 
 ## Policy
 

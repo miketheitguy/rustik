@@ -15,15 +15,14 @@ fn main() {
             return;
         }
         println!("cargo:rerun-if-env-changed=RUSTIK_CFI");
-        let (branch, default_cfi) = match env::var("CARGO_CFG_TARGET_ARCH").as_deref() {
-            Ok("x86_64") => ("cf-protection=full", true),
-            Ok("aarch64") => ("branch-protection=bti,pac-ret,gcs", false),
+        let branch = match env::var("CARGO_CFG_TARGET_ARCH").as_deref() {
+            Ok("x86_64") => "cf-protection=full",
+            Ok("aarch64") => "branch-protection=bti,pac-ret,gcs",
             _ => panic!("Unsupported hardened Linux architecture"),
         };
         let cfi = match env::var("RUSTIK_CFI").as_deref() {
-            Ok("1") => true,
+            Ok("1") | Err(env::VarError::NotPresent) => true,
             Ok("0") => false,
-            Err(env::VarError::NotPresent) => default_cfi,
             _ => panic!("RUSTIK_CFI must be 0 or 1"),
         };
         if cfi {

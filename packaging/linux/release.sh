@@ -7,18 +7,16 @@ host=$(rustc +"$toolchain" -vV | sed -n 's/^host: //p')
 target=${RUSTIK_TARGET:-$host}
 case "$target" in
     x86_64-unknown-linux-gnu)
-        default_cfi=1
         arch_flags='-Z cf-protection=full'
         native_flags='-fcf-protection=full'
         ;;
     aarch64-unknown-linux-gnu)
-        default_cfi=0
         arch_flags='-Z branch-protection=bti,pac-ret,gcs'
         native_flags='-mbranch-protection=standard'
         ;;
     *) echo "Unsupported release target $target" >&2; exit 1 ;;
 esac
-cfi=${RUSTIK_CFI-$default_cfi}
+cfi=${RUSTIK_CFI-1}
 if [[ "$cfi" != 0 && "$cfi" != 1 ]]; then
     echo "RUSTIK_CFI must be 0 or 1" >&2
     exit 1
@@ -53,7 +51,7 @@ else
 fi
 native="-O2 -fPIC -U_FORTIFY_SOURCE -D_FORTIFY_SOURCE=3 -fstack-protector-all -fstack-clash-protection $native_flags"
 export "CFLAGS_${target//-/_}=$native"
-cargo +"$toolchain" build --locked --release --bin rustik --target "$target" \
+cargo +"$toolchain" build --locked --release --bin rustik --example cfi_probe --target "$target" \
     --features hardened -Zbuild-std=std,panic_abort
 binary="$CARGO_TARGET_DIR/$target/release/rustik"
 python3 tests/elf.py "$binary"
