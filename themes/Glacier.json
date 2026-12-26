@@ -1,0 +1,10 @@
+{
+  "Name": "Glacier",
+  "Base": "#030911",
+  "Panel": "#102139",
+  "Ink": "#EAF6FF",
+  "Muted": "#8BA7C3",
+  "Accent": "#54E3FF",
+  "Nick": "#85AAFF",
+  "Alert": "#FF9AAF"
+}

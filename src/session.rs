@@ -5,7 +5,9 @@ use crate::{
     login::Login,
     send,
     servers::{Directory, Endpoint},
-    style, tls,
+    style,
+    theme::Themes,
+    tls,
     wire::{Framer, Message, validate},
 };
 use anyhow::{Context, Result, bail, ensure};
@@ -42,6 +44,7 @@ enum State {
 
 pub struct Session {
     pub chat: Chat,
+    pub themes: Themes,
     profile: Rc<Config>,
     target: Rc<Config>,
     state: State,
@@ -49,18 +52,22 @@ pub struct Session {
 }
 
 impl Session {
-    pub fn new(profile: Config) -> Self {
+    pub fn new(profile: Config, root: Result<std::path::PathBuf>) -> Result<Self> {
+        let (themes, notices) = Themes::open(root, &profile.theme)?;
         let profile = Rc::new(profile);
         let mut session = Self {
+            themes,
             chat: Chat::new(&profile.nick, Login::default()),
             target: profile.clone(),
             profile,
             state: State::Offline,
             rejoin: vec![],
         };
-        session.chat.theme = session.profile.theme;
+        for notice in notices {
+            session.chat.info(notice);
+        }
         session.start();
-        session
+        Ok(session)
     }
 
     pub fn host(&self) -> &str {
@@ -121,7 +128,7 @@ impl Session {
         } else {
             Rc::new(Config {
                 server: host,
-                theme: self.chat.theme,
+                theme: self.profile.theme.clone(),
                 port,
                 tls,
                 nick: self.profile.nick.clone(),
@@ -215,6 +222,14 @@ impl Session {
     pub async fn command(&mut self, line: &str) -> bool {
         match self.chat.dispatch(line) {
             Err(error) => self.chat.info(error.to_string()),
+            Ok(Action::Theme(args)) => match self.themes.command(&args) {
+                Ok(rows) => {
+                    for row in rows {
+                        self.chat.info(row);
+                    }
+                }
+                Err(e) => self.chat.info(style::clean(&format!("{e:#}"))),
+            },
             Ok(Action::Servers(args)) => match Directory::open().and_then(|d| d.command(&args)) {
                 Ok(rows) => {
                     for row in rows {
@@ -253,10 +268,7 @@ impl Session {
                     || target.port != self.target.port
                     || target.tls != self.target.tls
                 {
-                    self.chat = Chat {
-                        theme: self.chat.theme,
-                        ..Chat::new(&target.nick, Login::default())
-                    };
+                    self.chat = Chat::new(&target.nick, Login::default());
                     self.rejoin.clear();
                 }
                 self.target = target;
@@ -426,7 +438,7 @@ mod tests {
         let profile = crate::config::test_profile(
             r##"{"Server":"irc.example.org","Port":7001,"Nick":"Tester","Join":["#private"],"Sasl":"PLAIN","SaslAccount":"account","UseServerPassword":true,"CaFile":"ca.pem"}"##,
         );
-        let session = Session::new(profile);
+        let session = Session::new(profile, Err(anyhow::anyhow!("test"))).unwrap();
         let selected =
             session.for_endpoint(Endpoint::parse("ircs://IRC.EXAMPLE.ORG:7001/café").unwrap());
         assert!(selected.use_server_password && selected.tls);
@@ -450,9 +462,11 @@ mod tests {
 
     #[tokio::test]
     async fn disconnect_keeps_drafts_and_forgets_negotiated_state() {
-        let mut s = Session::new(crate::config::test_profile(
-            r#"{"Server":"localhost","Nick":"Tester"}"#,
-        ));
+        let mut s = Session::new(
+            crate::config::test_profile(r#"{"Server":"localhost","Nick":"Tester"}"#),
+            Err(anyhow::anyhow!("test")),
+        )
+        .unwrap();
         s.chat.login.ready = true;
         s.chat.login.enabled.insert("echo-message".into());
         s.chat.features.update(&["NETWORK=Test"]);

@@ -1,4 +1,4 @@
-use crate::{chat::Chat, style::*};
+use crate::{chat::Chat, style::*, theme::Theme};
 use crossterm::{
     cursor::{Hide, Show},
     event::{
@@ -66,10 +66,10 @@ impl Terminal {
         result
     }
 
-    pub fn draw(&mut self, c: &Chat, host: &str, transport: &str) -> io::Result<()> {
+    pub fn draw(&mut self, c: &Chat, theme: &Theme, host: &str, transport: &str) -> io::Result<()> {
         self.cursor = self.cursor.min(c.current().draft.len());
         self.screen
-            .draw(|f| render(f, c, host, transport, self.cursor))?;
+            .draw(|f| render(f, c, theme, host, transport, self.cursor))?;
         Ok(())
     }
 
@@ -159,12 +159,11 @@ fn edit(s: &mut String, pos: &mut usize, key: KeyCode) {
     }
 }
 
-fn bar(theme: &crate::theme::Theme, color: u32, text: &str) -> Paragraph<'static> {
+fn bar(theme: &Theme, color: u32, text: &str) -> Paragraph<'static> {
     Paragraph::new(clean(text)).style(Style::default().bg(rgb(theme.panel)).fg(rgb(color)))
 }
 
-fn tabs(chat: &Chat) -> Tabs<'static> {
-    let theme = chat.theme;
+fn tabs(chat: &Chat, theme: &Theme) -> Tabs<'static> {
     let labels = chat
         .buffers
         .iter()
@@ -201,8 +200,7 @@ fn tabs(chat: &Chat) -> Tabs<'static> {
     )
 }
 
-fn render(f: &mut Frame, c: &Chat, host: &str, transport: &str, cursor: usize) {
-    let theme = c.theme;
+fn render(f: &mut Frame, c: &Chat, theme: &Theme, host: &str, transport: &str, cursor: usize) {
     let area = f.area();
     if area.height < 6 || area.width == 0 {
         return;
@@ -260,7 +258,7 @@ fn render(f: &mut Frame, c: &Chat, host: &str, transport: &str, cursor: usize) {
         ),
         header,
     );
-    f.render_widget(tabs(c), tabbar);
+    f.render_widget(tabs(c, theme), tabbar);
     f.render_widget(bar(theme, theme.ink, &detail), detailbar);
     let available = usize::from(log.height);
     let mut history = vec![];
@@ -373,10 +371,10 @@ mod tests {
         let mut chat = Chat::new("nick", Login::default());
         chat.info("hello");
         let mut screen = Screen::new(ratatui::backend::TestBackend::new(80, 10)).unwrap();
-        for theme in crate::theme::THEMES {
-            chat.theme = theme;
+        for data in crate::theme::STARTERS {
+            let theme = Theme::parse(data).unwrap();
             screen
-                .draw(|f| render(f, &chat, "server", "offline", 0))
+                .draw(|f| render(f, &chat, &theme, "server", "offline", 0))
                 .unwrap();
             let buffer = screen.backend().buffer();
             assert_eq!(buffer[(1, 0)].fg, rgb(theme.accent));
@@ -394,11 +392,21 @@ mod tests {
         chat.info("hello \x1b]0;pwned\x07界🌐");
         chat.current_mut().draft = "long draft 界".into();
         let pos = chat.current().draft.len();
+        let theme = Theme::parse(crate::theme::STARTERS[0]).unwrap();
         for width in [1, 9, 30, 60, 130] {
             let backend = ratatui::backend::TestBackend::new(width, 14);
             let mut screen = Screen::new(backend).unwrap();
             screen
-                .draw(|f| render(f, &chat, "server\x1b[5m", "TLS 1.3 X25519MLKEM768", pos))
+                .draw(|f| {
+                    render(
+                        f,
+                        &chat,
+                        &theme,
+                        "server\x1b[5m",
+                        "TLS 1.3 X25519MLKEM768",
+                        pos,
+                    )
+                })
                 .unwrap();
             assert!(screen.get_cursor_position().unwrap().x < width);
             let cells = screen.backend().buffer().content();

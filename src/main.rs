@@ -43,7 +43,7 @@ async fn main() -> Result<()> {
         io::stdin().is_terminal() && io::stdout().is_terminal(),
         "Run rustik in an interactive UTF-8 terminal"
     );
-    run(Session::new(options)).await
+    run(Session::new(options, config::data_dir())?).await
 }
 
 async fn send(stream: &mut (impl AsyncWrite + Unpin), lines: Vec<String>) -> Result<()> {
@@ -91,7 +91,7 @@ async fn run(mut session: Session) -> Result<()> {
                     dirty=true;
                 }
                 if dirty {
-                    term.draw(&session.chat,session.host(),session.status())?;
+                    term.draw(&session.chat, &session.themes.current, session.host(), session.status())?;
                     dirty = false;
                 }
             }

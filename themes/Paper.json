@@ -1,0 +1,10 @@
+{
+  "Name": "Paper",
+  "Base": "#FFFAF0",
+  "Panel": "#EFE6D5",
+  "Ink": "#282735",
+  "Muted": "#6B6159",
+  "Accent": "#00665F",
+  "Nick": "#844059",
+  "Alert": "#974008"
+}

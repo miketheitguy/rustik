@@ -1,0 +1,10 @@
+{
+  "Name": "Harbor",
+  "Base": "#0F1926",
+  "Panel": "#192839",
+  "Ink": "#DBE5EF",
+  "Muted": "#869DB5",
+  "Accent": "#59E4BF",
+  "Nick": "#83BDFF",
+  "Alert": "#FFC170"
+}

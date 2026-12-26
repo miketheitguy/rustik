@@ -169,7 +169,7 @@ mod tests {
         let lines = wrap(
             "\x04123456,00ffaa界界e\u{301}\x1b[2J",
             4,
-            crate::theme::DEFAULT,
+            &Theme::parse(crate::theme::STARTERS[0]).unwrap(),
         );
         assert_eq!(lines[0].spans[0].style.fg, Some(Color::Rgb(18, 52, 86)));
         assert_eq!(lines[1].spans[0].style.bg, Some(Color::Rgb(0, 255, 170)));
@@ -177,7 +177,7 @@ mod tests {
     }
     #[test]
     fn light_theme_preserves_irc_colors_and_reset() {
-        let paper = crate::theme::named("Paper").unwrap();
+        let paper = &Theme::parse(include_str!("../themes/Paper.json")).unwrap();
         let lines = wrap("\x0459e4bf界\x04abcdef,123456ä\x0f!", 40, paper);
         let spans = &lines[0].spans;
         assert_eq!(spans[0].style.fg, Some(rgb(0x59e4bf)));
@@ -190,7 +190,11 @@ mod tests {
 
     #[test]
     fn decimal_and_toggles() {
-        let lines = wrap("\x0304,hello\x02bold\x02\x0f!", 60, crate::theme::DEFAULT);
+        let lines = wrap(
+            "\x0304,hello\x02bold\x02\x0f!",
+            60,
+            &Theme::parse(crate::theme::STARTERS[0]).unwrap(),
+        );
         let spans = &lines[0].spans;
         assert_eq!(spans[0].style.fg, Some(Color::Rgb(255, 0, 0)));
         assert_eq!(spans[0].content, ",hello");

@@ -20,9 +20,26 @@ For JSON, copy [config.example.json](config.example.json) to the desired locatio
 
 ## Color themes
 
-Type `/theme` to see the current theme and available names. Try `/theme Ember` for amber and sage, `/theme Dusk` for lavender and pink, `/theme Glacier` for bright cyan on near-black, or `/theme Paper` for dark text on ivory. Use `/theme Harbor` to return to navy and mint.
+Use `/theme` to list the available palettes and `/theme Ember` to switch every buffer until you exit. To select one at startup, set `"Theme": "Ember"` in JSON or the `Theme` registry string. The default is Harbor.
 
-The change applies immediately to every buffer and lasts until you exit. To start with a particular theme, add `"Theme": "Ember"` to your JSON profile or set the Windows registry string `Theme` to `Ember`. IRC messages keep their explicit colors. When a sender specifies only a foreground with too little contrast, rustik adds a contrasting background to that text.
+Rustik copies missing [starter files](themes/) into the following folder at startup. Harbor, Dusk, Ember, Glacier and Paper use the same loader as any theme you add. You can edit them directly. Existing files are never overwritten. Removing a starter file restores its original colors on the next launch.
+
+| Build | Theme folder |
+| --- | --- |
+| Windows MSIX | `%LOCALAPPDATA%\Packages\<PackageFamilyName>\LocalState\themes` |
+| Windows unpackaged | `%USERPROFILE%\.rustik\themes` |
+| Linux | `~/.rustik/themes` |
+
+### Create a theme
+
+1. Run `/theme export Harbor Midnight` to make a copy called `Midnight.json`. Use `/theme path` to find the folder.
+2. Edit the copy with a UTF-8 text editor. You can also add your own JSON file using [Harbor.json](themes/Harbor.json) as a template. Give it a unique `Name`. Rustik selects themes by that field, ignoring case.
+3. Run `/theme validate Midnight` to check the file on disk and see its minimum text contrast. A ratio below 4.5 to 1 produces a warning.
+4. Run `/theme reload` and `/theme Midnight`. Later edits to the active theme only need `/theme reload`.
+
+Use all seven colors in `#RRGGBB` format. `Base` and `Panel` are backgrounds, `Ink` is ordinary text, `Muted` covers timestamps and hints, `Accent` marks the current tab and your nickname, `Nick` colors other senders, and `Alert` highlights unread tabs and warnings. Explicit IRC colors stay intact. Rustik supplies a contrasting background if a sender specifies only a hard-to-read foreground.
+
+Names can contain 1–48 letters, numbers, underscores or hyphens. Windows device names and the theme subcommands are reserved. Keep up to 128 JSON files (including starters) of at most 16 KiB each in the folder. Rustik skips invalid files, links and duplicate names after the first file in filename order. A failed edit leaves the active colors in place. If the configured theme is unavailable at startup, rustik falls back to Harbor.
 
 ## Settings
 
@@ -31,7 +48,7 @@ The table gives the JSON property names and corresponding registry value types. 
 | Name | Registry type | Meaning |
 | --- | --- | --- |
 | Server, Nick | REG_SZ | Required server hostname or IP address and nickname |
-| Theme | REG_SZ | Harbor (default), Dusk, Ember, Glacier or Paper. Names are case-insensitive. |
+| Theme | REG_SZ | Name of a [color theme](#color-themes). Defaults to Harbor |
 | Port | REG_DWORD | TLS port, default 6697 |
 | User, RealName | REG_SZ | Registration fields, both default to rustik |
 | Join | REG_MULTI_SZ | Channels to join after welcome, one per line in Registry Editor |
@@ -117,6 +134,9 @@ The first directory lookup copies [servers.json](servers.json) to `~/.rustik/ser
 | `/join !!room`, `/creator !ABCDEroom` | Request creation of an RFC 2811 safe channel or look up its creator |
 | `/silence +*!*@host` | Request server-side filtering where SILENCE is advertised |
 | `/theme`, `/theme Dusk` | List themes or switch for the current session |
+| `/theme path`, `/theme reload` | Show the theme folder or reread its files |
+| `/theme validate Dusk` | Check the saved theme and its contrast without applying it |
+| `/theme export Dusk [name]` | Save a copy of a loaded theme under a new name. The default copy is Dusk-copy |
 | `/help`, `/raw HELP` | Show local help or ask the server for help |
 
 Aliases and ignores last for the current session across reconnects. Alias templates accept `$1` through `$9`, `$*` for all arguments and `$` for a dollar sign. Without placeholders the arguments are appended. Moderation shortcuts accept an optional leading channel and multiple targets. A bare nickname in a ban becomes `nick!*@*`. Use `/raw CONNECT` for the IRC operator command.

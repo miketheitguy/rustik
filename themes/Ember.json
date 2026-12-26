@@ -1,0 +1,10 @@
+{
+  "Name": "Ember",
+  "Base": "#201915",
+  "Panel": "#382921",
+  "Ink": "#F6E6CD",
+  "Muted": "#B8A18E",
+  "Accent": "#FFB263",
+  "Nick": "#B9D691",
+  "Alert": "#FF9382"
+}

@@ -64,6 +64,19 @@ def exchange(listener, terminal, context, version, group):
             expect_screen(terminal, b"offline")
             port = listener.getsockname()[1]
             if stage == "disconnect":
+                # Exercise the installed files and live switching while offline.
+                themes = Path(os.environ["RUSTIK_CONFIG"]).parent / ".rustik" / "themes"
+                assert (themes / "Harbor.json").is_file()
+                type_line(terminal, "/theme export Harbor Twilight")
+                expect_screen(terminal, b"Exported")
+                path = themes / "Twilight.json"
+                colors = json.loads(path.read_text(encoding="utf-8"))
+                colors["Accent"] = "#A1B2C3"
+                path.write_text(json.dumps(colors), encoding="utf-8")
+                type_line(terminal, "/theme reload")
+                expect_screen(terminal, b"Loaded 6")
+                type_line(terminal, "/theme twilight")
+                expect_screen(terminal, b"38;2;161;178;195")
                 type_line(terminal, "/servers show Libera")
                 expect_screen(terminal, b"irc.libera.chat")
                 type_line(terminal, "/servers add TestNet irc://127.0.0.1:1")

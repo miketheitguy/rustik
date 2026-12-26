@@ -127,14 +127,7 @@ fn valid_name(name: &str) -> Result<()> {
 
 impl Directory {
     pub fn open() -> Result<Self> {
-        #[cfg(all(windows, feature = "msix"))]
-        let path = crate::isolation::state_dir()?.join("servers.json");
-        #[cfg(not(all(windows, feature = "msix")))]
-        let path = std::env::home_dir()
-            .filter(|p| p.is_absolute())
-            .context("Missing home directory")?
-            .join(".rustik")
-            .join("servers.json");
+        let path = crate::config::data_dir()?.join("servers.json");
         Self::load(&path).with_context(|| format!("Reading {}", path.display()))
     }
 

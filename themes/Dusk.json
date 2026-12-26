@@ -1,0 +1,10 @@
+{
+  "Name": "Dusk",
+  "Base": "#1C162B",
+  "Panel": "#302442",
+  "Ink": "#F0E7FF",
+  "Muted": "#B09DC8",
+  "Accent": "#F6A4D5",
+  "Nick": "#BFA6FF",
+  "Alert": "#FFC888"
+}

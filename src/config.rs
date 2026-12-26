@@ -69,7 +69,7 @@ pub enum Authentication {
 
 #[derive(Clone)]
 pub struct Config {
-    pub theme: &'static theme::Theme,
+    pub theme: String,
     pub tls: bool,
     pub server: String,
     pub nick: String,
@@ -160,13 +160,10 @@ impl Profile {
                 "PLAIN requires SaslAccount only. EXTERNAL requires a certificate and accepts optional SaslAuthzid. NONE takes no credentials."
             ),
         };
+        let theme = self.theme.unwrap_or_else(|| "Harbor".to_owned());
+        theme::check_name(&theme)?;
         Ok(Config {
-            theme: self
-                .theme
-                .as_deref()
-                .map(theme::named)
-                .transpose()?
-                .unwrap_or(theme::DEFAULT),
+            theme,
             tls: true,
             server: self.server,
             nick: self.nick,
@@ -205,6 +202,16 @@ fn load_file(path: &Path) -> Result<Config> {
         path.parent().context("Expected a config file")?,
     )
     .with_context(|| format!("Invalid {}", path.display()))
+}
+
+pub fn data_dir() -> Result<PathBuf> {
+    #[cfg(all(windows, feature = "msix"))]
+    return crate::isolation::state_dir();
+    #[cfg(not(all(windows, feature = "msix")))]
+    Ok(env::home_dir()
+        .filter(|p| p.is_absolute())
+        .context("Missing home directory")?
+        .join(".rustik"))
 }
 
 pub fn load() -> Result<Config> {
@@ -414,15 +421,15 @@ mod tests {
     #[test]
     fn theme_setting() {
         let c = parse(r#"{"Server":"example.test","Nick":"a","Theme":"DuSk"}"#).unwrap();
-        assert_eq!(c.theme.name, "Dusk");
-        assert!(parse(r#"{"Server":"example.test","Nick":"a","Theme":"missing"}"#).is_err());
+        assert_eq!(c.theme, "DuSk");
+        assert!(parse(r#"{"Server":"example.test","Nick":"a","Theme":"../missing"}"#).is_err());
     }
 
     #[test]
     fn defaults_and_unicode() {
         let c = parse(r##"{"Server":"example.test","Nick":"あ","Join":["#🌐"]}"##).unwrap();
         assert_eq!(c.nick, "あ");
-        assert_eq!(c.theme.name, "Harbor");
+        assert_eq!(c.theme, "Harbor");
         assert_eq!(c.join, ["#🌐"]);
         assert_eq!(c.port, 6697);
         assert!(matches!(c.auth, Authentication::None));

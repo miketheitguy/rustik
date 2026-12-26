@@ -3,7 +3,6 @@ mod moderation;
 
 use crate::{
     chat::Chat,
-    theme,
     wire::{Message, chat_lines, validate},
 };
 use anyhow::{Context, Result, ensure};
@@ -14,7 +13,8 @@ const HELP: &str = "Join with /join #room   ·   Chat with /msg nick text or /qu
 /whois nick   /names   /list   /away [reason]   /nick newname
 /go name or number   /close   /find mask   /features   /raw COMMAND args   //literal slash
 /connect [network | URL | host [port]]   /disconnect [reason]   /reconnect   /clear [-all]
-/theme [name]   /servers [filter]   /servers show name   /servers add name URL   /servers remove name
+/theme [name | path | reload | validate name | export name [copy]]
+/servers [filter]   /servers show name   /servers add name URL   /servers remove name
 /ignore [nick or mask]   /unignore mask   /alias [name /command $1 $*]   /unalias name
 /op /deop /voice /devoice [#room] nick...   /ban /unban [#room] [nick or mask...]
 /except /unexcept /invex /uninvex [#room] [masks...]   /masks   /creator [!room]
@@ -24,6 +24,7 @@ Tab switches buffers   Shift+Tab goes back   PgUp/PgDn scroll   Ctrl+C quits";
 #[derive(Debug, PartialEq, Eq)]
 pub enum Action {
     Servers(String),
+    Theme(String),
     Connect(Option<(String, Option<u16>)>),
     Disconnect(String),
     Reconnect,
@@ -65,6 +66,7 @@ impl Chat {
         if let Some(command) = line.strip_prefix('/') {
             let (name, args) = split(command);
             match name.to_ascii_uppercase().as_str() {
+                "THEME" => return Ok(Action::Theme(args.into())),
                 "SERVERS" => return Ok(Action::Servers(args.into())),
                 "CONNECT" if args.is_empty() => return Ok(Action::Connect(None)),
                 "CONNECT" => {
@@ -278,18 +280,6 @@ impl Chat {
                     "Specify one safe channel"
                 );
                 format!("MODE {room} O")
-            }
-            "THEME" => {
-                if args.is_empty() {
-                    self.info(format!(
-                        "Current theme  {}   ·   /theme <name>   ·   {}",
-                        self.theme.name,
-                        theme::names()
-                    ));
-                } else {
-                    self.theme = theme::named(args)?;
-                }
-                return Ok(vec![]);
             }
             "HELP" if args.is_empty() => {
                 for line in HELP.lines() {
@@ -650,12 +640,19 @@ mod tests {
     #[test]
     fn theme_commands_are_local_even_offline() {
         let mut c = Chat::new("me", Login::default());
-        assert_eq!(c.dispatch("/theme").unwrap(), Action::Send(vec![]));
-        assert!(c.current().log.back().unwrap().body.contains("Harbor"));
-        assert_eq!(c.dispatch("/theme dusk").unwrap(), Action::Send(vec![]));
-        assert_eq!(c.theme.name, "Dusk");
-        assert!(c.dispatch("/theme missing").is_err());
-        assert_eq!(c.theme.name, "Dusk");
+        for args in [
+            "",
+            "dusk",
+            "reload",
+            "path",
+            "validate Harbor",
+            "export Paper Test",
+        ] {
+            assert_eq!(
+                c.dispatch(&format!("/theme {args}")).unwrap(),
+                Action::Theme(args.into())
+            );
+        }
     }
 
     #[test]

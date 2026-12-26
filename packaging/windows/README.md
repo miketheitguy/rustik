@@ -61,6 +61,8 @@ $profilePath = Join-Path $state 'config.json'
 
 The settings follow the [ordinary JSON schema](../../README.md). For Libera.Chat use `{"Server":"irc.libera.chat","Nick":"YourNick"}` with your own nickname. The first `/servers` lookup seeds servers.json in LocalState. Put PEM material under LocalState and use relative paths. Protect that directory and keep a backup before uninstalling. The server list and profile are separate from the unpackaged app.
 
+The isolated build stores [editable themes](../../README.md#color-themes) in `LocalState\themes`. Run `/theme path` to locate the folder. At startup rustik creates any missing starter files from the JSON included in the executable. Use `/theme export Harbor Midnight` to make a copy, edit the JSON, then run `/theme reload` and `/theme Midnight`. The same folder holds all user-added themes. No extra package capabilities are needed. Back up any edits before uninstalling.
+
 The optional [sharedUserCertificates capability](https://learn.microsoft.com/en-us/windows/apps/develop/security/certificates) grants broader read access than one configured thumbprint. The client still selects a unique certificate by fingerprint. Provision keys separately using the ordinary rustik-cert tool. Test CNG private-key access and any consent UI under isolation before relying on store-backed EXTERNAL. Verify inherited password variables on the intended terminal. The client stops if required credentials are missing.
 
 ## Evidence and remaining work
