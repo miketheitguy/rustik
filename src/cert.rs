@@ -7,7 +7,7 @@ use aws_lc_rs::digest::{SHA256, SHA512, digest};
 use serde_json::{Map, Value};
 use std::{
     fs,
-    io::{Read, Write},
+    io::Read,
     path::{Path, PathBuf},
 };
 use tokio_rustls::rustls::pki_types::{CertificateDer, pem::PemObject};
@@ -76,11 +76,17 @@ impl Entry {
 
 #[derive(Default)]
 pub struct Catalog {
+    #[cfg(target_os = "linux")]
     root: Option<PathBuf>,
+    // An explicit Windows PEM profile can show its own fingerprint, but
+    // /cert list and /cert select operate only on the Personal store.
+    #[cfg(windows)]
+    configured_pem: Option<Entry>,
     entries: Vec<Entry>,
     providers: Vec<String>,
 }
 
+#[cfg(target_os = "linux")]
 fn safe_name(name: &str) -> bool {
     (1..=48).contains(&name.len())
         && name
@@ -88,44 +94,30 @@ fn safe_name(name: &str) -> bool {
             .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'))
 }
 
+#[cfg(target_os = "linux")]
 fn folder(base: &Path) -> Result<PathBuf> {
-    #[cfg(windows)]
-    let base = if base.as_os_str().is_empty() {
-        PathBuf::from(std::env::var_os("APPDATA").context("Missing APPDATA")?).join("rustik")
-    } else {
-        base.into()
-    };
+    use std::os::unix::fs::DirBuilderExt;
     ensure!(base.is_absolute(), "Expected absolute profile path");
     let dir = base.join("certificates");
     if !dir.try_exists()? {
-        let mut builder = fs::DirBuilder::new();
-        #[cfg(target_os = "linux")]
-        {
-            use std::os::unix::fs::DirBuilderExt;
-            builder.mode(0o700);
-        }
-        #[cfg(windows)]
-        builder.recursive(true);
-        builder.create(&dir)?;
+        fs::DirBuilder::new().mode(0o700).create(&dir)?;
     }
     check_dir(&dir)?;
     Ok(dir)
 }
 
+#[cfg(target_os = "linux")]
 fn check_dir(dir: &Path) -> Result<()> {
+    use std::os::unix::fs::MetadataExt;
     let meta = dir.symlink_metadata()?;
     ensure!(
         meta.is_dir(),
         "Expected a certificate directory without links"
     );
-    #[cfg(target_os = "linux")]
-    {
-        use std::os::unix::fs::MetadataExt;
-        ensure!(
-            meta.uid() == crate::linux::user_id() && meta.mode() & 0o077 == 0,
-            "Certificate directory must be private (0700)"
-        );
-    }
+    ensure!(
+        meta.uid() == crate::linux::user_id() && meta.mode() & 0o077 == 0,
+        "Certificate directory must be private (0700)"
+    );
     Ok(())
 }
 
@@ -138,29 +130,25 @@ fn read_cert(path: &Path) -> Result<CertificateDer<'static>> {
     Ok(CertificateDer::from_pem_slice(&data)?)
 }
 
+#[cfg(target_os = "linux")]
 fn private_file(path: &Path) -> Result<()> {
+    use std::os::unix::fs::MetadataExt;
     let meta = path.symlink_metadata()?;
     ensure!(meta.is_file(), "Expected regular key file");
-    #[cfg(target_os = "linux")]
-    {
-        use std::os::unix::fs::MetadataExt;
-        ensure!(
-            meta.uid() == crate::linux::user_id() && meta.nlink() == 1 && meta.mode() & 0o077 == 0,
-            "Expected a private key owned by this user with no other links"
-        );
-    }
+    ensure!(
+        meta.uid() == crate::linux::user_id() && meta.nlink() == 1 && meta.mode() & 0o077 == 0,
+        "Expected a private key owned by this user with no other links"
+    );
     Ok(())
 }
 
 impl Catalog {
-    pub fn open(base: &Path, config: &mut Config, notices: &mut Vec<String>) -> Result<Self> {
+    pub fn open(_base: &Path, config: &mut Config, notices: &mut Vec<String>) -> Result<Self> {
         let mut store = Self::default();
-        match folder(base) {
+        #[cfg(target_os = "linux")]
+        match folder(_base) {
             Ok(dir) => {
-                #[cfg(target_os = "linux")]
-                {
-                    config.linux.cert_dir = Some(dir.clone());
-                }
+                config.linux.cert_dir = Some(dir.clone());
                 store.providers.push(format!("PEM · {}", dir.display()));
                 store.root = Some(dir.clone());
                 if let Err(e) = store.scan(&dir) {
@@ -240,15 +228,22 @@ impl Catalog {
                 .iter()
                 .any(|e| matches!(&e.kind,Kind::File(c,k) if c==cert && k==key))
         {
-            store.entries.push(Entry {
+            let entry = Entry {
                 label: "Configured PEM".into(),
                 der: read_cert(cert)?,
                 kind: Kind::File(cert.clone(), key.clone()),
-            });
+            };
+            #[cfg(windows)]
+            {
+                store.configured_pem = Some(entry);
+            }
+            #[cfg(target_os = "linux")]
+            store.entries.push(entry);
         }
         Ok(store)
     }
 
+    #[cfg(target_os = "linux")]
     fn scan(&mut self, dir: &Path) -> Result<()> {
         let mut paths = fs::read_dir(dir)?
             .take(MAX + 1)
@@ -294,8 +289,13 @@ impl Catalog {
         self.resolve(selection).map(|_| ())
     }
 
+    #[cfg(target_os = "linux")]
     fn create(&mut self, name: &str) -> Result<()> {
         use rcgen::{CertificateParams, DnType, ExtendedKeyUsagePurpose, KeyPair, KeyUsagePurpose};
+        use std::{
+            io::Write,
+            os::unix::fs::{DirBuilderExt, OpenOptionsExt},
+        };
         ensure!(
             safe_name(name),
             "Use 1–48 ASCII letters, digits, underscores or hyphens"
@@ -320,25 +320,16 @@ impl Catalog {
         params.key_usages.push(KeyUsagePurpose::DigitalSignature);
         let pair = KeyPair::generate_for(&rcgen::PKCS_ECDSA_P256_SHA256)?;
         let cert = params.self_signed(&pair)?;
-        let builder = fs::DirBuilder::new();
-        #[cfg(target_os = "linux")]
-        let mut builder = builder;
-        #[cfg(target_os = "linux")]
-        {
-            use std::os::unix::fs::DirBuilderExt;
-            builder.mode(0o700);
-        }
-        builder
+        fs::DirBuilder::new()
+            .mode(0o700)
             .create(&dir)
             .context("Create a new certificate name, existing files are never replaced")?;
         let write = |file: &Path, data: &str| -> Result<()> {
-            let mut opts = fs::OpenOptions::new();
-            #[cfg(target_os = "linux")]
-            {
-                use std::os::unix::fs::OpenOptionsExt;
-                opts.mode(0o400);
-            }
-            let mut out = opts.write(true).create_new(true).open(file)?;
+            let mut out = fs::OpenOptions::new()
+                .mode(0o400)
+                .write(true)
+                .create_new(true)
+                .open(file)?;
             out.write_all(data.as_bytes())?;
             out.sync_all()?;
             Ok(())
@@ -362,6 +353,13 @@ impl Catalog {
         );
         if let Some(file) = values.get("ClientCert").and_then(Value::as_str) {
             let path = base.join(file);
+            #[cfg(windows)]
+            return self
+                .configured_pem
+                .as_ref()
+                .filter(|e| matches!(&e.kind, Kind::File(c,_) if c==&path))
+                .context("Configured PEM certificate unavailable");
+            #[cfg(target_os = "linux")]
             return self.unique(|e| matches!(&e.kind,Kind::File(c,_) if c==&path));
         }
         #[cfg(target_os = "linux")]
@@ -402,11 +400,22 @@ impl Catalog {
         let rest = words.get(1..).unwrap_or_default();
         let rows = match (op.as_str(), rest) {
             ("", []) => vec![
+                #[cfg(windows)]
+                "/cert providers · /cert list · /cert show <number>".into(),
+                #[cfg(windows)]
+                "/cert select <number> · /cert fingerprint · /cert clear".into(),
+                #[cfg(target_os = "linux")]
                 "/cert providers · /cert list · /cert show <id> · /cert create".into(),
+                #[cfg(target_os = "linux")]
                 "/cert select <id> · /cert fingerprint · /cert clear".into(),
             ],
             ("providers", []) => self.providers.clone(),
             ("list", []) if self.entries.is_empty() => {
+                #[cfg(windows)]
+                return Ok(Edit::Info(vec![
+                    r"No certificates in CurrentUser\My · use rustik-cert.exe to create one".into(),
+                ]));
+                #[cfg(target_os = "linux")]
                 vec!["No certificates · /cert create".into()]
             }
             ("list", []) => self
@@ -415,12 +424,18 @@ impl Catalog {
                 .enumerate()
                 .map(|(i, e)| e.summary(i))
                 .collect(),
+            #[cfg(windows)]
+            ("create", _) => bail!(
+                r"/cert create is unsupported on Windows. Use rustik-cert.exe to create a certificate in CurrentUser\My"
+            ),
+            #[cfg(target_os = "linux")]
             ("create", [] | [_]) => vec![
                 "Create a one-year P-256 client certificate and an unencrypted private PEM key."
                     .into(),
                 "Confirm with /cert create <name> CREATE · existing files are never replaced"
                     .into(),
             ],
+            #[cfg(target_os = "linux")]
             ("create", [name, "CREATE"]) => {
                 self.create(name)?;
                 vec![format!(
@@ -434,6 +449,13 @@ impl Catalog {
                 vec![format!("SHA-512 · {}", self.current(values, base)?.hash())]
             }
             ("show" | "select", [id]) => {
+                #[cfg(windows)]
+                let i = id
+                    .parse::<usize>()
+                    .ok()
+                    .and_then(|n| n.checked_sub(1))
+                    .context("On Windows, use a certificate number from /cert list")?;
+                #[cfg(target_os = "linux")]
                 let i = if let Ok(n) = id.parse::<usize>() {
                     n.checked_sub(1).context("Use /cert list")?
                 } else {
@@ -449,9 +471,9 @@ impl Catalog {
                 let e = self.entries.get(i).context("Unknown certificate number")?;
                 if op == "select" {
                     let mut fields = Values::new();
+                    #[cfg(target_os = "linux")]
                     if let Kind::File(cert, key) = &e.kind
-                        && (cfg!(windows)
-                            || !self.root.as_ref().is_some_and(|dir| cert.starts_with(dir)))
+                        && !self.root.as_ref().is_some_and(|dir| cert.starts_with(dir))
                     {
                         for (name, file) in [("ClientCert", cert), ("ClientKey", key)] {
                             let path = file.strip_prefix(base).unwrap_or(file);

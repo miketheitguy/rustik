@@ -36,6 +36,21 @@ def client_auth(binary, home, profile, identity, version):
     print("Verified EXTERNAL", version.name, profile.get("ClientCertProvider", "PEM"))
 
 
+def windows_store(binary, home, profile):
+    def exercise(term):
+        expect_screen(term, b"offline")
+        type_line(term, "/cert providers")
+        expect_screen(term, b"CurrentUser")
+        type_line(term, "/cert create Lab CREATE")
+        expect_screen(term, b"unsupported")
+        type_line(term, "/quit")
+
+    launch(binary, home, profile, exercise)
+    assert not (home / "certificates").exists()
+    assert json.loads((home / "config.json").read_text()) == profile
+    print("Windows rejected Linux PEM creation without changing the profile")
+
+
 def managed(binary, home, profile):
     def exercise(term):
         expect_screen(term, b"offline")
@@ -117,6 +132,9 @@ if __name__ == "__main__":
         home = Path(folder)
         ca, _, _ = tls_fixture(shutil.which("openssl") or r"C:\Program Files\Git\usr\bin\openssl.exe", home)
         profile = dict(Server="127.0.0.1", Port=1, CaFile=str(ca), Nick="Tester", Join=["#lab"])
-        managed(sys.argv[1], home, profile)
-        if module:
-            token(sys.argv[1], home, profile, module)
+        if os.name == "nt":
+            windows_store(sys.argv[1], home, profile)
+        else:
+            managed(sys.argv[1], home, profile)
+            if module:
+                token(sys.argv[1], home, profile, module)

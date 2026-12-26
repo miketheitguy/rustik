@@ -54,6 +54,10 @@ fn field(name: &str) -> Result<&'static str> {
         "username" => "User",
         "nickname" => "Nick",
         "thumbprint" => "ClientCertThumbprint",
+        #[cfg(windows)]
+        "clientcertprovider" | "clientcerturi" | "clientkeyuri" => {
+            bail!("PKCS#11 settings are unsupported on Windows. Use /cert list or /set Thumbprint")
+        }
         _ => name,
     };
     FIELDS
@@ -397,6 +401,39 @@ fn validate(values: &Values, base: &Path) -> Result<Config> {
 mod tests {
     use super::*;
     use crate::config::{Authentication, load_file};
+
+    #[cfg(windows)]
+    #[test]
+    fn windows_rejects_linux_certificate_management() -> Result<()> {
+        let mut editor = Editor::registry(
+            r"Software\rustik-test-unused",
+            Path::new(""),
+            serde_json::from_str(r#"{"Nick":"tester","Server":"localhost"}"#)?,
+        );
+        let original = editor.values.clone();
+        let (mut themes, _) = Themes::open(Err(anyhow::anyhow!("test")), "Harbor")?;
+        for args in ["", "list"] {
+            let rows = editor.command("CERT", args, &mut themes)?;
+            assert!(!rows.join(" ").contains("/cert create"));
+        }
+        for args in [
+            "create",
+            "create Lab",
+            "CrEaTe Lab CREATE",
+            "create extra arguments here",
+        ] {
+            let err = editor.command("CERT", args, &mut themes).unwrap_err();
+            assert!(err.to_string().contains("unsupported on Windows"));
+        }
+        for name in ["ClientCertUri", "ClientKeyUri", "ClientCertProvider"] {
+            let err = editor
+                .command("SET", &format!("{name} pkcs11:test"), &mut themes)
+                .unwrap_err();
+            assert!(err.to_string().contains("unsupported on Windows"));
+        }
+        assert_eq!(editor.values, original);
+        Ok(())
+    }
 
     #[test]
     fn edits_round_trip_without_exposing_secrets_or_overwriting_external_changes() -> Result<()> {

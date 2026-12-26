@@ -17,7 +17,7 @@ const HELP: &str = "Join with /join #room   ·   Chat with /msg nick text or /qu
 /connect [network | URL | host [port]]   /disconnect [reason]   /reconnect   /clear [-all]
 /theme [name | path | reload | validate name | export name [copy]]
 /config [setting]   /set setting value   /unset setting   (saved profile)
-/cert [providers | list | show id | create | select id | fingerprint | clear]
+/cert   certificate commands for this platform
 /servers [filter]   /servers show name   /servers add name URL   /servers remove name
 /ignore [nick or mask]   /unignore mask   /alias [name /command $1 $*]   /unalias name
 /op /deop /voice /devoice [#room] nick...   /ban /unban [#room] [nick or mask...]

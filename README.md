@@ -119,12 +119,14 @@ The IRC client manages certificates directly. Commands work offline and edit the
 | --- | --- |
 | `/cert providers`, `/cert list` | Show configured providers and the numbered startup catalogue |
 | `/cert show 1` | Display the public certificate’s SHA-256 and SHA-512 fingerprints |
-| `/cert create`, then `/cert create Libera CREATE` | Generate a one-year self-signed P-256 client certificate and unencrypted PEM key under a new name |
-| `/cert select Libera` or `/cert select 1` | Save the identity and enable SASL EXTERNAL |
+| `/cert create`, then `/cert create Libera CREATE` | Linux only. Generate a one-year self-signed P-256 client certificate and unencrypted PEM key under a new name |
+| `/cert select 1` | Save the identity and enable SASL EXTERNAL. Linux also accepts a unique name such as `/cert select Libera`. |
 | `/cert fingerprint` | Display the saved selection’s SHA-512 fingerprint |
 | `/cert clear` | Disable EXTERNAL and leave the certificate and key intact |
 
-Numbers are local to the catalogue. Use the displayed fingerprint to verify an identity before selecting it. Creation never replaces files or changes your account. On Linux the client creates a private `certificates/<name>/` folder next to the JSON profile with `certificate.pem` and `private-key.pem`. Windows uses the profile directory, `%APPDATA%\rustik` for a desktop registry profile, or LocalState for MSIX. Keep backups of the key private. For a non-exportable key, use an existing token or Windows Personal store identity.
+Numbers are local to the catalogue. Use the displayed fingerprint to verify an identity before selecting it. On Linux the client creates a private `certificates/<name>/` folder next to the JSON profile with `certificate.pem` and `private-key.pem`. Creation never replaces files or changes your account. Keep backups of the key private.
+
+On Windows, `/cert list`, `/cert show` and `/cert select` use the current user's Personal store. Run [`rustik-cert.exe`](#windows-client-certificates) to create a Windows identity. Desktop and MSIX clients skip Linux certificate directories and PKCS#11 providers. Existing profiles with explicit PEM paths still support SASL EXTERNAL and `/cert fingerprint`.
 
 While already identified to [Libera.Chat](https://libera.chat/guides/certfp), use `/msg NickServ HELP CERT` and register the **public SHA-512 fingerprint** shown by `/cert show`. Verify registration before switching away from your working login. Never send a private key or PIN. Restart and check the SASL result with F2. Only the configured TLS host and port receive the identity.
 

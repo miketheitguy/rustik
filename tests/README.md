@@ -12,7 +12,9 @@ Before running terminal tests, build the release binaries with [the Windows rele
 
 ## Certificate tests
 
-Run `python tests/certificates.py <binary>` with the same prerequisites as the terminal test. It creates a disposable PEM identity through the UI, selects it, restarts and checks the exact certificate received by a loopback TLS server during SASL EXTERNAL. On Linux, install SoftHSM2 and OpenSC and set `RUSTIK_TEST_SOFTHSM` to the absolute path of the **SoftHSM test module only**. The test creates a temporary store, generates P-256 and P-384 signing keys on that token and checks fingerprint selection on TLS 1.3 and URI selection on TLS 1.2. Run against the hardened release to exercise the CFI boundary.
+Run `python tests/certificates.py <binary>` with the same prerequisites as the terminal test. On Windows it checks that the client lists the Personal store and rejects Linux PEM creation without creating a directory or changing the profile.
+
+On Linux the test creates a disposable PEM identity through the UI, selects it, restarts and checks the exact certificate received by a loopback TLS server during SASL EXTERNAL. For token tests, install SoftHSM2 and OpenSC and set `RUSTIK_TEST_SOFTHSM` to the absolute path of the **SoftHSM test module only**. The test creates a temporary store, generates P-256 and P-384 signing keys on that token and checks fingerprint selection on TLS 1.3 and URI selection on TLS 1.2. Run against the hardened release to exercise the CFI boundary.
 
 ## Native terminal test
 
