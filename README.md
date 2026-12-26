@@ -8,14 +8,18 @@ The [Windows MSIX build](packaging/windows/README.md) uses Win32 app isolation a
 
 ## Start chatting
 
-On Windows x64, install Visual Studio C++ Build Tools, the Windows SDK and CMake. Build the client and certificate helper from PowerShell with the pinned MSVC nightly and Rust sources.
+On Windows, install Visual Studio C++ Build Tools, the Windows SDK and CMake. Build the x64 client and certificate helper from PowerShell with the pinned MSVC nightly and Rust sources.
 
 ```powershell
 rustup toolchain install nightly-2026-10-01 --profile minimal --component rust-src
 ./packaging/windows/release.ps1
 ```
 
+For native Windows ARM64 binaries, install the MSVC ARM64 build tools and C++ Clang Compiler for Windows. Run `./packaging/windows/release.ps1 -Architecture arm64` to build the client and certificate helper in `target\release\arm64`. AWS-LC needs `clang-cl.exe` for ARM64. If Clang is installed separately, point `$env:CC_aarch64_pc_windows_msvc` at its absolute path. The desktop executables require the ARM64 Visual C++ runtime.
+
 Windows release and MSIX scripts enable `-Z stack-protector=all` for target Rust code, including the rebuilt standard library. The build checks for stack protection and the required MSVC flags. A direct stable `cargo build --release` is a development build without the nightly stack protection.
+
+Both architectures use Control Flow Guard, ASLR and NX. The x64 linker marks CET compatibility. The ARM64 builds request branch target identification and B-key return-address signing for Rust and supply matching Clang options for native C compilation. Hardware and operating system support determine runtime enforcement.
 
 On Linux, use stable Rust and `cargo build --release --locked` with a C compiler, CMake and standard build tools.
 

@@ -45,7 +45,15 @@ jobs:
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           ./packaging/windows/build.ps1
           ./packaging/windows/build.ps1 -SharedUserCertificates
-          python tests/msix.py
+          python tests/msix.py x64 --desktop
+      - name: Cross-build and inspect hardened ARM64 tools and MSIX packages
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          ./packaging/windows/release.ps1 -Architecture arm64
+          ./packaging/windows/build.ps1 -Architecture arm64
+          ./packaging/windows/build.ps1 -Architecture arm64 -SharedUserCertificates
+          python tests/msix.py arm64 --desktop
       - if: runner.os == 'Linux'
         run: |
           python3 tests/terminal.py target/release/rustik

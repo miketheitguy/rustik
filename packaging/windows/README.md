@@ -1,6 +1,6 @@
 # Isolated Windows terminal client
 
-This is an experimental x64 build for [Win32 app isolation](https://learn.microsoft.com/en-us/windows/win32/secauthz/app-isolation-overview). Microsoft lists the feature as a preview. The manifest targets Windows 11 24H2 build 26100.2161 or newer, using the [release notes](https://learn.microsoft.com/en-us/windows/win32/secauthz/app-isolation-release-notes) for the isolation manifest support floor. Use an up-to-date Windows SDK 10.0.26100 or later and Visual Studio 2022 17.10.2 or newer with C++ build tools.
+The experimental x64 and ARM64 packages use [Win32 app isolation](https://learn.microsoft.com/en-us/windows/win32/secauthz/app-isolation-overview). Microsoft lists the feature as a preview. The manifest targets Windows 11 24H2 build 26100.2161 or newer, using the [release notes](https://learn.microsoft.com/en-us/windows/win32/secauthz/app-isolation-release-notes) for the isolation manifest support floor. Use an up-to-date Windows SDK 10.0.26100 or later and Visual Studio 2022 17.10.2 or newer with C++ build tools.
 
 ## Build
 
@@ -13,12 +13,24 @@ rustup toolchain install nightly-2026-10-01 --profile minimal --component rust-s
 python tests/msix.py
 ```
 
+For ARM64, also install the [ARM64 compiler and Clang prerequisites](../../README.md#start-chatting). The same pinned nightly can cross-compile on x64. After installing the toolchain, run
+
+```powershell
+./packaging/windows/build.ps1 -Architecture arm64
+./packaging/windows/build.ps1 -Architecture arm64 -SharedUserCertificates
+python tests/msix.py arm64
+```
+
+The ARM64 files end in `-arm64.msix`. Choose the package and VCLibs framework matching the destination architecture. The package identity, alias and requested capabilities stay the same. Cross-host checks skip direct ARM64 execution. Run the activation checks on a native ARM64 system.
+
 The build calls [release.ps1](release.ps1) with the `msix` feature and a separate Cargo output directory. Both variants use the desktop release's stack protection and linker checks. The SDK's MakeAppx validator checks the package. It stages only the client, manifest and logos. No certificate generator, profile, password, private key or full-trust helper is bundled. Both outputs are **unsigned** and have the same package identity. Choose one per installation.
 
 | File under target/msix | Requested capabilities |
 | --- | --- |
 | rustik-isolated-x64.msix | internetClient |
 | rustik-isolated-usercerts-x64.msix | internetClient and sharedUserCertificates |
+| rustik-isolated-arm64.msix | internetClient |
+| rustik-isolated-usercerts-arm64.msix | internetClient and sharedUserCertificates |
 
 The default requests outbound Internet access. Neither variant requests private network access, broad filesystem access, runFullTrust, an inbound listener or a loopback exemption. AppContainer network isolation can prevent access to LAN, loopback and VPN endpoints. Use the ordinary binary for the repository's loopback IRC fixtures.
 
@@ -46,7 +58,7 @@ Add-AppxPackage -Path $file
 ./packaging/windows/test-installed.ps1
 ```
 
-The package depends on the x64 Microsoft.VCLibs.140.00.UWPDesktop framework. Run the [installed smoke test](test-installed.ps1) in a clean account **before** creating config.json. It resolves the WindowsApps alias and expects a missing profile under the installed family's LocalState. Only the guarded path can produce that diagnostic. An alias disabled in Settings or shadowed by another rustik.exe must be resolved before testing.
+The package depends on the matching x64 or ARM64 Microsoft.VCLibs.140.00.UWPDesktop framework. Run the [installed smoke test](test-installed.ps1) in a clean account **before** creating config.json. It resolves the WindowsApps alias and expects a missing profile under the installed family's LocalState. Only the guarded path can produce that diagnostic. An alias disabled in Settings or shadowed by another rustik.exe must be resolved before testing.
 
 ## Configure and use
 
@@ -68,4 +80,4 @@ The optional [sharedUserCertificates capability](https://learn.microsoft.com/en-
 
 ## Evidence and remaining work
 
-MakeAppx validated both unsigned packages. Offline tests check the exact payload and executable, alias and capabilities, and refusal to start as an ordinary desktop process. A trusted deployment still needs the installed smoke test, interactive Ratatui input and output, TLS connectivity, profile persistence and SASL with the intended provider. No installed-alias or hardware-backed authentication result is implied by manifest validation.
+MakeAppx validated both unsigned variants for x64 and ARM64. Offline tests check the exact payload, PE and manifest architecture, alias and capabilities. The x64 executable refused to start as an ordinary desktop process. The ARM64 build still needs native runtime testing. A trusted deployment still needs the installed smoke test, interactive Ratatui input and output, TLS connectivity, profile persistence and SASL with the intended provider.

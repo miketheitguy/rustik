@@ -2,11 +2,14 @@ use std::env;
 
 fn main() {
     println!("cargo:rerun-if-changed=build.rs");
-    if env::var("TARGET").as_deref() != Ok("x86_64-pc-windows-msvc")
-        || env::var("PROFILE").as_deref() != Ok("release")
-    {
+    if env::var("PROFILE").as_deref() != Ok("release") {
         return;
     }
+    let return_protection = match env::var("TARGET").as_deref() {
+        Ok("x86_64-pc-windows-msvc") => ["-C", "link-arg=/CETCOMPAT"],
+        Ok("aarch64-pc-windows-msvc") => ["-Z", "branch-protection=bti,pac-ret,b-key"],
+        _ => return,
+    };
 
     // Environment overrides can replace Cargo's target flags completely.
     let flags = env::var("CARGO_ENCODED_RUSTFLAGS").unwrap_or_default();
@@ -26,7 +29,7 @@ fn main() {
         ["-C", "link-arg=/NXCOMPAT"],
         ["-C", "link-arg=/LARGEADDRESSAWARE"],
         ["-C", "link-arg=/GUARD:CF"],
-        ["-C", "link-arg=/CETCOMPAT"],
+        return_protection,
     ] {
         assert!(
             args.windows(2).any(|w| w == pair),

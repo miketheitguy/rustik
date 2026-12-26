@@ -35,6 +35,8 @@ The harness launches rustik without arguments and supplies a temporary UTF-8 JSO
 
 ## Windows native checks
 
+For Windows ARM64, build the desktop tools with `./packaging/windows/release.ps1 -Architecture arm64` and [build both ARM64 MSIX packages](../packaging/windows/README.md#build). Run `python tests/msix.py arm64 --desktop` to check the machine type and PE flags, look for signed returns and branch landing pads in the code, and verify the package payloads. These are static checks. On ARM64 Windows, use `target/release/arm64/rustik.exe` for the terminal and conformance suites.
+
 Run these optional checks in PowerShell after building the release binaries and installing pywinpty. The registry test creates a unique volatile test key under HKCU\Software and removes it afterward. The store test runs rustik-cert with the Software KSP, checks the non-exportable key, then tests SASL EXTERNAL by Windows thumbprint, SHA-256 fingerprint and SHA-512 fingerprint. It deletes the newly generated client certificate and private key in a cleanup block. It never enrolls Windows Hello or provisions TPM keys.
 
 ```powershell
