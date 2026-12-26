@@ -14,11 +14,26 @@ fn main() {
             );
             return;
         }
-        let branch = match env::var("CARGO_CFG_TARGET_ARCH").as_deref() {
-            Ok("x86_64") => "cf-protection=full",
-            Ok("aarch64") => "branch-protection=bti,pac-ret,gcs",
+        println!("cargo:rerun-if-env-changed=RUSTIK_CFI");
+        let (branch, default_cfi) = match env::var("CARGO_CFG_TARGET_ARCH").as_deref() {
+            Ok("x86_64") => ("cf-protection=full", true),
+            Ok("aarch64") => ("branch-protection=bti,pac-ret,gcs", false),
             _ => panic!("Unsupported hardened Linux architecture"),
         };
+        let cfi = match env::var("RUSTIK_CFI").as_deref() {
+            Ok("1") => true,
+            Ok("0") => false,
+            Err(env::VarError::NotPresent) => default_cfi,
+            _ => panic!("RUSTIK_CFI must be 0 or 1"),
+        };
+        if cfi {
+            println!("cargo:rerun-if-changed=packaging/linux/cfi.ignore");
+            assert!(
+                args.windows(2).any(|w| w == ["-Z", "sanitizer=cfi"])
+                    && args.windows(2).any(|w| w == ["-C", "linker-plugin-lto"]),
+                "Missing LLVM CFI or linker-plugin LTO. Run bash packaging/linux/release.sh"
+            );
+        }
         for pair in [
             ["-Z", "stack-protector=all"],
             ["-Z", branch],

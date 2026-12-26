@@ -28,6 +28,8 @@ rustup toolchain install nightly-2026-10-01 --profile minimal --component rust-s
 bash packaging/linux/release.sh
 ```
 
+The Linux release script enables LLVM Control-Flow Integrity (CFI) by default on x86-64. ARM64 retains its existing branch protection settings. See [CFI coverage and build options](packaging/linux/README.md#llvm-control-flow-integrity).
+
 Configure one profile, then launch `target\release\rustik.exe` on Windows or `target/linux/<target-triple>/release/rustik` on Linux. The Linux script prints the exact path. Rustik takes no command-line arguments.
 
 - **Windows** reads `HKCU\Software\rustik`. Edit a copy of [config.example.reg](config.example.reg) before importing it, or create the values in Registry Editor. If the key is absent, rustik reads `%APPDATA%\rustik\config.json`.

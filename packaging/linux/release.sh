@@ -7,15 +7,22 @@ host=$(rustc +"$toolchain" -vV | sed -n 's/^host: //p')
 target=${RUSTIK_TARGET:-$host}
 case "$target" in
     x86_64-unknown-linux-gnu)
+        default_cfi=1
         arch_flags='-Z cf-protection=full'
         native_flags='-fcf-protection=full'
         ;;
     aarch64-unknown-linux-gnu)
+        default_cfi=0
         arch_flags='-Z branch-protection=bti,pac-ret,gcs'
         native_flags='-mbranch-protection=standard'
         ;;
     *) echo "Unsupported release target $target" >&2; exit 1 ;;
 esac
+cfi=${RUSTIK_CFI-$default_cfi}
+if [[ "$cfi" != 0 && "$cfi" != 1 ]]; then
+    echo "RUSTIK_CFI must be 0 or 1" >&2
+    exit 1
+fi
 prefix=
 if [[ "$host" != "$target" ]]; then
     prefix="${target%%-*}-linux-gnu-"
@@ -24,14 +31,18 @@ if [[ "$host" != "$target" ]]; then
     export "CARGO_TARGET_${target_key^^}_LINKER=${prefix}gcc"
 fi
 export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$PWD/target/linux}"
-unset CARGO_ENCODED_RUSTFLAGS
+unset CARGO_ENCODED_RUSTFLAGS RUSTIK_REQUIRE_SEAL
 export RUSTFLAGS="-C relocation-model=pic -C relro-level=full -Z stack-protector=all $arch_flags"
 export RUSTFLAGS="$RUSTFLAGS -C link-arg=-Wl,-z,now,-z,relro,-z,noexecstack,-z,separate-code,-z,text"
 # A loader must also honor the ELF property. Never mark incompatible libraries by force.
-if [[ "${RUSTIK_CFI:-0}" == 1 ]]; then
-    RUSTFLAGS="$RUSTFLAGS -Z unstable-options -C linker-features=+lld -C linker-plugin-lto -Z sanitizer=cfi -Z sanitizer-ignorelist=$PWD/packaging/linux/cfi.ignore"
+if [[ "$cfi" == 1 ]]; then
+    RUSTFLAGS="$RUSTFLAGS -Z unstable-options -C linker-features=+lld -C linker-plugin-lto -Z sanitizer=cfi"
+    # Preserve spaces in the absolute ignorelist path across dependency builds.
+    export CARGO_ENCODED_RUSTFLAGS="${RUSTFLAGS// /$'\x1f'}"$'\x1f-Z\x1f'"sanitizer-ignorelist=$PWD/packaging/linux/cfi.ignore"
+    unset RUSTFLAGS
     echo "LLVM CFI uses rust-lld, without the GNU memory-seal ELF property." >&2
 else
+    echo "Building $target without LLVM CFI using GNU ld." >&2
     RUSTFLAGS="$RUSTFLAGS -Z unstable-options -C linker-features=-lld -C link-arg=-fuse-ld=bfd"
     if "${prefix}ld.bfd" --help | grep -- '-z memory-seal' >/dev/null; then
         RUSTFLAGS="$RUSTFLAGS -C link-arg=-Wl,-z,memory-seal"

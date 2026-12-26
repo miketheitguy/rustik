@@ -23,15 +23,15 @@ GLIBC_TUNABLES=glibc.mem.tagging=3:glibc.cpu.aarch64_gcs=2 target/linux/aarch64-
 
 Unsupported tunables may be ignored. The displayed MTE status reports the thread's tag fault mode. It cannot attest to coverage of individual allocations.
 
-### Optional LLVM Control-Flow Integrity
+### LLVM Control-Flow Integrity
 
-For a separate CFI build on GNU/Linux x86-64, run
+The release script enables CFI by default on GNU/Linux x86-64. ARM64 defaults to GNU ld with CFI disabled pending runtime validation. A failed CFI build stops the release. To explicitly build the GNU ld fallback in a separate directory, run
 
 ```sh
-CARGO_TARGET_DIR="$PWD/target/linux-cfi" RUSTIK_CFI=1 bash packaging/linux/release.sh
+CARGO_TARGET_DIR="$PWD/target/linux-bfd" RUSTIK_CFI=0 bash packaging/linux/release.sh
 ```
 
-[LLVM CFI](https://doc.rust-lang.org/unstable-book/compiler-flags/sanitizer.html#controlflowintegrity) checks indirect call targets against the expected function type. A failed check terminates the process. This build uses Rust's bundled LLD and linker-plugin LTO for the Rust code, including the rebuilt standard library. Native AWS-LC code is outside this CFI coverage. The pinned LLD lacks GNU ld's memory-seal property. Runtime MDWE and mseal still apply.
+[LLVM CFI](https://doc.rust-lang.org/unstable-book/compiler-flags/sanitizer.html#controlflowintegrity) checks indirect call targets against the expected function type. A failed check terminates the process. CFI builds use Rust's bundled LLD and linker-plugin LTO for Rust code, including the rebuilt standard library. Native AWS-LC code is outside this CFI coverage. The pinned LLD lacks GNU ld's memory-seal property. Runtime MDWE and mseal still apply.
 
 The [CFI exception](cfi.ignore) matches functions containing `min_stack_size`. Rust's Unix thread setup resolves glibc's private `__pthread_get_minstack` dynamically. Without the exception, CFI terminated the client when it started its first terminal worker. Recheck this exception and run the real terminal and protocol tests whenever the toolchain or glibc changes. The CFI variant has been exercised on x86-64 only.
 
