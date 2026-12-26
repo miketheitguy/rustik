@@ -2,6 +2,7 @@
   "Server": "irc.example.org",
   "Port": 6697,
   "Nick": "YourNick",
+  "Theme": "Harbor",
   "User": "rustik",
   "RealName": "rustik",
   "Join": ["#lobby"],

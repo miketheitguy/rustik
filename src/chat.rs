@@ -169,6 +169,7 @@ impl Buffer {
 }
 
 pub struct Chat {
+    pub theme: &'static crate::theme::Theme,
     pub nick: String,
     pub login: Login,
     pub features: Features,
@@ -184,6 +185,7 @@ pub struct Chat {
 impl Chat {
     pub fn new(nick: &str, login: Login) -> Self {
         Self {
+            theme: crate::theme::DEFAULT,
             nick: nick.into(),
             login,
             features: Features::default(),

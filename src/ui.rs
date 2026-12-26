@@ -159,11 +159,12 @@ fn edit(s: &mut String, pos: &mut usize, key: KeyCode) {
     }
 }
 
-fn bar(color: u32, text: &str) -> Paragraph<'static> {
-    Paragraph::new(clean(text)).style(Style::default().bg(rgb(PANEL)).fg(rgb(color)))
+fn bar(theme: &crate::theme::Theme, color: u32, text: &str) -> Paragraph<'static> {
+    Paragraph::new(clean(text)).style(Style::default().bg(rgb(theme.panel)).fg(rgb(color)))
 }
 
 fn tabs(chat: &Chat) -> Tabs<'static> {
+    let theme = chat.theme;
     let labels = chat
         .buffers
         .iter()
@@ -182,7 +183,11 @@ fn tabs(chat: &Chat) -> Tabs<'static> {
             } else {
                 String::new()
             };
-            let color = if b.unread > 0 { GOLD } else { MUTED };
+            let color = if b.unread > 0 {
+                theme.alert
+            } else {
+                theme.muted
+            };
             Line::styled(
                 format!("{i} {name}{unread}"),
                 Style::default().fg(rgb(color)),
@@ -190,13 +195,14 @@ fn tabs(chat: &Chat) -> Tabs<'static> {
         });
     Tabs::new(labels).select(0).divider(" ").highlight_style(
         Style::default()
-            .bg(rgb(MINT))
-            .fg(rgb(BASE))
+            .bg(rgb(theme.accent))
+            .fg(rgb(theme.base))
             .add_modifier(Modifier::BOLD),
     )
 }
 
 fn render(f: &mut Frame, c: &Chat, host: &str, transport: &str, cursor: usize) {
+    let theme = c.theme;
     let area = f.area();
     if area.height < 6 || area.width == 0 {
         return;
@@ -211,7 +217,7 @@ fn render(f: &mut Frame, c: &Chat, host: &str, transport: &str, cursor: usize) {
     ])
     .areas(area);
     f.render_widget(
-        Block::default().style(Style::default().bg(rgb(BASE)).fg(rgb(INK))),
+        Block::default().style(Style::default().bg(rgb(theme.base)).fg(rgb(theme.ink))),
         area,
     );
     let w = usize::from(area.width) - 1;
@@ -243,11 +249,19 @@ fn render(f: &mut Frame, c: &Chat, host: &str, transport: &str, cursor: usize) {
         format!(" {}", b.name)
     };
     f.render_widget(
-        bar(if transport == "PLAINTEXT" { GOLD } else { MINT }, &head),
+        bar(
+            theme,
+            if transport == "PLAINTEXT" {
+                theme.alert
+            } else {
+                theme.accent
+            },
+            &head,
+        ),
         header,
     );
     f.render_widget(tabs(c), tabbar);
-    f.render_widget(bar(INK, &detail), detailbar);
+    f.render_widget(bar(theme, theme.ink, &detail), detailbar);
     let available = usize::from(log.height);
     let mut history = vec![];
     let gutter = if w > 45 {
@@ -258,7 +272,7 @@ fn render(f: &mut Frame, c: &Chat, host: &str, transport: &str, cursor: usize) {
         0
     };
     for entry in b.log.iter().rev().skip(b.scroll) {
-        let lines = wrap(&entry.body, w - gutter);
+        let lines = wrap(&entry.body, w - gutter, theme);
         let sender = clip(
             &entry.sender,
             gutter.saturating_sub(if gutter == 21 { 8 } else { 2 }),
@@ -269,17 +283,17 @@ fn render(f: &mut Frame, c: &Chat, host: &str, transport: &str, cursor: usize) {
             String::new()
         };
         let color = if entry.sender == c.nick {
-            MINT
+            theme.accent
         } else if entry.sender == "error" {
-            GOLD
+            theme.alert
         } else {
-            SKY
+            theme.nick
         };
         let pad = gutter.saturating_sub(sender.width() + if gutter == 21 { 6 } else { 0 });
         for (idx, line) in lines.into_iter().enumerate().rev() {
             let mut row = if idx == 0 {
                 Line::from(vec![
-                    Span::styled(clock.clone(), Style::default().fg(rgb(MUTED))),
+                    Span::styled(clock.clone(), Style::default().fg(rgb(theme.muted))),
                     Span::styled(sender.clone(), Style::default().fg(rgb(color))),
                     Span::raw(" ".repeat(pad)),
                 ])
@@ -306,7 +320,18 @@ fn render(f: &mut Frame, c: &Chat, host: &str, transport: &str, cursor: usize) {
     } else {
         " Tab  switch     PgUp  history     /help  commands     Ctrl+C  quit".into()
     };
-    f.render_widget(bar(if b.scroll > 0 { GOLD } else { MUTED }, &hints), help);
+    f.render_widget(
+        bar(
+            theme,
+            if b.scroll > 0 {
+                theme.alert
+            } else {
+                theme.muted
+            },
+            &hints,
+        ),
+        help,
+    );
     let prompt = clip(&format!(" {} › ", c.nick), w / 2);
     let budget = w - prompt.width();
     let mut left = 0;
@@ -320,7 +345,7 @@ fn render(f: &mut Frame, c: &Chat, host: &str, transport: &str, cursor: usize) {
     }
     let x = (left + prompt.width()) as u16;
     let draft = Line::from(vec![
-        Span::styled(prompt, Style::default().fg(rgb(MINT))),
+        Span::styled(prompt, Style::default().fg(rgb(theme.accent))),
         Span::raw(clip(&b.draft[start..], budget)),
     ]);
     f.render_widget(draft, input);
@@ -341,6 +366,26 @@ mod tests {
         assert_eq!(pos, 1);
         edit(&mut s, &mut pos, KeyCode::Delete);
         assert_eq!(s, "a");
+    }
+
+    #[test]
+    fn switching_theme_repaints_existing_messages() {
+        let mut chat = Chat::new("nick", Login::default());
+        chat.info("hello");
+        let mut screen = Screen::new(ratatui::backend::TestBackend::new(80, 10)).unwrap();
+        for theme in crate::theme::THEMES {
+            chat.theme = theme;
+            screen
+                .draw(|f| render(f, &chat, "server", "offline", 0))
+                .unwrap();
+            let buffer = screen.backend().buffer();
+            assert_eq!(buffer[(1, 0)].fg, rgb(theme.accent));
+            assert_eq!(buffer[(1, 0)].bg, rgb(theme.panel));
+            let body = &buffer[(21, 7)];
+            assert_eq!(body.symbol(), "h");
+            assert_eq!(body.fg, rgb(theme.ink));
+            assert_eq!(body.bg, rgb(theme.base));
+        }
     }
 
     #[test]

@@ -4,6 +4,7 @@ use anyhow::{Context, Result, ensure};
 const RESERVED: &[&str] = &[
     "CONNECT",
     "SERVERS",
+    "THEME",
     "DISCONNECT",
     "RECONNECT",
     "QUIT",

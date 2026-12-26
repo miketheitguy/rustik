@@ -58,6 +58,7 @@ impl Session {
             state: State::Offline,
             rejoin: vec![],
         };
+        session.chat.theme = session.profile.theme;
         session.start();
         session
     }
@@ -120,6 +121,7 @@ impl Session {
         } else {
             Rc::new(Config {
                 server: host,
+                theme: self.chat.theme,
                 port,
                 tls,
                 nick: self.profile.nick.clone(),
@@ -251,7 +253,10 @@ impl Session {
                     || target.port != self.target.port
                     || target.tls != self.target.tls
                 {
-                    self.chat = Chat::new(&target.nick, Login::default());
+                    self.chat = Chat {
+                        theme: self.chat.theme,
+                        ..Chat::new(&target.nick, Login::default())
+                    };
                     self.rejoin.clear();
                 }
                 self.target = target;

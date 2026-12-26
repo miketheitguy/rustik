@@ -18,6 +18,12 @@ Configure one profile, then launch `target\release\rustik.exe` on Windows or `ta
 
 For JSON, copy [config.example.json](config.example.json) to the desired location and replace the example server and nickname. Use UTF-8. For Libera.Chat, a minimal profile is `{"Server":"irc.libera.chat","Nick":"YourNick"}`. Choose your own nickname.
 
+## Color themes
+
+Type `/theme` to see the current theme and available names. Try `/theme Ember` for amber and sage, `/theme Dusk` for lavender and pink, `/theme Glacier` for bright cyan on near-black, or `/theme Paper` for dark text on ivory. Use `/theme Harbor` to return to navy and mint.
+
+The change applies immediately to every buffer and lasts until you exit. To start with a particular theme, add `"Theme": "Ember"` to your JSON profile or set the Windows registry string `Theme` to `Ember`. IRC messages keep their explicit colors. When a sender specifies only a foreground with too little contrast, rustik adds a contrasting background to that text.
+
 ## Settings
 
 The table gives the JSON property names and corresponding registry value types. Use JSON strings for REG_SZ, a string array for REG_MULTI_SZ, a number for Port and a boolean for UseServerPassword. Registry paths must be absolute. Relative paths in JSON resolve from the file's directory.
@@ -25,6 +31,7 @@ The table gives the JSON property names and corresponding registry value types. 
 | Name | Registry type | Meaning |
 | --- | --- | --- |
 | Server, Nick | REG_SZ | Required server hostname or IP address and nickname |
+| Theme | REG_SZ | Harbor (default), Dusk, Ember, Glacier or Paper. Names are case-insensitive. |
 | Port | REG_DWORD | TLS port, default 6697 |
 | User, RealName | REG_SZ | Registration fields, both default to rustik |
 | Join | REG_MULTI_SZ | Channels to join after welcome, one per line in Registry Editor |
@@ -109,6 +116,7 @@ The first directory lookup copies [servers.json](servers.json) to `~/.rustik/ser
 | `/masks [#room]` | Show locally observed masks, including live changes |
 | `/join !!room`, `/creator !ABCDEroom` | Request creation of an RFC 2811 safe channel or look up its creator |
 | `/silence +*!*@host` | Request server-side filtering where SILENCE is advertised |
+| `/theme`, `/theme Dusk` | List themes or switch for the current session |
 | `/help`, `/raw HELP` | Show local help or ask the server for help |
 
 Aliases and ignores last for the current session across reconnects. Alias templates accept `$1` through `$9`, `$*` for all arguments and `$` for a dollar sign. Without placeholders the arguments are appended. Moderation shortcuts accept an optional leading channel and multiple targets. A bare nickname in a ban becomes `nick!*@*`. Use `/raw CONNECT` for the IRC operator command.

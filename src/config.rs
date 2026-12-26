@@ -1,4 +1,5 @@
 //! The registry and JSON describe one complete profile. Never combine profiles.
+use crate::theme;
 use anyhow::{Context, Result, ensure};
 use serde::Deserialize;
 use std::{
@@ -26,6 +27,7 @@ fn default_name() -> String {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields, rename_all = "PascalCase")]
 struct Profile {
+    theme: Option<String>,
     server: String,
     nick: String,
     #[serde(default = "default_port")]
@@ -67,6 +69,7 @@ pub enum Authentication {
 
 #[derive(Clone)]
 pub struct Config {
+    pub theme: &'static theme::Theme,
     pub tls: bool,
     pub server: String,
     pub nick: String,
@@ -158,6 +161,12 @@ impl Profile {
             ),
         };
         Ok(Config {
+            theme: self
+                .theme
+                .as_deref()
+                .map(theme::named)
+                .transpose()?
+                .unwrap_or(theme::DEFAULT),
             tls: true,
             server: self.server,
             nick: self.nick,
@@ -252,6 +261,7 @@ mod registry {
     };
 
     const NAMES: &[&str] = &[
+        "Theme",
         "Server",
         "Port",
         "Nick",
@@ -402,9 +412,17 @@ mod tests {
         assert_eq!(c.nick, "YourNick");
     }
     #[test]
+    fn theme_setting() {
+        let c = parse(r#"{"Server":"example.test","Nick":"a","Theme":"DuSk"}"#).unwrap();
+        assert_eq!(c.theme.name, "Dusk");
+        assert!(parse(r#"{"Server":"example.test","Nick":"a","Theme":"missing"}"#).is_err());
+    }
+
+    #[test]
     fn defaults_and_unicode() {
         let c = parse(r##"{"Server":"example.test","Nick":"あ","Join":["#🌐"]}"##).unwrap();
         assert_eq!(c.nick, "あ");
+        assert_eq!(c.theme.name, "Harbor");
         assert_eq!(c.join, ["#🌐"]);
         assert_eq!(c.port, 6697);
         assert!(matches!(c.auth, Authentication::None));

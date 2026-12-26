@@ -12,6 +12,7 @@ mod replies;
 mod servers;
 mod session;
 mod style;
+mod theme;
 mod tls;
 mod ui;
 #[cfg(test)]

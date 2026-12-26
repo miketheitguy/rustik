@@ -1,18 +1,11 @@
 //! Translate IRC control codes to Ratatui spans, stripping other controls.
+use crate::theme::Theme;
 use ratatui::{
     style::{Color, Modifier, Style},
     text::{Line, Span},
 };
 use unicode_segmentation::UnicodeSegmentation;
 use unicode_width::UnicodeWidthStr;
-
-pub const INK: u32 = 0xdbe5ef;
-pub const MUTED: u32 = 0x869db5;
-pub const MINT: u32 = 0x59e4bf;
-pub const GOLD: u32 = 0xffc170;
-pub const SKY: u32 = 0x83bdff;
-pub const PANEL: u32 = 0x192839;
-pub const BASE: u32 = 0x0f1926;
 
 pub fn clean(s: &str) -> String {
     s.chars().filter(|c| !c.is_control()).collect()
@@ -78,10 +71,13 @@ struct IrcStyle {
 }
 
 impl IrcStyle {
-    fn style(&self) -> Style {
+    fn style(&self, theme: &Theme) -> Style {
+        let bg = self
+            .bg
+            .unwrap_or_else(|| self.fg.map_or(theme.base, |fg| theme.backdrop(fg)));
         let mut style = Style::default()
-            .fg(rgb(self.fg.unwrap_or(INK)))
-            .bg(rgb(self.bg.unwrap_or(BASE)));
+            .fg(rgb(self.fg.unwrap_or(theme.ink)))
+            .bg(rgb(bg));
         for (bit, modifier) in [
             (1, Modifier::BOLD),
             (2, Modifier::ITALIC),
@@ -123,7 +119,7 @@ impl IrcStyle {
     }
 }
 
-pub fn wrap(mut text: &str, width: usize) -> Vec<Line<'_>> {
+pub fn wrap<'a>(mut text: &'a str, width: usize, theme: &Theme) -> Vec<Line<'a>> {
     let mut style = IrcStyle::default();
     let mut line = Line::default();
     let mut lines = vec![];
@@ -136,7 +132,7 @@ pub fn wrap(mut text: &str, width: usize) -> Vec<Line<'_>> {
             let w = g.width();
             if used + w > width {
                 if start < i {
-                    line.push_span(Span::styled(&run[start..i], style.style()));
+                    line.push_span(Span::styled(&run[start..i], style.style(theme)));
                 }
                 if used > 0 {
                     lines.push(std::mem::take(&mut line));
@@ -151,7 +147,7 @@ pub fn wrap(mut text: &str, width: usize) -> Vec<Line<'_>> {
             used += w;
         }
         if start < n {
-            line.push_span(Span::styled(&run[start..], style.style()));
+            line.push_span(Span::styled(&run[start..], style.style(theme)));
         }
         text = &text[n..];
         if let Some(c) = text.chars().next() {
@@ -170,14 +166,31 @@ mod tests {
     fn unicode_and_terminal_control() {
         assert_eq!(clip("a界😃", 4), "a界");
         assert_eq!(clean("x\x1b]52;c;test\x07\u{009b}"), "x]52;c;test");
-        let lines = wrap("\x04123456,00ffaa界界e\u{301}\x1b[2J", 4);
+        let lines = wrap(
+            "\x04123456,00ffaa界界e\u{301}\x1b[2J",
+            4,
+            crate::theme::DEFAULT,
+        );
         assert_eq!(lines[0].spans[0].style.fg, Some(Color::Rgb(18, 52, 86)));
         assert_eq!(lines[1].spans[0].style.bg, Some(Color::Rgb(0, 255, 170)));
         assert!(lines.iter().all(|l| !l.to_string().contains('\x1b')));
     }
     #[test]
+    fn light_theme_preserves_irc_colors_and_reset() {
+        let paper = crate::theme::named("Paper").unwrap();
+        let lines = wrap("\x0459e4bf界\x04abcdef,123456ä\x0f!", 40, paper);
+        let spans = &lines[0].spans;
+        assert_eq!(spans[0].style.fg, Some(rgb(0x59e4bf)));
+        assert_eq!(spans[0].style.bg, Some(rgb(0)));
+        assert_eq!(spans[1].style.fg, Some(rgb(0xabcdef)));
+        assert_eq!(spans[1].style.bg, Some(rgb(0x123456)));
+        assert_eq!(spans[2].style.fg, Some(rgb(paper.ink)));
+        assert_eq!(spans[2].style.bg, Some(rgb(paper.base)));
+    }
+
+    #[test]
     fn decimal_and_toggles() {
-        let lines = wrap("\x0304,hello\x02bold\x02\x0f!", 60);
+        let lines = wrap("\x0304,hello\x02bold\x02\x0f!", 60, crate::theme::DEFAULT);
         let spans = &lines[0].spans;
         assert_eq!(spans[0].style.fg, Some(Color::Rgb(255, 0, 0)));
         assert_eq!(spans[0].content, ",hello");
