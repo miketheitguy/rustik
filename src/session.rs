@@ -55,7 +55,27 @@ pub struct Session {
     ident: Option<Client>,
 }
 
+pub struct ConnectionInfo<'a> {
+    pub host: &'a str,
+    pub port: u16,
+    pub transport: &'a str,
+    pub mechanism: Option<&'static str>,
+}
+
 impl Session {
+    pub fn connection_info(&self) -> ConnectionInfo<'_> {
+        ConnectionInfo {
+            host: self.host(),
+            port: self.target.port,
+            transport: self.status(),
+            mechanism: match self.target.auth {
+                Authentication::None => None,
+                Authentication::Plain(_) => Some("PLAIN"),
+                Authentication::External { .. } => Some("EXTERNAL"),
+            },
+        }
+    }
+
     #[cfg(test)]
     pub fn new(profile: Config, root: Result<std::path::PathBuf>) -> Result<Self> {
         Self::with_client(profile, root, None)
@@ -214,6 +234,7 @@ impl Session {
     }
 
     fn start(&mut self) {
+        self.chat.status.sasl_failed = false;
         let config = self.target.clone();
         let client = self.ident.clone();
         self.chat.nick.clone_from(&config.nick);

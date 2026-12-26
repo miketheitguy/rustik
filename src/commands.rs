@@ -13,6 +13,7 @@ const HELP: &str = "Join with /join #room   ·   Chat with /msg nick text or /qu
 /whois nick   /names   /list   /away [reason]   /nick newname
 /go name or number   /close   /find mask   /features   /raw COMMAND args   //literal slash
 /connections   /switch number   /dropserver (offline)
+/status or F2   server details, SASL and MOTD   Esc returns to chat
 /connect [network | URL | host [port]]   /disconnect [reason]   /reconnect   /clear [-all]
 /theme [name | path | reload | validate name | export name [copy]]
 /servers [filter]   /servers show name   /servers add name URL   /servers remove name
@@ -236,6 +237,11 @@ impl Chat {
         let cmd = cmd.to_ascii_uppercase();
         let (first, rest) = split(args);
         let output = match cmd.as_str() {
+            "STATUS" => {
+                ensure!(args.is_empty(), "Use /status without arguments");
+                self.status.open = true;
+                return Ok(vec![]);
+            }
             "ALIAS" | "UNALIAS" => {
                 self.alias(args, cmd == "UNALIAS")?;
                 return Ok(vec![]);

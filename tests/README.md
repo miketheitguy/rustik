@@ -16,6 +16,8 @@ The harness runs the compiled application in a pseudo-terminal. A temporary serv
 
 The first TLS 1.3 scenario also checks disconnect, reconnect, handling a server ERROR, network selection from a temporary home directory, an explicit plaintext session without credentials, a channel URL, moderation, ignores and aliases. It exercises a Ratatui redraw via Ctrl+L. The harness enables colors in the child process even if the test environment sets `NO_COLOR`.
 
+The chat scenarios open `/status` from a joined channel, check the SASL result, current account, server software and MOTD, and verify that PING still works while the status window is open. After returning to chat they send a UTF-8 message to the same channel.
+
 PLAIN sessions use synthetic UTF-8 credentials. TLS 1.2 runs exercise each of the three symmetric ciphers separately. With Python `SSLContext.set_groups` and OpenSSL 3.5 or newer, additional runs require each of X25519MLKEM768, SecP384r1MLKEM1024, SecP256r1MLKEM768 and conventional X25519 separately. Two more runs require a separate client certificate and verify the SASL EXTERNAL exchange over TLS 1.3 and 1.2. The OpenSSL executable must be on PATH or in the default Git for Windows installation.
 
 On Windows use Python with [pywinpty](https://pypi.org/project/pywinpty/) in a test environment.

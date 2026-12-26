@@ -6,8 +6,8 @@ use std::{io, time::Duration};
 use winapi::um::{
     wincon::SHIFT_PRESSED,
     winuser::{
-        VK_BACK, VK_DELETE, VK_END, VK_HOME, VK_LEFT, VK_MENU, VK_NEXT, VK_PRIOR, VK_RETURN,
-        VK_RIGHT, VK_TAB,
+        VK_BACK, VK_DELETE, VK_DOWN, VK_END, VK_ESCAPE, VK_F2, VK_HOME, VK_LEFT, VK_MENU, VK_NEXT,
+        VK_PRIOR, VK_RETURN, VK_RIGHT, VK_TAB, VK_UP,
     },
 };
 
@@ -68,6 +68,10 @@ impl Input {
             return None;
         }
         let code = match vk {
+            VK_F2 => KeyCode::F(2),
+            VK_ESCAPE => KeyCode::Esc,
+            VK_UP => KeyCode::Up,
+            VK_DOWN => KeyCode::Down,
             VK_LEFT => KeyCode::Left,
             VK_RIGHT => KeyCode::Right,
             VK_HOME => KeyCode::Home,

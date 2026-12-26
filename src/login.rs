@@ -118,10 +118,12 @@ pub struct Login {
     pub ready: bool,
     ended: bool,
     auth: Auth,
+    sasl_succeeded: bool,
     offered: BTreeMap<String, String>,
     ls_continues: bool,
     list: Option<BTreeSet<String>>,
     pub account: Option<String>,
+    pub account_reported: bool,
     pub enabled: BTreeSet<String>,
 }
 
@@ -142,6 +144,24 @@ fn authenticate(payload: &str) -> Vec<String> {
 }
 
 impl Login {
+    pub fn set_account(&mut self, name: &str) {
+        self.account = (!name.is_empty() && name != "*").then(|| name.into());
+        self.account_reported = true;
+    }
+
+    pub fn sasl_pending(&self) -> bool {
+        !matches!(self.auth, Auth::Off)
+    }
+
+    pub fn sasl_state(&self) -> Option<&'static str> {
+        match self.auth {
+            Auth::Waiting(_) => Some("Negotiating"),
+            Auth::Challenge(_) | Auth::Sent => Some("Authenticating"),
+            Auth::Off if self.sasl_succeeded => Some("Succeeded"),
+            Auth::Off => None,
+        }
+    }
+
     fn finish(&mut self) -> Vec<String> {
         if self.ready || self.ended {
             return vec![];
@@ -166,8 +186,8 @@ impl Login {
                     return Ok(vec![pong]);
                 }
             }
-            "900" if !m.arg(2).is_empty() => self.account = Some(m.arg(2).into()),
-            "901" => self.account = None,
+            "900" if !m.arg(2).is_empty() => self.set_account(m.arg(2)),
+            "901" => self.set_account("*"),
             "001" => {
                 ensure!(
                     matches!(self.auth, Auth::Off),
@@ -187,6 +207,7 @@ impl Login {
             }
             "903" if matches!(self.auth, Auth::Sent) => {
                 self.auth = Auth::Off;
+                self.sasl_succeeded = true;
                 return Ok(self.finish());
             }
             "902" | "904" | "905" | "906" | "907" if !matches!(self.auth, Auth::Off) => {
@@ -375,6 +396,7 @@ mod tests {
             auth: Auth::Waiting(Mechanism::Plain("me".into(), test_password("secret"))),
             ..Default::default()
         };
+        assert_eq!(l.sasl_state(), Some("Negotiating"));
         assert!(
             receive(&mut l, "CAP * LS * :sasl=EXTERNAL,PLAIN")
                 .unwrap()
@@ -393,7 +415,9 @@ mod tests {
             ["AUTHENTICATE AG1lAHNlY3JldA=="]
         );
         assert!(receive(&mut l, "AUTHENTICATE +").unwrap().is_empty());
+        assert_eq!(l.sasl_state(), Some("Authenticating"));
         assert_eq!(receive(&mut l, ":s 903 me :ok").unwrap(), ["CAP END"]);
+        assert_eq!(l.sasl_state(), Some("Succeeded"));
         receive(&mut l, ":s 001 me :hello").unwrap();
         assert_eq!(
             receive(&mut l, "CAP me NEW :echo-message").unwrap(),

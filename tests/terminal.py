@@ -134,10 +134,12 @@ def irc_session(server, terminal, stage):
             send("AUTHENTICATE +")
             data = base64.b64encode("\0Tester\0test-秘密".encode()).decode("ascii")
             expect("AUTHENTICATE " + data)
+        send(":s 900 Tester Tester!a@localhost LabAccount :logged in")
         send(":s 903 Tester :SASL authentication successful")
         expect("CAP END")
         send(":s 001 Tester :welcome")
         expect("JOIN #lab")
+        send(":s 004 Tester irc.lab.test TestIRCd-1 i o")
         send(":s 005 Tester NETWORK=Lab PREFIX=(ov)@+ UTF8ONLY :are supported")
         send(":Tester!a@localhost JOIN :#lab")
         send(":s 353 Tester = #lab :Tester @Ada")
@@ -188,7 +190,28 @@ def irc_session(server, terminal, stage):
         assert b"legacy-caf" not in warning
         send("PING :東京🌐")
         expect("PONG :東京🌐")
-        enter("café 🌍")
+        send(":s 375 Tester :start")
+        send(":s 372 Tester :Welcome to TestLabMOTD")
+        send(":s 376 Tester :end")
+        enter("/status")
+        status = expect_screen(terminal, b"TestLabMOTD")
+        assert b"Succeeded" in status and b"LabAccount" in status, status[-1000:]
+        assert b"TestIRCd-1" in status
+        send("PING :during-status")
+        expect("PONG :during-status")
+        enter("")
+        expect_screen(terminal, b"history")
+        # F2 is SS3 Q in xterm. Open status halfway through a UTF-8 draft.
+        def keys(text):
+            if os.name == "nt":
+                terminal.write(text)
+            else:
+                os.write(terminal, text.encode())
+
+        keys("café\x1bOQ")
+        expect_screen(terminal, b"TestLabMOTD")
+        keys("\x1bOQ")
+        enter(" 🌍")
         expect("PRIVMSG #lab :café 🌍")
         enter("/me waves")
         expect("PRIVMSG #lab :\x01ACTION waves\x01")

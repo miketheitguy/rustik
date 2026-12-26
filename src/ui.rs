@@ -1,4 +1,5 @@
-use crate::{chat::Chat, style::*, theme::Theme};
+mod status;
+use crate::{chat::Chat, session::Session, style::*, theme::Theme};
 use crossterm::{
     cursor::{Hide, Show},
     event::{
@@ -37,6 +38,7 @@ fn restore() {
 pub struct Terminal {
     screen: Screen<CrosstermBackend<Stdout>>,
     cursor: usize,
+    status: status::Window,
 }
 
 impl Drop for Terminal {
@@ -58,6 +60,7 @@ impl Terminal {
             Ok(Self {
                 screen: Screen::new(CrosstermBackend::new(stdout()))?,
                 cursor: 0,
+                status: status::Window::default(),
             })
         })();
         if result.is_err() {
@@ -66,20 +69,30 @@ impl Terminal {
         result
     }
 
-    pub fn draw(&mut self, c: &Chat, theme: &Theme, host: &str, transport: &str) -> io::Result<()> {
+    pub fn draw(&mut self, session: &Session) -> io::Result<()> {
+        let c = &session.chat;
+        let theme = &session.themes.current;
         self.cursor = self.cursor.min(c.current().draft.len());
-        self.screen
-            .draw(|f| render(f, c, theme, host, transport, self.cursor))?;
+        self.screen.draw(|f| {
+            if c.status.open {
+                self.status.draw(f, c, theme, session.connection_info());
+            } else {
+                render(f, c, theme, session.host(), session.status(), self.cursor);
+            }
+        })?;
         Ok(())
     }
 
     pub fn switch(&mut self, c: &Chat) {
         self.cursor = c.current().draft.len();
+        if !c.status.open {
+            self.status = status::Window::default();
+        }
     }
 
     pub fn event(&mut self, c: &mut Chat, event: Event) -> Option<String> {
         let key = match event {
-            Event::Paste(s) => {
+            Event::Paste(s) if !c.status.open => {
                 let text = clean(&s.replace(['\n', '\r', '\t'], " "));
                 if c.current().draft.len() + text.len() <= 8192 {
                     c.current_mut().draft.insert_str(self.cursor, &text);
@@ -95,7 +108,7 @@ impl Terminal {
         if key.modifiers.contains(KeyModifiers::CONTROL) {
             match key.code {
                 KeyCode::Char('c' | 'q') => return Some("/quit".into()),
-                KeyCode::Char('u') => {
+                KeyCode::Char('u') if !c.status.open => {
                     c.current_mut().draft.clear();
                     self.cursor = 0;
                 }
@@ -105,6 +118,27 @@ impl Terminal {
                     self.screen.swap_buffers();
                 }
                 _ => {}
+            }
+            return None;
+        }
+        if key.code == KeyCode::F(2) {
+            c.status.open = !c.status.open;
+            self.status = status::Window::default();
+            return None;
+        }
+        if c.status.open {
+            match key.code {
+                KeyCode::Esc | KeyCode::Tab | KeyCode::BackTab | KeyCode::Enter => {
+                    c.status.open = false;
+                    self.status = status::Window::default();
+                }
+                KeyCode::Char('/') if c.current().draft.is_empty() => {
+                    c.status.open = false;
+                    self.status = status::Window::default();
+                    c.current_mut().draft.push('/');
+                    self.cursor = 1;
+                }
+                code => self.status.navigate(code),
             }
             return None;
         }
@@ -316,7 +350,7 @@ fn render(f: &mut Frame, c: &Chat, theme: &Theme, host: &str, transport: &str, c
     let hints = if b.scroll > 0 {
         format!(" ↑ {} messages back   PgDn to resume", b.scroll)
     } else {
-        " Tab  switch     PgUp  history     /help  commands     Ctrl+C  quit".into()
+        " F2  status    Tab  switch    PgUp  history    /help  commands    Ctrl+C  quit".into()
     };
     f.render_widget(
         bar(

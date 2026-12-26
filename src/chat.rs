@@ -1,3 +1,4 @@
+mod status;
 use crate::{features::Features, login::Login, wire::Message};
 use anyhow::{Result, ensure};
 use std::{
@@ -169,6 +170,7 @@ impl Buffer {
 }
 
 pub struct Chat {
+    pub status: status::ServerStatus,
     pub nick: String,
     pub login: Login,
     pub features: Features,
@@ -184,6 +186,7 @@ pub struct Chat {
 impl Chat {
     pub fn new(nick: &str, login: Login) -> Self {
         Self {
+            status: Default::default(),
             nick: nick.into(),
             login,
             features: Features::default(),
@@ -197,6 +200,7 @@ impl Chat {
         }
     }
     pub fn reset_connection(&mut self) {
+        self.status.disconnected();
         self.login = Login::default();
         self.replies = Default::default();
         self.features = Features::default();
@@ -354,7 +358,10 @@ impl Chat {
                 .sum();
             ensure!(users < 131072, "Connection roster limit reached");
         }
-        let mut out = self.login.receive(m)?;
+        let mut out = self.login.receive(m).inspect_err(|_| {
+            self.status.sasl_failed = self.login.sasl_pending();
+        })?;
+        self.status.observe(m);
         let destination = self.reply_destination(m);
         let nick = m.nick();
         let first = m.arg(0);
@@ -366,10 +373,7 @@ impl Chat {
             "ACCOUNT" | "AWAY" | "CHGHOST" | "SETNAME" if !nick.is_empty() => {
                 if self.features.same(nick, &self.nick) {
                     match m.command.as_str() {
-                        "ACCOUNT" => {
-                            self.login.account =
-                                (!first.is_empty() && first != "*").then(|| first.into())
-                        }
+                        "ACCOUNT" => self.login.set_account(first),
                         "AWAY" => self.away = !first.is_empty(),
                         _ => {}
                     }

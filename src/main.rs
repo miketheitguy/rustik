@@ -219,7 +219,7 @@ async fn run(session: Session) -> Result<()> {
                 }
                 if dirty {
                     let session = &sessions[active];
-                    term.draw(&session.chat, &session.themes.current, session.host(), session.status())?;
+                    term.draw(session)?;
                     dirty = false;
                 }
             }

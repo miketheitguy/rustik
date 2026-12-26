@@ -138,6 +138,7 @@ The first directory lookup copies [servers.json](servers.json) to `~/.rustik/ser
 
 | Input | Action |
 | --- | --- |
+| F2 or `/status` | Show the selected server’s live status. Esc or F2 returns to chat |
 | Tab / Shift+Tab | Switch conversations, keeping each draft |
 | Page Up / Page Down | Move through the last 1,000 entries in this conversation |
 | Left / Right, Home / End | Move the cursor |
@@ -166,6 +167,10 @@ The first directory lookup copies [servers.json](servers.json) to `~/.rustik/ser
 | `/theme validate Dusk` | Check the saved theme and its contrast without applying it |
 | `/theme export Dusk [name]` | Save a copy of a loaded theme under a new name. The default copy is Dusk-copy |
 | `/help`, `/raw HELP` | Show local help or ask the server for help |
+
+The **status window** shows the connection state, network, endpoint, transport and TLS key exchange, nickname, SASL mechanism and result, and current account. Server software, user and channel counts, capabilities and the message of the day (MOTD) appear as the server reports them. SASL success describes the login exchange. The account field updates separately when you log out.
+
+Use ↑/↓, Page Up/Page Down and Home/End to scroll. F2 preserves your current draft. The window uses the selected connection’s cached replies, so opening it sends nothing to the server. Use `/motd` in chat to request an update or `/go 0` to review the server log. Each connection retains up to 256 MOTD lines or 64 KiB until refreshed or disconnected.
 
 Aliases and ignores last for the current session across reconnects. Alias templates accept `$1` through `$9`, `$*` for all arguments and `$` for a dollar sign. Without placeholders the arguments are appended. Moderation shortcuts accept an optional leading channel and multiple targets. A bare nickname in a ban becomes `nick!*@*`. Use `/raw CONNECT` for the IRC operator command.
 
