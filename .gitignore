@@ -1,0 +1,6 @@
+/target
+*.key
+*.pem
+*.p12
+*.pfx
+.env

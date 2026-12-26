@@ -1,0 +1,35 @@
+# Testing rustik
+
+Run these commands from the repository root.
+
+```sh
+cargo fmt --check
+cargo clippy --locked --all-targets -- -D warnings
+cargo test --locked
+cargo build --locked --release
+```
+
+## Native terminal test
+
+The harness runs the compiled application in a pseudo-terminal. A temporary server binds to IPv4 loopback on an ephemeral port. It uses the OpenSSL command-line tool to generate a short-lived ECDSA certificate with a loopback IP subject alternative name. The client trusts that certificate for this test process only. The test exercises TLS 1.3 and TLS 1.2, registration, early PING, multi-line capability negotiation, autojoin, roster, timestamps, RGB input and output, control-character filtering, invalid UTF-8 recovery, multilingual keyboard input, actions and QUIT.
+
+PLAIN sessions use synthetic UTF-8 credentials. TLS 1.2 runs exercise each of the three symmetric ciphers separately. With Python `SSLContext.set_groups` and OpenSSL 3.5 or newer, additional runs require each of X25519MLKEM768, SecP384r1MLKEM1024, SecP256r1MLKEM768 and conventional X25519 separately. Two more runs require a separate client certificate and verify the SASL EXTERNAL exchange over TLS 1.3 and 1.2. The OpenSSL executable must be on PATH or in the default Git for Windows installation.
+
+On Windows use Python with [pywinpty](https://pypi.org/project/pywinpty/) in a test environment.
+
+```powershell
+python -m pip install pywinpty==3.1.2
+python tests/terminal.py target/release/rustik.exe
+```
+
+On Linux use Python 3.11 or newer with its standard library.
+
+```sh
+python3 tests/terminal.py target/release/rustik
+```
+
+## Interoperability fixtures
+
+The four JSON files are UTF-8 conversions of the `tests` arrays in the corresponding YAML files from [ircdocs/parser-tests at 6b417e6](https://github.com/ircdocs/parser-tests/tree/6b417e666de20ba677b14e0189213b3706009df6/tests). Daniel Oaks and contributors released these fixtures under [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/). Upstream credits include grawity, Mozilla and Sadie. Conversion used Python's PyYAML safe loader and JSON encoder with Unicode preserved. No download is required to run the tests.
+
+`src/vectors.rs` checks all 35 message splits, 18 message joins, 7 userhost splits and 6 wildcard groups. Comparisons normalize the command to uppercase on input. Tag values, source text and parameter whitespace are compared exactly.
