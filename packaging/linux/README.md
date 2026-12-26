@@ -1,0 +1,85 @@
+# Linux hardening and isolation
+
+## Build and run
+
+Install GCC, GNU binutils, CMake, Python 3 and Rustup. From the repository root run
+
+```sh
+rustup toolchain install nightly-2026-10-01 --profile minimal --component rust-src
+bash packaging/linux/release.sh
+```
+
+The output is `target/linux/<target-triple>/release/rustik` unless you set `CARGO_TARGET_DIR`. Run it with no arguments. On an x86-64 GNU/Linux build machine with the GNU ARM64 cross toolchain and sysroot installed, run `RUSTIK_TARGET=aarch64-unknown-linux-gnu bash packaging/linux/release.sh` for ARM64.
+
+The release rebuilds Rust's standard library with stack protection, requests full RELRO, PIE, non-executable stack and separate code segments, and rejects text relocations. It passes stack checks, stack clash protection and `_FORTIFY_SOURCE=3` to native C builds. These compiler switches do not instrument hand-written assembly. GNU ld's memory seal property is requested when supported. The client separately calls [mseal](https://docs.kernel.org/userspace-api/mseal.html) on its own non-writable code and read-only file mappings. This does not seal the heap, thread stacks or every shared library.
+
+The x86-64 build requests CET instrumentation. ARM64 requests BTI, PAC and GCS. The [ELF check](../../tests/elf.py) reports the properties actually advertised by the linked program. Input objects can prevent a property from surviving the link. Rustik never forces an unsupported compatibility declaration. Hardware, loader, kernel and shared library support determine runtime enforcement. Startup reports the current thread's shadow stack status.
+
+On ARM64, glibc can opt into synchronous heap tagging on supported MTE hardware and enable GCS when the loaded objects support it. Set [glibc tunables](https://sourceware.org/glibc/manual/latest/html_node/Tunables.html) before process startup, for example
+
+```sh
+GLIBC_TUNABLES=glibc.mem.tagging=3:glibc.cpu.aarch64_gcs=2 target/linux/aarch64-unknown-linux-gnu/release/rustik
+```
+
+Unsupported tunables may be ignored. The displayed MTE status reports the thread's tag fault mode. It cannot attest to coverage of individual allocations.
+
+### Optional LLVM Control-Flow Integrity
+
+For a separate CFI build on GNU/Linux x86-64, run
+
+```sh
+CARGO_TARGET_DIR="$PWD/target/linux-cfi" RUSTIK_CFI=1 bash packaging/linux/release.sh
+```
+
+[LLVM CFI](https://doc.rust-lang.org/unstable-book/compiler-flags/sanitizer.html#controlflowintegrity) checks indirect call targets against the expected function type. A failed check terminates the process. This build uses Rust's bundled LLD and linker-plugin LTO for the Rust code, including the rebuilt standard library. Native AWS-LC code is outside this CFI coverage. The pinned LLD lacks GNU ld's memory-seal property. Runtime MDWE and mseal still apply.
+
+The [CFI exception](cfi.ignore) matches functions containing `min_stack_size`. Rust's Unix thread setup resolves glibc's private `__pthread_get_minstack` dynamically. Without the exception, CFI terminated the client when it started its first terminal worker. Recheck this exception and run the real terminal and protocol tests whenever the toolchain or glibc changes. The CFI variant has been exercised on x86-64 only.
+
+## Policy
+
+Rustik reads the UTF-8 profile before applying the sandbox. Only use trusted profiles, data directories and launch environments. Start it as an ordinary user with a terminal and no unrelated inherited descriptors. The restrictions take effect before Tokio, terminal and DNS workers start and before connecting to IRC.
+
+Strict mode is the default. Its baseline is Linux 6.12 or later with Landlock ABI 6 or newer, MDWE, mseal, procfs, seccomp filtering with thread synchronization and sufficient locked memory for configured passwords. It refuses to connect when a required protection fails. This is a feature check, so a kernel release number alone is insufficient.
+
+On a machine missing some of these features, explicitly select compatibility mode in the Linux JSON profile. For example
+
+```json
+{
+  "Server": "irc.libera.chat",
+  "Nick": "YourNick",
+  "LinuxSandbox": {
+    "Mode": "Compatibility",
+    "ExtraPorts": [7001]
+  }
+}
+```
+
+Compatibility mode warns about unavailable MDWE, sealing, Landlock coverage and unlocked password storage. Both modes require no_new_privs, disabled process dumps and the syscall filter. An error installing a detected Landlock policy stops startup. Use `"Mode": "Strict"` to retain strict checks when specifying extra ports.
+
+## Landlock policy and its limits
+
+[Landlock](https://docs.kernel.org/userspace-api/landlock.html) restricts the resources a task may use. Each layer denies the rights it handles unless a rule grants them. Matching grants in one layer combine. Every enforced layer must allow an operation. A later rule cannot reopen access denied by an earlier layer. Kernel updates do not automatically add new access rights to existing policies. Rustik probes the ABI and explicitly opts into supported rights.
+
+| Kernel ABI | Policy used by rustik |
+| --- | --- |
+| 1–3 | Restrict file opens, execution, directory changes to contents and object creation. Deny cross-directory moves and in-place truncation where supported. |
+| 4–5 | Restrict TCP destination ports and deny TCP binding. Limit device control on newly opened devices to the terminal. |
+| 6–7 | Scope outgoing signals and abstract UNIX socket connections to the sandbox. Leave audit logging at kernel defaults. |
+| 8 | Apply the ruleset to all threads with TSYNC. Earlier ABIs rely on installation before workers start and inheritance by new threads. |
+| 9 | Restrict pathname UNIX socket connections. Allow known systemd-resolved and nscd socket paths if present. |
+| 10 | Limit UDP destinations to port 53 and allow ephemeral UDP source ports for DNS. |
+| 11 | The kernel can set no_new_privs during enforcement. Rustik already sets it earlier, including on older ABIs. |
+| 12 and later | Add a second layer denying new namespace acquisition and capability use. This uses the [kernel UAPI](https://github.com/torvalds/linux/blob/master/include/uapi/linux/landlock.h) because [landlock 0.4.8](https://docs.rs/landlock/0.4.8/landlock/enum.ABI.html) models rights through ABI 10. |
+
+- **Files.** The writable tree is `~/.rustik`, including themes and the server directory. Keep private keys, password files and unrelated data outside this tree. Rustik needs regular file creation, writing and removal for theme exports and atomic replacement of `servers.json`. Explicit rules allow reading resolver inputs, time zone data, random devices and configured TLS files. Replacing a permitted file with a different inode may require restarting. Landlock does not hide all metadata or revoke existing descriptors.
+- **Networking.** TCP destinations include ports 6667 and 6697, the profile port, ports in the startup server list and up to 128 nonzero `ExtraPorts` entries. The combined IRC list is limited to 512 distinct ports. DNS also needs TCP port 53. Port rules do not filter IP addresses, hostnames or payloads. Saving a server on a new port requires restarting before connecting to it. Before ABI 10 there is no Landlock UDP port filter. Before ABI 9 pathname sockets are outside its scope. Custom NSS modules or nonstandard resolver paths may require deployment changes.
+- **Terminal.** [Device IOCTL restrictions](https://docs.kernel.org/userspace-api/landlock.html#ioctl-support) attach at open time. They do not restrict the inherited terminal descriptors. The [seccomp-BPF](https://docs.kernel.org/userspace-api/seccomp_filter.html) filter also checks individual terminal requests on inherited descriptors.
+- **Process and memory.** Seccomp permits only listed system calls and checks arguments for sockets, thread creation, ioctls and memory mappings. Unlisted calls return ENOSYS. This keeps process creation, exec, ptrace and executable mappings out of the client after startup. MDWE also denies gaining execute permission. Landlock's file execution permission does not implement that memory policy.
+
+## Passwords
+
+For SASL PLAIN or server PASS, set `RUSTIK_SASL_PASSWORD_FILE` or `RUSTIK_SERVER_PASSWORD_FILE` to a private UTF-8 file outside the writable tree. Use mode 0600, up to 16 KiB per password, no NUL. One final LF or CRLF is removed. Set only one source per password. Existing password environment variables work, but the original environment may retain the plaintext.
+
+Rustik prefers `memfd_secret` and falls back to dedicated pages with `mlock` and `MADV_DONTDUMP`. It reports the selected storage, retains passwords for reconnects and wipes the pages on final drop. This protection covers retained passwords. Temporary protocol buffers, TLS library internals and PEM private keys do not all reside in locked memory.
+
+See the [test guide](../../tests/README.md) for the separate Landlock and combined policy checks, terminal tests and loopback IRC audit.

@@ -8,7 +8,7 @@ cargo clippy --locked --all-targets -- -D warnings
 cargo test --locked
 ```
 
-Before running terminal tests, build the release binaries with [the Windows release script](../README.md#start-chatting) or `cargo build --locked --release` on Linux.
+Before running terminal tests, build the release binaries with [the Windows release script](../README.md#start-chatting) or [the Linux release script](../packaging/linux/README.md).
 
 ## Native terminal test
 
@@ -28,7 +28,10 @@ python tests/terminal.py target/release/rustik.exe
 On Linux use Python 3.11 or newer with its standard library.
 
 ```sh
-python3 tests/terminal.py target/release/rustik
+binary=target/linux/$(rustc -vV | sed -n 's/^host: //p')/release/rustik
+python3 tests/elf.py "$binary"
+cargo test --locked --bin rustik -- --ignored --exact linux::tests::strict_policy --nocapture
+python3 tests/terminal.py "$binary"
 ```
 
 The harness launches rustik without arguments and supplies a temporary UTF-8 JSON profile through `RUSTIK_CONFIG`. It leaves normal profiles untouched.
@@ -63,7 +66,7 @@ python tests/conformance.py target/release/rustik.exe
 Linux
 
 ```sh
-python3 tests/conformance.py target/debug/rustik
+python3 tests/conformance.py "$binary"
 ```
 
 For the independent server tests, the following Ubuntu 26.04 commands unpack the daemons without installing system services. The binaries need the usual runtime libraries, including GnuTLS. Run as an ordinary user. The script starts each server on IPv4 loopback with a temporary configuration, runs a second client as an observer, then stops the server.

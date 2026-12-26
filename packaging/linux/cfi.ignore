@@ -1,0 +1,3 @@
+# glibc resolves __pthread_get_minstack from a DSO via dlsym.
+[cfi]
+fun:*min_stack_size*

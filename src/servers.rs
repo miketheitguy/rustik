@@ -155,6 +155,14 @@ impl Directory {
         })
     }
 
+    #[cfg(target_os = "linux")]
+    pub fn ports(&self) -> impl Iterator<Item = u16> + '_ {
+        self.networks
+            .values()
+            .flatten()
+            .filter_map(|url| Endpoint::parse(url).ok().map(|e| e.port))
+    }
+
     fn key(&self, name: &str) -> Option<&str> {
         let query = name.to_lowercase();
         self.networks

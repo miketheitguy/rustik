@@ -21,9 +21,14 @@ Windows release and MSIX scripts enable `-Z stack-protector=all` for target Rust
 
 Both architectures use Control Flow Guard, ASLR and NX. The x64 linker marks CET compatibility. The ARM64 builds request branch target identification and B-key return-address signing for Rust and supply matching Clang options for native C compilation. Hardware and operating system support determine runtime enforcement.
 
-On Linux, use stable Rust and `cargo build --release --locked` with a C compiler, CMake and standard build tools.
+On GNU/Linux x86-64 or ARM64, install GCC, GNU binutils, CMake, Python 3 and the usual build tools. Use the [Linux release and sandbox guide](packaging/linux/README.md) for cross-compilation, credentials and older kernels. Strict isolation is the default and requires Linux 6.12 or later with Landlock ABI 6 or newer, seccomp filters, MDWE and mseal.
 
-Configure one profile, then launch `target\release\rustik.exe` on Windows or `target/release/rustik` on Linux. Rustik takes no command-line arguments.
+```sh
+rustup toolchain install nightly-2026-10-01 --profile minimal --component rust-src
+bash packaging/linux/release.sh
+```
+
+Configure one profile, then launch `target\release\rustik.exe` on Windows or `target/linux/<target-triple>/release/rustik` on Linux. The Linux script prints the exact path. Rustik takes no command-line arguments.
 
 - **Windows** reads `HKCU\Software\rustik`. Edit a copy of [config.example.reg](config.example.reg) before importing it, or create the values in Registry Editor. If the key is absent, rustik reads `%APPDATA%\rustik\config.json`.
 - **Linux** reads `$XDG_CONFIG_HOME/rustik/config.json` or `~/.config/rustik/config.json` by default.

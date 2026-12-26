@@ -6,6 +6,8 @@ mod conformance;
 mod features;
 #[cfg(all(windows, feature = "msix"))]
 mod isolation;
+#[cfg(target_os = "linux")]
+mod linux;
 mod login;
 mod masks;
 mod replies;
@@ -36,14 +38,29 @@ use wire::validate;
 #[cfg(unix)]
 use {crossterm::event::EventStream, futures_util::StreamExt};
 
-#[tokio::main(flavor = "current_thread")]
-async fn main() -> Result<()> {
+fn main() -> Result<()> {
     let options = config::load()?;
     ensure!(
         io::stdin().is_terminal() && io::stdout().is_terminal(),
         "Run rustik in an interactive UTF-8 terminal"
     );
-    run(Session::new(options, config::data_dir())?).await
+    let root = config::data_dir();
+    #[cfg(target_os = "linux")]
+    let (options, notices, root) = {
+        let dir = root?;
+        let (options, notices) = linux::prepare(options, &dir)?;
+        (options, notices, Ok(dir))
+    };
+    #[cfg(not(target_os = "linux"))]
+    let notices = Vec::<String>::new();
+    let mut session = Session::new(options, root)?;
+    for notice in notices {
+        session.chat.info(notice);
+    }
+    tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()?
+        .block_on(run(session))
 }
 
 async fn send(stream: &mut (impl AsyncWrite + Unpin), lines: Vec<String>) -> Result<()> {

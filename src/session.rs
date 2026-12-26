@@ -109,6 +109,8 @@ impl Session {
                 channel: None,
             }
         };
+        #[cfg(target_os = "linux")]
+        self.profile.linux.check_port(endpoint.port)?;
         Ok(self.for_endpoint(endpoint))
     }
 
@@ -127,6 +129,8 @@ impl Session {
             self.profile.clone()
         } else {
             Rc::new(Config {
+                #[cfg(target_os = "linux")]
+                linux: Default::default(),
                 server: host,
                 theme: self.profile.theme.clone(),
                 port,

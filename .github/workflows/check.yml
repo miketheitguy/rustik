@@ -20,8 +20,12 @@ jobs:
       - run: cargo fmt --check
       - run: cargo clippy --locked --all-targets -- -D warnings
       - run: cargo test --locked
-      - if: runner.os == 'Linux'
-        run: cargo build --locked --release
+      - name: Build and inspect hardened Linux release
+        if: runner.os == 'Linux'
+        run: |
+          rustup toolchain install nightly-2026-10-01 --profile minimal --component rust-src
+          bash packaging/linux/release.sh
+          cargo test --locked --bin rustik -- --ignored --exact linux::tests::strict_policy --nocapture
       - name: Build stack-protected Windows releases
         if: runner.os == 'Windows'
         shell: pwsh
@@ -56,5 +60,13 @@ jobs:
           python tests/msix.py arm64 --desktop
       - if: runner.os == 'Linux'
         run: |
-          python3 tests/terminal.py target/release/rustik
-          python3 tests/conformance.py target/release/rustik
+          binary=target/linux/x86_64-unknown-linux-gnu/release/rustik
+          python3 tests/terminal.py "$binary"
+          python3 tests/conformance.py "$binary"
+      - name: Exercise the Linux CFI variant
+        if: runner.os == 'Linux'
+        run: |
+          CARGO_TARGET_DIR="$PWD/target/linux-cfi" RUSTIK_CFI=1 bash packaging/linux/release.sh
+          binary=target/linux-cfi/x86_64-unknown-linux-gnu/release/rustik
+          python3 tests/terminal.py "$binary"
+          python3 tests/conformance.py "$binary"

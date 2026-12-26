@@ -1,5 +1,7 @@
 """Black-box audit. Failed comparisons are reported together and exit nonzero."""
+import os
 from pathlib import Path
+import select
 import shutil
 import sys
 import tempfile
@@ -19,6 +21,12 @@ def audit(stream, reader, terminal):
         return data[:-2].decode("utf8")
 
     def check(name, observed, expected):
+        # Drain completed redraws between checks so a full PTY cannot stall
+        # the client's event loop. Leave the final screen restore for QUIT.
+        if os.name != "nt" and name != "Graceful QUIT":
+            while select.select([terminal], [], [], 0)[0]:
+                if not os.read(terminal, 16384):
+                    break
         ok = observed == expected
         checks.append(ok)
         print("PASS" if ok else "FAIL", name, flush=True)

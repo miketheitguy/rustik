@@ -1,11 +1,14 @@
 use crate::config::{Authentication, Config};
+#[cfg(target_os = "linux")]
+use crate::linux::Password;
 use crate::wire::{Message, validate};
 use anyhow::{Context, Result, bail, ensure};
 use base64::{Engine, engine::general_purpose::STANDARD};
-use std::{
-    collections::{BTreeMap, BTreeSet},
-    env,
-};
+use std::collections::{BTreeMap, BTreeSet};
+#[cfg(not(target_os = "linux"))]
+use std::env;
+#[cfg(not(target_os = "linux"))]
+type Password = Zeroizing<String>;
 use zeroize::Zeroizing;
 
 impl Config {
@@ -36,10 +39,17 @@ impl Config {
         }
         let mut lines = Zeroizing::new(vec!["CAP LS 302".to_string()]);
         if self.use_server_password {
+            #[cfg(target_os = "linux")]
+            let secret = self
+                .linux
+                .server
+                .as_ref()
+                .context("Missing server password")?;
+            #[cfg(not(target_os = "linux"))]
             let secret = Zeroizing::new(
                 env::var("RUSTIK_SERVER_PASSWORD").context("Set RUSTIK_SERVER_PASSWORD")?,
             );
-            ensure!(!secret.is_empty(), "Empty server password");
+            ensure!(!secret.as_str().is_empty(), "Empty server password");
             lines.push(format!("PASS :{}", secret.as_str()));
         }
         lines.push(format!("NICK {}", self.nick));
@@ -49,11 +59,16 @@ impl Config {
         }
         let mut login = Login::default();
         if let Authentication::Plain(account) = &self.auth {
+            #[cfg(target_os = "linux")]
+            let secret = self.linux.sasl.clone().context("Missing SASL password")?;
+            #[cfg(not(target_os = "linux"))]
             let secret = Zeroizing::new(
                 env::var("RUSTIK_SASL_PASSWORD").context("Set RUSTIK_SASL_PASSWORD")?,
             );
             ensure!(
-                !account.is_empty() && !secret.is_empty() && !secret.contains('\0'),
+                !account.is_empty()
+                    && !secret.as_str().is_empty()
+                    && !secret.as_str().contains('\0'),
                 "Empty SASL credentials"
             );
             login.auth = Auth::Waiting(Mechanism::Plain(account.clone(), secret));
@@ -77,7 +92,7 @@ enum Auth {
 }
 
 enum Mechanism {
-    Plain(String, Zeroizing<String>),
+    Plain(String, Password),
     External(String),
 }
 
@@ -328,6 +343,12 @@ impl Login {
 #[cfg(test)]
 mod tests {
     use super::*;
+    fn test_password(value: &str) -> Password {
+        #[cfg(target_os = "linux")]
+        return Password::new(value, false).unwrap();
+        #[cfg(not(target_os = "linux"))]
+        Zeroizing::new(value.into())
+    }
     fn receive(login: &mut Login, line: &str) -> Result<Vec<String>> {
         login.receive(&Message::parse(line).unwrap())
     }
@@ -351,10 +372,7 @@ mod tests {
     #[test]
     fn multiline_caps_and_sasl() {
         let mut l = Login {
-            auth: Auth::Waiting(Mechanism::Plain(
-                "me".into(),
-                Zeroizing::new("secret".into()),
-            )),
+            auth: Auth::Waiting(Mechanism::Plain("me".into(), test_password("secret"))),
             ..Default::default()
         };
         assert!(
@@ -392,7 +410,7 @@ mod tests {
     }
     #[test]
     fn exact_sasl_chunk_has_terminator_and_no_downgrade() {
-        let chunks = Mechanism::Plain("a".into(), Zeroizing::new("x".repeat(297))).response();
+        let chunks = Mechanism::Plain("a".into(), test_password(&"x".repeat(297))).response();
         assert_eq!(chunks[0].len(), 413);
         assert_eq!(chunks[1], "AUTHENTICATE +");
         for msg in [
@@ -403,7 +421,7 @@ mod tests {
             "CAP * NAK :sasl",
         ] {
             let mut l = Login {
-                auth: Auth::Waiting(Mechanism::Plain("a".into(), Zeroizing::new("b".into()))),
+                auth: Auth::Waiting(Mechanism::Plain("a".into(), test_password("b"))),
                 ..Login::default()
             };
             assert!(receive(&mut l, msg).is_err());

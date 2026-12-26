@@ -53,3 +53,8 @@ winapi = { version = "0.3", features = ["winuser", "wincon"] }
 
 [target.'cfg(unix)'.dependencies]
 futures-util = "0.3"
+
+[target.'cfg(target_os = "linux")'.dependencies]
+landlock = "0.4.8"
+libc = "0.2"
+seccompiler = "0.5"

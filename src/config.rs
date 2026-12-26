@@ -27,6 +27,9 @@ fn default_name() -> String {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields, rename_all = "PascalCase")]
 struct Profile {
+    #[cfg(target_os = "linux")]
+    #[serde(default)]
+    linux_sandbox: crate::linux::Policy,
     theme: Option<String>,
     server: String,
     nick: String,
@@ -69,6 +72,8 @@ pub enum Authentication {
 
 #[derive(Clone)]
 pub struct Config {
+    #[cfg(target_os = "linux")]
+    pub linux: crate::linux::State,
     pub theme: String,
     pub tls: bool,
     pub server: String,
@@ -163,6 +168,8 @@ impl Profile {
         let theme = self.theme.unwrap_or_else(|| "Harbor".to_owned());
         theme::check_name(&theme)?;
         Ok(Config {
+            #[cfg(target_os = "linux")]
+            linux: crate::linux::State::new(self.linux_sandbox)?,
             theme,
             tls: true,
             server: self.server,
