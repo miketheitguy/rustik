@@ -104,11 +104,16 @@ The first directory lookup copies [servers.json](servers.json) to `~/.rustik/ser
 | `/op Ada Bob`, `/deop #lobby Ada` | Grant or remove channel operator status |
 | `/voice Ada`, `/devoice Ada` | Grant or remove voice |
 | `/ban`, `/ban Ada`, `/unban *!*@host` | Request the ban list, set a ban or remove a ban |
+| `/except`, `/except Ada`, `/unexcept Ada` | Query, add or remove a ban exception |
+| `/invex`, `/invex Ada`, `/uninvex Ada` | Query, add or remove an invite exception |
+| `/masks [#room]` | Show locally observed masks, including live changes |
+| `/join !!room`, `/creator !ABCDEroom` | Request creation of an RFC 2811 safe channel or look up its creator |
+| `/silence +*!*@host` | Request server-side filtering where SILENCE is advertised |
 | `/help`, `/raw HELP` | Show local help or ask the server for help |
 
 Aliases and ignores last for the current session across reconnects. Alias templates accept `$1` through `$9`, `$*` for all arguments and `$` for a dollar sign. Without placeholders the arguments are appended. Moderation shortcuts accept an optional leading channel and multiple targets. A bare nickname in a ban becomes `nick!*@*`. Use `/raw CONNECT` for the IRC operator command.
 
-Type a message and press Enter. Start with `//` to send a literal slash. Standard commands such as `/whois Ada`, `/mode #lobby +o Ada` and `/topic #lobby Summer meetup` work directly. Use `/raw COMMAND arguments` for explicit IRC syntax. The server log shows general replies. Times are UTC.
+Type a message and press Enter. Start with `//` to send a literal slash. Standard commands such as `/whois Ada`, `/mode #lobby +o Ada` and `/topic #lobby Summer meetup` work directly. Use `/raw COMMAND arguments` for explicit IRC syntax. Queries such as `/whois Ada`, `/whowas Ada` and `/list` stream replies to the requesting conversation. WHOIS times out after 30 seconds. Use `/go 0` for unassociated replies and server extensions. Times are UTC.
 
 ## Encoding and compatibility
 

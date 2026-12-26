@@ -20,9 +20,17 @@ enum Change {
     Prefix(String, char, bool),
 }
 
+#[derive(Default)]
+struct Names {
+    rows: BTreeMap<String, String>,
+    changes: Vec<Change>,
+}
+
 pub struct Buffer {
     pub name: String,
     pub topic: String,
+    pub creator: Option<String>,
+    pub masks: crate::masks::Masks,
     pub joined: bool,
     pub users: BTreeMap<String, String>,
     pub modes: BTreeMap<char, String>,
@@ -30,7 +38,7 @@ pub struct Buffer {
     pub unread: usize,
     pub scroll: usize,
     pub draft: String,
-    pending: Option<Vec<Change>>,
+    pending: Option<Names>,
     log_bytes: usize,
 }
 
@@ -47,6 +55,8 @@ impl Buffer {
         self.users.clear();
         self.modes.clear();
         self.topic.clear();
+        self.creator = None;
+        self.masks = Default::default();
         self.pending = None;
     }
 
@@ -54,6 +64,8 @@ impl Buffer {
         Self {
             name: name.into(),
             topic: String::new(),
+            creator: None,
+            masks: Default::default(),
             joined: false,
             users: BTreeMap::new(),
             modes: BTreeMap::new(),
@@ -69,8 +81,11 @@ impl Buffer {
     fn change(&mut self, f: &Features, change: Change) -> Result<bool> {
         let applied = self.apply(f, &change);
         if let Some(pending) = &mut self.pending {
-            ensure!(pending.len() < 4096, "Too many changes during NAMES");
-            pending.push(change);
+            ensure!(
+                pending.changes.len() < 4096,
+                "Too many changes during NAMES"
+            );
+            pending.changes.push(change);
         }
         Ok(applied)
     }
@@ -95,6 +110,7 @@ impl Buffer {
                 symbols.retain(|c| c != *symbol);
                 if *plus {
                     symbols.push(*symbol);
+                    f.order_prefixes(symbols);
                 }
             }
         } else if let Some(symbols) = self.users.remove(&key)
@@ -133,10 +149,14 @@ impl Buffer {
     }
 
     fn mode(&mut self, f: &Features, flags: &str, args: &[&str]) -> Result<()> {
-        for (mode, plus, value) in f.changes(flags, args) {
-            if let Some(symbol) = f.symbol(mode) {
+        for (mode, plus, value) in f.channel_changes(flags, args, self.name.starts_with('!')) {
+            if self.name.starts_with('!') && mode == 'O' {
+                self.creator = (plus && !value.is_empty()).then(|| value.into());
+            } else if let Some(symbol) = f.symbol(mode) {
                 self.change(f, Change::Prefix(value.into(), symbol, plus))?;
-            } else if !f.list_mode(mode) {
+            } else if f.list_mode(mode) {
+                self.masks.change(mode, value, plus);
+            } else {
                 if plus {
                     self.modes.insert(mode, value.into());
                 } else {
@@ -158,6 +178,7 @@ pub struct Chat {
     pub away: bool,
     pub aliases: BTreeMap<String, String>,
     pub ignores: Vec<String>,
+    pub(crate) replies: crate::replies::Replies,
 }
 
 impl Chat {
@@ -172,10 +193,12 @@ impl Chat {
             away: false,
             aliases: BTreeMap::new(),
             ignores: Vec::new(),
+            replies: Default::default(),
         }
     }
     pub fn reset_connection(&mut self) {
         self.login = Login::default();
+        self.replies = Default::default();
         self.features = Features::default();
         self.user_modes.clear();
         self.away = false;
@@ -251,6 +274,12 @@ impl Chat {
         };
         let collision = self.index(new_name).is_some();
         for b in &mut self.buffers {
+            if b.creator
+                .as_ref()
+                .is_some_and(|n| self.features.same(n, nick))
+            {
+                b.creator = renamed.then(|| new_name.into());
+            }
             let member = b.change(
                 &self.features,
                 if renamed {
@@ -309,15 +338,24 @@ impl Chat {
                 .buffers
                 .iter()
                 .filter_map(|b| b.pending.as_ref())
-                .map(Vec::len)
+                .map(|p| p.changes.len())
                 .sum();
             ensure!(queued < 16384, "Connection NAMES update limit reached");
         }
         if matches!(m.command.as_str(), "353" | "JOIN") {
-            let users: usize = self.buffers.iter().map(|b| b.users.len()).sum();
+            let users: usize = self
+                .buffers
+                .iter()
+                .map(|b| {
+                    b.users
+                        .len()
+                        .max(b.pending.as_ref().map_or(0, |p| p.rows.len()))
+                })
+                .sum();
             ensure!(users < 131072, "Connection roster limit reached");
         }
         let mut out = self.login.receive(m)?;
+        let destination = self.reply_destination(m);
         let nick = m.nick();
         let first = m.arg(0);
         let second = m.arg(1);
@@ -325,9 +363,50 @@ impl Chat {
         match m.command.as_str() {
             "PRIVMSG" | "NOTICE" | "INVITE" if self.ignored(m) => return Ok(out),
             "PING" | "AUTHENTICATE" | "PASS" | "OPER" | "TAGMSG" => return Ok(out),
+            "ACCOUNT" | "AWAY" | "CHGHOST" | "SETNAME" if !nick.is_empty() => {
+                if self.features.same(nick, &self.nick) {
+                    match m.command.as_str() {
+                        "ACCOUNT" => {
+                            self.login.account =
+                                (!first.is_empty() && first != "*").then(|| first.into())
+                        }
+                        "AWAY" => self.away = !first.is_empty(),
+                        _ => {}
+                    }
+                }
+                if self.ignored(m) {
+                    return Ok(out);
+                }
+                let body = match m.command.as_str() {
+                    "ACCOUNT" if first == "*" => format!("{nick} logged out"),
+                    "ACCOUNT" => format!("{nick} logged in as {first}"),
+                    "AWAY" if first.is_empty() => format!("{nick} is back"),
+                    "AWAY" => format!("{nick} is away  {first}"),
+                    "CHGHOST" => format!("{nick} is now {first}@{second}"),
+                    _ => format!("{nick} changed real name to {first}"),
+                };
+                let mut shown = false;
+                for b in &mut self.buffers {
+                    if self.features.same(&b.name, nick)
+                        || b.users.contains_key(nick)
+                        || b.users.keys().any(|n| self.features.same(n, nick))
+                    {
+                        b.push("·", body.clone(), time);
+                        shown = true;
+                    }
+                }
+                if !shown {
+                    self.log(0, "server", body, time);
+                }
+                return Ok(out);
+            }
             "001" if !first.is_empty() => self.nick = first.into(),
             "005" if m.params.len() >= 3 => self.features.update(&m.params[1..m.params.len() - 1]),
             "305" => self.away = false,
+            "381" if !self.user_modes.contains('o') => self.user_modes.push('o'),
+            "442" if let Some(i) = self.index(second).filter(|&i| i != 0) => {
+                self.buffers[i].leave()
+            }
             "306" => self.away = true,
             "PRIVMSG" | "NOTICE" => {
                 self.incoming(m, time)?;
@@ -351,6 +430,12 @@ impl Chat {
                         b.change(&self.features, Change::Join(who.into()))?;
                         if own {
                             b.joined = true;
+                            if target.starts_with('!')
+                                && !target.contains(' ')
+                                && target.len() <= 503
+                            {
+                                out.push(format!("MODE {target} O"));
+                            }
                             // RFC 2811 anonymous channels can hide their
                             // members. Query flags to warn on entry.
                             if target.starts_with(['&', '!'])
@@ -362,6 +447,12 @@ impl Chat {
                             }
                         }
                     } else {
+                        if b.creator
+                            .as_ref()
+                            .is_some_and(|n| self.features.same(n, who))
+                        {
+                            b.creator = None;
+                        }
                         b.change(&self.features, Change::Leave(who.into()))?;
                         if own {
                             b.leave();
@@ -382,26 +473,34 @@ impl Chat {
                 } else {
                     1
                 };
-                let i = self.open(m.arg(offset))?;
+                // A network-wide NAMES must not create one tab per channel.
+                let Some(i) = self
+                    .index(m.arg(offset))
+                    .filter(|&i| i != 0 && self.buffers[i].joined)
+                else {
+                    self.log(destination.unwrap_or(0), "names", m.to_string(), time);
+                    return Ok(out);
+                };
                 let b = &mut self.buffers[i];
-                if b.pending.is_none() {
-                    b.users.clear();
-                    b.pending = Some(Vec::new());
-                }
+                let pending = b.pending.get_or_insert_with(Names::default);
                 for name in m.arg(offset + 1).split_ascii_whitespace() {
                     let (symbols, user) = self.features.user(name);
                     if user.is_empty() {
                         continue;
                     }
-                    b.users.insert(user.into(), symbols.into());
+                    pending.rows.insert(user.into(), symbols.into());
+                    // Show new names immediately but build the authoritative
+                    // snapshot independently of live joins and renames.
+                    b.users.entry(user.into()).or_insert_with(|| symbols.into());
                 }
                 return Ok(out);
             }
             "366"
                 if let Some(i) = self.index(second)
-                    && let Some(events) = self.buffers[i].pending.take() =>
+                    && let Some(snapshot) = self.buffers[i].pending.take() =>
             {
-                for change in events {
+                self.buffers[i].users = snapshot.rows;
+                for change in snapshot.changes {
                     self.buffers[i].apply(&self.features, &change);
                 }
                 let names = self.buffers[i]
@@ -414,6 +513,17 @@ impl Chat {
                 }
                 return Ok(out);
             }
+            "325" | "329" | "333" | "346" | "347" | "348" | "349" | "367" | "368"
+                if let Some(i) = self.index(second).filter(|&i| i != 0) =>
+            {
+                let b = &mut self.buffers[i];
+                if m.command == "325" && second.starts_with('!') && !m.arg(2).is_empty() {
+                    b.creator = Some(m.arg(2).into());
+                }
+                b.masks.receive(&self.features, m);
+                self.log(i, "channel", m.to_string(), time);
+                return Ok(out);
+            }
             "TOPIC" | "332" | "331" => {
                 let (target, topic) = if m.command == "TOPIC" {
                     (first, second)
@@ -422,7 +532,10 @@ impl Chat {
                 } else {
                     (second, m.arg(2))
                 };
-                let i = self.open(target)?;
+                let Some(i) = self.index(target).filter(|&i| i != 0) else {
+                    self.log(destination.unwrap_or(0), "topic", m.to_string(), time);
+                    return Ok(out);
+                };
                 self.buffers[i].topic = topic.into();
                 self.log(i, "topic", topic.into(), time);
                 return Ok(out);
@@ -471,18 +584,19 @@ impl Chat {
             _ => {}
         }
         // Keep every numeric and extension visible, even if the client has no specialised view.
-        let i = if m.command.starts_with(['4', '5']) || m.command == "INVITE" {
-            self.active
-        } else {
-            0
-        };
-        let rendered = m.to_string();
-        let body = if m.command == "319" {
-            rendered.trim_end_matches(' ').to_owned()
-        } else {
-            rendered
-        };
-        let sender = if m.command.starts_with(['4', '5']) {
+        let i = destination.unwrap_or(
+            if m.command.starts_with(['4', '5']) || m.command == "INVITE" {
+                self.active
+            } else {
+                0
+            },
+        );
+        let body = crate::replies::display(m);
+        let sender = if m.command.starts_with(['4', '5'])
+            || matches!(
+                m.command.as_str(),
+                "691" | "696" | "723" | "902" | "904" | "905" | "906" | "907"
+            ) {
             "error"
         } else {
             "server"

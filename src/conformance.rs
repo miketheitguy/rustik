@@ -155,7 +155,16 @@ fn positional_keys_reasons_and_target_limits() {
                 ("NOTICE", "hello".into()),
             ] {
                 let command = format!("{verb} {} {reason}", rooms.join(","));
-                assert_eq!(c.input(&format!("/raw {command}")).is_ok(), count <= limit);
+                let raw = if verb == "PART" {
+                    format!("PART {} :{reason}", rooms.join(","))
+                } else {
+                    command.clone()
+                };
+                assert_eq!(
+                    c.input(&format!("/raw {raw}")).is_ok(),
+                    count <= limit,
+                    "{raw}"
+                );
                 let lines = c.input(&format!("/{command}")).unwrap();
                 assert_eq!(lines.len(), count.div_ceil(limit));
                 for (i, line) in lines.iter().enumerate() {
@@ -289,4 +298,277 @@ fn resource_limits_allow_existing_state_and_removal() {
     c.features.update(&["F0=updated", "-F1", "NEW"]);
     assert_eq!(c.features.get("F0", ""), "updated");
     assert!(c.features.tokens.contains_key("NEW"));
+}
+
+#[test]
+fn proposed_unicode_casemapping_is_negotiated() {
+    let mut c = client();
+    assert!(!c.features.same("CAFÉ", "cafe\u{301}"));
+    feed(&mut c, ":s 005 me CASEMAPPING=rfc7613 :ok");
+    assert!(c.features.same("CAFÉ", "cafe\u{301}"));
+    assert!(c.features.same("#ＦＯＯ", "#foo"));
+    assert!(c.features.matches("#CAFÉ*", "#cafe\u{301}42"));
+    assert!(!c.features.same("[Sam]", "{sam}"));
+    feed(&mut c, ":me JOIN #Café");
+    feed(&mut c, ":Éva JOIN #CAFE\u{301}");
+    feed(&mut c, ":op MODE #café +o éVA");
+    assert_eq!(c.current().users["Éva"], "@");
+    feed(&mut c, ":s 005 me -CASEMAPPING :ok");
+    assert!(!c.features.same("CAFÉ", "cafe\u{301}"));
+    assert!(c.features.same("[Sam]", "{sam}"));
+}
+
+#[test]
+fn mode_arity_limits_exceptions_and_extbans() {
+    let mut c = client();
+    feed(&mut c, ":me JOIN #a");
+    feed(
+        &mut c,
+        ":s 005 me CHANMODES=bXJ,k,l,imnst EXCEPTS=X INVEX=J MAXLIST=bXJ:2 EXTBAN=~,qa MODES=4 :ok",
+    );
+    for (cmd, line) in [
+        ("/invex", "MODE #a +J"),
+        ("/except #a", "MODE #a +X"),
+        ("/except ~a:account", "MODE #a +X ~a:account"),
+        ("/invex ~q", "MODE #a +J ~q"),
+        ("/uninvex Dan", "MODE #a -J Dan!*@*"),
+        ("/unexcept ~a:account", "MODE #a -X ~a:account"),
+        ("/mode #a +bX-J m1 m2 m3", "MODE #a +bX-J m1 m2 m3"),
+        ("/mode #a +lk-i 12 abc", "MODE #a +lk-i 12 abc"),
+        ("/mode #a -l", "MODE #a -l"),
+    ] {
+        assert_eq!(c.input(cmd).unwrap(), [line]);
+    }
+    for bad in [
+        "/mode #a +bXJ a b c",
+        "/raw MODE #a +bXJ a b c",
+        "/ban A B C",
+        "/mode #a +o",
+        "/mode #a +l",
+        "/mode #a -l 20",
+        "/mode #a +i someone",
+    ] {
+        assert!(c.input(bad).is_err(), "{bad}");
+    }
+}
+
+#[test]
+fn snapshots_and_live_mask_changes_do_not_overwrite_each_other() {
+    let mut c = client();
+    feed(&mut c, ":me JOIN #a");
+    feed(&mut c, ":s 005 me MAXLIST=beI:1 :ok");
+    for (mode, row, end) in [('b', 367, 368), ('e', 348, 349), ('I', 346, 347)] {
+        let query = format!("MODE #a +{mode}");
+        c.track_query(&Message::parse(&query).unwrap(), std::time::Instant::now());
+        feed(&mut c, &format!(":s {row} me #a *!*@one"));
+        feed(
+            &mut c,
+            &format!(":op MODE #a -{mode}+{mode} *!*@two *!*@three"),
+        );
+        feed(&mut c, &format!(":s {row} me #a *!*@two who 1600000000"));
+        feed(&mut c, &format!(":s {end} me #a :done"));
+        let got = c.current().masks.lines();
+        assert!(got.contains(&format!("+{mode} *!*@one")));
+        assert!(!got.contains(&format!("+{mode} *!*@two")));
+        assert!(got.contains(&format!("+{mode} *!*@three")));
+        feed(&mut c, &format!(":s {end} me #a :empty"));
+        assert!(!c.current().masks.lines().iter().any(|s| s.starts_with('+')));
+    }
+    feed(&mut c, ":op MODE #a +b user!*@*");
+    c.input("/masks").unwrap();
+    assert_eq!(c.current().log.back().unwrap().body, "+b user!*@*");
+    feed(&mut c, ":op KICK #a me :removed");
+    assert!(!c.current().masks.lines()[0].starts_with('+'));
+}
+
+#[test]
+fn safe_channel_creator_lifecycle() {
+    let mut c = client();
+    feed(&mut c, ":s 005 me CHANTYPES=#!&+ :ok");
+    assert_eq!(c.input("/join !!test").unwrap(), ["JOIN !!test"]);
+    assert_eq!(
+        feed(&mut c, ":me JOIN !ABCDEtest"),
+        ["MODE !ABCDEtest O", "MODE !ABCDEtest"]
+    );
+    assert_eq!(c.input("/creator").unwrap(), ["MODE !ABCDEtest O"]);
+    feed(&mut c, ":s 325 me !ABCDEtest Ada");
+    assert_eq!(c.current().creator.as_deref(), Some("Ada"));
+    feed(&mut c, ":ada NICK :Bea");
+    assert_eq!(c.current().creator.as_deref(), Some("Bea"));
+    feed(&mut c, ":Bea PART !ABCDEtest");
+    assert!(c.current().creator.is_none());
+    feed(&mut c, ":s MODE !ABCDEtest +Oo me me");
+    assert_eq!(c.current().users["me"], "@");
+    assert_eq!(c.current().creator.as_deref(), Some("me"));
+    feed(&mut c, ":me PART !ABCDEtest");
+    assert!(c.current().creator.is_none());
+}
+
+#[test]
+fn interleaved_queries_have_independent_deadlines_and_tabs() {
+    use std::time::{Duration, Instant};
+    let mut c = client();
+    let now = Instant::now();
+    for (i, request) in ["WHOIS a,b", "WHOIS s Bob", "WHOWAS Carol", "LIST"]
+        .iter()
+        .enumerate()
+    {
+        feed(&mut c, &format!(":me JOIN #q{i}"));
+        c.track_query(&Message::parse(request).unwrap(), now);
+    }
+    for (i, line, body) in [
+        (1, ":s 319 me A :@#lab  ", "A  @#lab"),
+        (4, ":s 322 me #x 6 :topic data", "#x  6 users  topic data"),
+        (2, ":s 313 me bob :Operator message", "Operator message"),
+        (3, ":s 314 me Carol u h * :real", "real"),
+        (1, ":s 318 me a :end A", "end A"),
+        (3, ":s 369 me Carol :done", "done"),
+        (1, ":s 318 me b :end B", "end B"),
+        (4, ":s 323 me :done", "done"),
+    ] {
+        feed(&mut c, line);
+        assert!(
+            c.buffers[i].log.back().unwrap().body.ends_with(body),
+            "{line}"
+        );
+    }
+    assert!(!c.expire_queries(now + Duration::from_secs(29)));
+    assert!(c.expire_queries(now + Duration::from_secs(30)));
+    assert_eq!(c.buffers[2].log.back().unwrap().body, "WHOIS Bob timed out");
+    feed(&mut c, ":s 318 me Bob :late");
+    assert!(c.buffers[0].log.back().unwrap().body.ends_with("late"));
+    for i in 0..1000 {
+        feed(&mut c, &format!(":s 353 me = #other{i} :Ann Ben"));
+        feed(&mut c, &format!(":s 366 me #other{i} :done"));
+    }
+    assert_eq!(c.buffers.len(), 5);
+}
+
+#[test]
+fn outgoing_command_grammar_and_utf8_limits() {
+    let mut c = client();
+    c.features.update(&["USERLEN=3"]);
+    assert_eq!(
+        c.input("/user 日🌍xy 0 * My Name").unwrap(),
+        ["USER 日🌍x 0 * :My Name"]
+    );
+    assert_eq!(
+        c.input("/cap req server-time multi-prefix").unwrap(),
+        ["CAP req :server-time multi-prefix"]
+    );
+    assert_eq!(
+        c.input("/userhost a b c d e f").unwrap(),
+        ["USERHOST a b c d e", "USERHOST f"]
+    );
+    assert_eq!(
+        c.input("/ison a b c d e f g h i j k l m n o p").unwrap(),
+        ["ISON a b c d e f g h i j k l m n o", "ISON p"]
+    );
+    assert_eq!(c.input("/ping a b").unwrap(), ["PING :a b"]);
+    for bad in [
+        "/raw PART #a missing colon",
+        "/raw USERHOST a b c d e f",
+        "/raw PRIVMSG #a",
+        "/join 0 key",
+        "/join #a key,extra",
+        "/nick",
+        "/ping :",
+        "/raw MODE",
+        "/whois",
+        "/kill no_reason",
+        "/raw INVITE onlyone",
+    ] {
+        assert!(c.input(bad).is_err(), "{bad}");
+    }
+}
+
+#[test]
+fn capability_refresh_and_identity_updates() {
+    let mut c = client();
+    feed(&mut c, ":s CAP me LIST :echo-message");
+    feed(&mut c, ":s CAP me LIST * :message-tags");
+    assert!(c.login.enabled.contains("echo-message"));
+    feed(&mut c, ":s CAP me LIST :multi-prefix");
+    assert_eq!(c.login.enabled.len(), 2);
+    assert!(!c.login.enabled.contains("echo-message"));
+    feed(&mut c, ":s 900 me me!u@host account :ok");
+    assert_eq!(c.login.account.as_deref(), Some("account"));
+    feed(&mut c, ":s 901 me me!u@host :ok");
+    assert!(c.login.account.is_none());
+    feed(&mut c, ":me JOIN #chat");
+    feed(&mut c, ":Al JOIN #chat user :Alice");
+    for (line, text) in [
+        (":Al AWAY :lunch", "lunch"),
+        (":Al CHGHOST new host", "new@host"),
+        (":Al SETNAME :Alice Example", "Alice Example"),
+        (":Al ACCOUNT Alice", "logged in as Alice"),
+        (":Al ACCOUNT *", "logged out"),
+        (":Al AWAY", "is back"),
+    ] {
+        feed(&mut c, line);
+        assert!(c.current().log.back().unwrap().body.ends_with(text));
+    }
+    feed(&mut c, ":s 442 me #chat :not joined");
+    assert!(!c.current().joined);
+}
+
+#[test]
+fn all_indexed_numeric_examples_survive_framing_and_dispatch() {
+    let expected = inventory("numerics");
+    let mut seen = BTreeSet::new();
+    for row in include_str!("../tests/numerics.txt").lines() {
+        assert!(seen.insert(row[..3].to_owned()));
+        for prefix in [":s ", "", "@time=2026-12-25T03:04:05Z :s "] {
+            let mut c = client();
+            feed(&mut c, ":me JOIN #lab");
+            feed(&mut c, ":me JOIN !ABCDEroom");
+            for b in &mut c.buffers {
+                b.clear_history();
+            }
+            let mut f = Framer::default();
+            let wire = format!("{prefix}{row}\r\n");
+            let mut lines = wire.bytes().filter_map(|b| f.push(b));
+            let line = lines.next().unwrap().unwrap();
+            assert!(lines.next().is_none());
+            let msg = Message::parse(&line).unwrap();
+            assert!(c.receive(&msg).unwrap().is_empty(), "{row}");
+            let lab = &c.buffers[1];
+            match msg.command.as_str() {
+                "005" => assert_eq!(c.features.get("NETWORK", ""), "Fixture"),
+                "221" => assert_eq!(c.user_modes, "iw"),
+                "305" => assert!(!c.away),
+                "306" => assert!(c.away),
+                "324" => assert_eq!(lab.modes[&'l'], "10"),
+                "325" => assert_eq!(c.current().creator.as_deref(), Some("Ada")),
+                "332" => assert_eq!(lab.topic, "Café 🌐"),
+                "353" => assert_eq!(lab.users["Ada"], "@"),
+                "381" => assert!(c.user_modes.contains('o')),
+                "442" => assert!(!lab.joined),
+                "900" => assert_eq!(c.login.account.as_deref(), Some("account")),
+                "901" => assert!(c.login.account.is_none()),
+                _ => assert!(c.buffers.iter().any(|b| !b.log.is_empty()), "{row}"),
+            }
+            assert_eq!(feed(&mut c, "PING :still alive"), ["PONG :still alive"]);
+        }
+    }
+    assert_eq!(seen, expected);
+}
+
+#[test]
+fn nickname_reuse_during_names_preserves_the_original_privileges() {
+    let mut c = client();
+    for line in [
+        ":me JOIN #a",
+        ":s 353 me = #a :me @Old +Sam",
+        ":Old NICK New",
+        ":Old JOIN #a",
+        ":op MODE #a +vo Old Sam",
+        ":s 353 me = #a :Bob",
+        ":s 366 me #a :done",
+    ] {
+        feed(&mut c, line);
+    }
+    assert_eq!(c.current().users["New"], "@");
+    assert_eq!(c.current().users["Old"], "+");
+    assert_eq!(c.current().users["Sam"], "@+");
 }

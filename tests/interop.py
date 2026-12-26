@@ -78,7 +78,7 @@ def scenario(binary, home, peer, port):
             raise AssertionError(marker)
 
         send("NICK Observer")
-        send("USER obs 0 * :Observer")
+        send("USER obs 0 * :Δείγμα")
         until(" 001 Observer ")
         send("JOIN #lab")
         until(" 366 Observer #lab ")
@@ -99,8 +99,25 @@ def scenario(binary, home, peer, port):
                 assert until(" PRIVMSG #lab :café 🌍").startswith(":Tester!")
                 type_line(terminal, "/msg Observer سلام")
                 assert until(" PRIVMSG Observer :سلام").startswith(":Tester!")
+                type_line(terminal, "/whois Observer")
+                expect_screen(terminal, "Δείγμα".encode())
+                send("MODE #lab +o Tester")
+                # Both Tester and :Tester are valid final parameters.
+                assert until(" MODE #lab +o ").rsplit(" ", 1)[1].removeprefix(":") == "Tester"
+                type_line(terminal, "/topic #lab 霜降")
+                assert until(" TOPIC #lab ").rstrip().endswith("霜降")
+                type_line(terminal, "/ban #lab *!*@unused.invalid")
+                assert "unused.invalid" in until(" MODE #lab +b ")
+                type_line(terminal, "/unban #lab *!*@unused.invalid")
+                assert "unused.invalid" in until(" MODE #lab -b ")
                 type_line(terminal, "/nick NewTester")
                 assert "NewTester" in until(" NICK ")
+                type_line(terminal, "/kick #lab Observer 拜拜")
+                assert "拜拜" in until(" KICK #lab Observer ")
+                type_line(terminal, "/invite Observer #lab")
+                until(" INVITE Observer ")
+                send("JOIN #lab")
+                until(" 366 Observer #lab ")
                 type_line(terminal, "/part #lab all done")
                 assert until(" PART #lab").startswith(":NewTester!")
                 type_line(terminal, "/quit done")
@@ -114,4 +131,4 @@ if __name__ == "__main__":
         with tempfile.TemporaryDirectory() as tmp:
             with daemon(server, Path(sys.argv[2]).resolve(), Path(tmp)) as (connection, number):
                 scenario(str(Path(sys.argv[1]).resolve()), Path(tmp), connection, number)
-                print("PASS", server, "registration, JOIN, channel and private chat, NICK, PART, exit")
+                print("PASS", server, "registration, JOIN, chat, WHOIS, TOPIC, MODE, bans, NICK, KICK, INVITE, rejoin, PART, exit")

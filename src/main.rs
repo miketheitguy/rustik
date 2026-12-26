@@ -7,6 +7,8 @@ mod features;
 #[cfg(all(windows, feature = "msix"))]
 mod isolation;
 mod login;
+mod masks;
+mod replies;
 mod servers;
 mod session;
 mod style;
@@ -82,6 +84,7 @@ async fn run(mut session: Session) -> Result<()> {
     loop {
         tokio::select! {
             _ = tick.tick() => {
+                dirty |= session.chat.expire_queries(std::time::Instant::now());
                 if let Err(error)=session.tick().await {
                     session.failed(error);
                     dirty=true;

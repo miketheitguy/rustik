@@ -1,0 +1,254 @@
+//! Stream query results back to the conversation that requested them.
+//! Never wait for a start numeric or collect an unbounded LIST in memory.
+use crate::{chat::Chat, features::Features, wire::Message};
+use std::time::{Duration, Instant};
+
+#[derive(Default)]
+pub struct Replies(Vec<Request>);
+
+// (command, streaming replies, end markers). There is no reliable
+// terminator for every variant of LUSERS. Stale requests expire.
+type Spec = (&'static str, &'static [u16], &'static [u16]);
+const QUERIES: &[Spec] = &[
+    (
+        "WHOIS",
+        &[
+            276, 301, 307, 311, 312, 313, 316, 317, 319, 320, 330, 338, 378, 379, 671,
+        ],
+        &[318],
+    ),
+    ("WHOWAS", &[314, 312], &[369]),
+    ("WHO", &[352, 354], &[315]),
+    ("NAMES", &[353], &[366]),
+    ("LIST", &[321, 322], &[323]),
+    ("MOTD", &[375, 372], &[376, 422]),
+    (
+        "HELP",
+        &[704, 705, 290, 291, 292, 293, 294],
+        &[706, 524, 295],
+    ),
+    ("LINKS", &[364], &[365]),
+    ("INFO", &[371, 373], &[374]),
+    (
+        "STATS",
+        &[
+            211, 212, 213, 214, 215, 216, 217, 218, 240, 241, 242, 243, 244, 246, 247, 249, 250,
+        ],
+        &[219],
+    ),
+    ("ADMIN", &[256, 257, 258], &[259, 423]),
+    (
+        "TRACE",
+        &[200, 201, 202, 203, 204, 205, 206, 207, 208, 209, 210, 261],
+        &[262],
+    ),
+    ("SERVLIST", &[234], &[235]),
+    ("USERS", &[392, 393], &[394, 395, 446]),
+    ("USERHOST", &[], &[302]),
+    ("ISON", &[], &[303]),
+    ("INVITE", &[336], &[337, 341]),
+    ("SUMMON", &[], &[342, 444, 445]),
+    ("TIME", &[], &[391]),
+    ("VERSION", &[], &[351]),
+    ("LUSERS", &[251, 252, 253, 254, 255, 265], &[266]),
+];
+
+struct Request {
+    spec: &'static Spec,
+    target: String,
+    destination: String,
+    deadline: Instant,
+}
+
+impl Request {
+    fn matches(&self, f: &Features, m: &Message<'_>, n: u16) -> Option<bool> {
+        let (cmd, rows, ends) = *self.spec;
+        let subject = m.arg(1);
+        if matches!(n, 421 | 461 | 263) && cmd.eq_ignore_ascii_case(subject) {
+            return Some(true);
+        }
+        let end = ends.contains(&n);
+        let error = matches!(n, 401 | 406 | 402 | 403);
+        if !(end || error || rows.contains(&n)) {
+            return None;
+        }
+        let member =
+            |s: &str| f.same(&self.target, s) || self.target.split(',').any(|nick| f.same(nick, s));
+        if error {
+            return member(subject).then_some(!matches!(cmd, "WHOIS" | "WHOWAS"));
+        }
+        let matched = match cmd {
+            "WHOIS" | "WHOWAS" => member(subject),
+            "WHO" if n == 352 && f.channel(&self.target) => member(subject),
+            "INVITE" if n == 341 => member(subject),
+            "WHO" if n == 315 => {
+                self.target.is_empty() || member(subject) || (self.target == "0" && subject == "*")
+            }
+            "NAMES" if !self.target.is_empty() => {
+                member(if n == 353 && matches!(subject, "*" | "=" | "@") {
+                    m.arg(2)
+                } else {
+                    subject
+                })
+            }
+            "HELP" if n >= 704 && !self.target.is_empty() => member(subject),
+            _ => true,
+        };
+        matched.then_some(end)
+    }
+}
+
+impl Chat {
+    pub fn track_query(&mut self, m: &Message<'_>, now: Instant) {
+        let cmd = m.command.as_str();
+        if cmd == "MODE"
+            && let Some(i) = self.index(m.arg(0)).filter(|&i| i != 0)
+        {
+            for (mode, _, value) in self
+                .features
+                .changes(m.arg(1), m.params.get(2..).unwrap_or_default())
+            {
+                if self.features.list_mode(mode) && value.is_empty() {
+                    self.buffers[i].masks.begin(mode);
+                }
+            }
+        }
+        let Some(spec) = QUERIES.iter().find(|s| s.0 == cmd) else {
+            return;
+        };
+        let target = if cmd == "WHOIS" && m.params.len() > 1 {
+            m.arg(1)
+        } else {
+            m.arg(0)
+        };
+        let destination = self.current().name.clone();
+        // Without labeled responses, matching requests complete in FIFO order.
+        if self.replies.0.len() >= 64 {
+            self.replies.0.remove(0);
+        }
+        self.replies.0.push(Request {
+            spec,
+            target: target.into(),
+            destination,
+            deadline: now + Duration::from_secs(30),
+        });
+    }
+
+    pub fn expire_queries(&mut self, now: Instant) -> bool {
+        let mut changed = false;
+        while self.replies.0.first().is_some_and(|q| q.deadline <= now) {
+            let q = self.replies.0.remove(0);
+            if q.spec.0 == "WHOIS" {
+                let i = self.index(&q.destination).unwrap_or(0);
+                self.log(i, "error", format!("WHOIS {} timed out", q.target), None);
+                changed = true;
+            }
+        }
+        changed
+    }
+
+    pub fn reply_destination(&mut self, m: &Message<'_>) -> Option<usize> {
+        let numeric = m.command.parse::<u16>().ok()?;
+        let (pos, done) = self.replies.0.iter().enumerate().find_map(|(pos, q)| {
+            q.matches(&self.features, m, numeric)
+                .map(|done| (pos, done))
+        })?;
+        let i = self.index(&self.replies.0[pos].destination).unwrap_or(0);
+        if done {
+            let q = &mut self.replies.0[pos];
+            // Servers can send one terminator for each nickname, or one
+            // for the original comma-separated WHOIS list.
+            if matches!(m.command.as_str(), "318" | "369" | "366")
+                && q.target.contains(',')
+                && !self.features.same(&q.target, m.arg(1))
+            {
+                q.target = q
+                    .target
+                    .split(',')
+                    .filter(|n| !self.features.same(n, m.arg(1)))
+                    .collect::<Vec<_>>()
+                    .join(",");
+                if !q.target.is_empty() {
+                    return Some(i);
+                }
+            }
+            self.replies.0.remove(pos);
+        }
+        Some(i)
+    }
+}
+
+// Human-readable fields are opaque, especially server time, MOTD and help.
+// The general renderer preserves unfamiliar replies and extension fields.
+pub fn display(m: &Message<'_>) -> String {
+    match m.command.as_str() {
+        "313" | "375" | "372" | "465" | "704" | "705" | "706" | "391" if m.params.len() >= 2 => {
+            m.params.last().copied().unwrap_or_default().to_string()
+        }
+        "352" if m.params.len() == 8 => {
+            let real = m.arg(7).split_once(' ').map_or(m.arg(7), |(_, real)| real);
+            format!(
+                "WHO {} {}!{}@{} {} {}  {real}",
+                m.arg(1),
+                m.arg(5),
+                m.arg(2),
+                m.arg(3),
+                m.arg(4),
+                m.arg(6)
+            )
+        }
+        "319" if m.params.len() >= 3 => format!("{}  {}", m.arg(1), m.arg(2).trim_end_matches(' ')),
+        "322" if m.params.len() >= 4 => format!("{}  {} users  {}", m.arg(1), m.arg(2), m.arg(3)),
+        _ => m.to_string(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::login::Login;
+
+    #[test]
+    fn every_reply_family_streams_and_terminates() {
+        for &(command, rows, ends) in QUERIES {
+            for end in ends {
+                let mut c = Chat::new("me", Login::default());
+                let i = c.open("#origin").unwrap();
+                c.select(i);
+                c.track_query(
+                    &Message::parse(&format!("{command} foo")).unwrap(),
+                    Instant::now(),
+                );
+                c.select(0);
+                for n in rows.iter().chain([end]) {
+                    let line = format!(":s {n:03} me foo :payload");
+                    let m = Message::parse(&line).unwrap();
+                    assert_eq!(c.reply_destination(&m), Some(i), "{command} {line}");
+                    assert_eq!(c.replies.0.is_empty(), n == end);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn cancellation_and_unknown_extensions() {
+        let mut c = Chat::new("me", Login::default());
+        c.track_query(&Message::parse("WHOIS foo").unwrap(), Instant::now());
+        c.receive(&Message::parse(":s 799 me foo :extension data").unwrap())
+            .unwrap();
+        assert!(
+            c.buffers[0]
+                .log
+                .back()
+                .unwrap()
+                .body
+                .contains("extension data")
+        );
+        c.receive(&Message::parse(":s 421 me WHOIS :unavailable").unwrap())
+            .unwrap();
+        assert!(c.replies.0.is_empty());
+        c.track_query(&Message::parse("WHOIS foo").unwrap(), Instant::now());
+        c.reset_connection();
+        assert!(c.replies.0.is_empty());
+    }
+}

@@ -1,5 +1,6 @@
 use anyhow::{Result, ensure};
-use std::collections::BTreeMap;
+use precis_profiles::{UsernameCaseMapped, precis_core::profile::PrecisFastInvocation};
+use std::{borrow::Cow, collections::BTreeMap};
 
 #[derive(Default)]
 pub struct Features {
@@ -83,16 +84,49 @@ impl Features {
 
     fn fold(&self) -> impl Fn(char) -> char + '_ {
         let mapping = self.get("CASEMAPPING", "rfc1459");
+        let brackets = matches!(mapping, "rfc1459" | "rfc1459-strict" | "strict-rfc1459");
         move |c: char| match c {
-            '[' if mapping != "ascii" => '{',
-            ']' if mapping != "ascii" => '}',
-            '\\' if mapping != "ascii" => '|',
+            '[' if brackets => '{',
+            ']' if brackets => '}',
+            '\\' if brackets => '|',
             '^' if mapping == "rfc1459" => '~',
             c => c.to_ascii_lowercase(),
         }
     }
 
+    // Apply the username profile only to negotiated PRECIS names.
+    // Invalid identifiers remain distinguishable and are never sent back
+    // in normalized form. Preserve channel prefixes and wildcard syntax.
+    fn normalized<'a>(&self, name: &'a str) -> Cow<'a, str> {
+        if name.is_ascii()
+            || !matches!(
+                self.get("CASEMAPPING", ""),
+                "rfc7613" | "rfc8265" | "precis"
+            )
+        {
+            return Cow::Borrowed(name);
+        }
+        let mut out = String::with_capacity(name.len());
+        for piece in name.split_inclusive(['*', '?', '!', '@', '#', '&', '+', '\\']) {
+            let literal = piece.trim_end_matches(['*', '?', '!', '@', '#', '&', '+', '\\']);
+            if let Ok(mapped) = UsernameCaseMapped::enforce(literal)
+                && !mapped.contains(['*', '?', '\\'])
+            {
+                out.push_str(&mapped);
+            } else {
+                out.push_str(literal);
+            }
+            out.push_str(&piece[literal.len()..]);
+        }
+        Cow::Owned(out)
+    }
+
     pub fn same(&self, a: &str, b: &str) -> bool {
+        if a == b {
+            return true;
+        }
+        let a = self.normalized(a);
+        let b = self.normalized(b);
         let fold = self.fold();
         a.chars().map(&fold).eq(b.chars().map(&fold))
     }
@@ -100,6 +134,8 @@ impl Features {
     // Track the input positions reachable after each wildcard. No recursive backtracking.
     pub fn matches(&self, mask: &str, name: &str) -> bool {
         let fold = self.fold();
+        let name = self.normalized(name);
+        let mask = self.normalized(mask);
         let text: Vec<_> = name.chars().map(&fold).collect();
         let mut reachable = vec![false; text.len() + 1];
         reachable[0] = true;
@@ -230,6 +266,78 @@ impl Features {
         }
     }
 
+    pub fn exception(&self, invite: bool) -> char {
+        let (key, default) = if invite {
+            ("INVEX", 'I')
+        } else {
+            ("EXCEPTS", 'e')
+        };
+        self.get(key, "")
+            .chars()
+            .next()
+            .filter(|c| c.is_ascii_alphabetic())
+            .unwrap_or(default)
+    }
+
+    pub fn extban(&self, mask: &str) -> bool {
+        self.get("EXTBAN", "")
+            .split_once(',')
+            .is_some_and(|(prefix, types)| {
+                mask.strip_prefix(prefix)
+                    .and_then(|s| s.trim_start_matches(['~', '!']).chars().next())
+                    .is_some_and(|mode| {
+                        types.contains(mode) && (!prefix.is_empty() || mask.contains(':'))
+                    })
+            })
+    }
+
+    pub fn check_additions(&self, modes: &[char]) -> Result<()> {
+        // MAXLIST describes the local user's limit across each group.
+        // Do not infer a server's total list size from it.
+        for item in self.get("MAXLIST", "").split(',') {
+            if let Some((group, n)) = item.split_once(':')
+                && let Ok(limit) = n.parse::<usize>()
+            {
+                let count = modes.iter().filter(|&&mode| group.contains(mode)).count();
+                ensure!(
+                    count <= limit,
+                    "MAXLIST permits at most {limit} entries for {group}"
+                );
+            }
+        }
+        Ok(())
+    }
+
+    pub fn check_mode_args(&self, params: &[&str]) -> Result<()> {
+        let [target, flags, args @ ..] = params else {
+            return Ok(());
+        };
+        if !(self.channel(target) || target.starts_with('!')) {
+            return Ok(());
+        }
+        let mut additions = Vec::new();
+        let mut known = true;
+        let mut consumed = 0;
+        for (mode, plus, value) in self.changes(flags, args) {
+            let kind = self.mode_group(mode);
+            let prefix = self.symbol(mode).is_some();
+            if kind.is_none() && !prefix {
+                known = false;
+            }
+            if known && (prefix || kind == Some(1) || (plus && kind == Some(2))) {
+                ensure!(!value.is_empty(), "MODE {mode} requires an argument");
+            }
+            if !value.is_empty() {
+                consumed += 1;
+                if plus && kind == Some(0) && !prefix {
+                    additions.push(mode);
+                }
+            }
+        }
+        ensure!(!known || consumed == args.len(), "Unexpected MODE argument");
+        self.check_additions(&additions)
+    }
+
     fn mode_group(&self, mode: char) -> Option<usize> {
         for (key, default) in [("EXCEPTS", 'e'), ("INVEX", 'I')] {
             if let Some(value) = self.tokens.get(key)
@@ -280,6 +388,15 @@ impl Features {
             .unwrap_or(("", ""))
     }
 
+    pub fn order_prefixes(&self, symbols: &mut String) {
+        *symbols = self
+            .prefix()
+            .1
+            .chars()
+            .filter(|s| symbols.contains(*s))
+            .collect();
+    }
+
     pub fn symbol(&self, mode: char) -> Option<char> {
         let (modes, symbols) = self.prefix();
         modes
@@ -298,6 +415,15 @@ impl Features {
     }
 
     pub fn changes<'a>(&self, flags: &str, args: &[&'a str]) -> Vec<(char, bool, &'a str)> {
+        self.channel_changes(flags, args, false)
+    }
+
+    pub fn channel_changes<'a>(
+        &self,
+        flags: &str,
+        args: &[&'a str],
+        safe: bool,
+    ) -> Vec<(char, bool, &'a str)> {
         let mut plus = true;
         let mut params = args.iter();
         let mut changes = vec![];
@@ -307,7 +433,8 @@ impl Features {
                 continue;
             }
             let kind = self.mode_group(mode);
-            let takes_arg = self.symbol(mode).is_some()
+            let takes_arg = (safe && mode == 'O')
+                || self.symbol(mode).is_some()
                 || matches!(kind, Some(0 | 1))
                 || (plus && kind == Some(2));
             let value = if takes_arg {

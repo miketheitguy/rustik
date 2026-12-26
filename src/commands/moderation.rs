@@ -11,10 +11,19 @@ impl Chat {
             "DEVOICE" => ('-', 'v'),
             "BAN" => ('+', 'b'),
             "UNBAN" => ('-', 'b'),
+            "EXCEPT" => ('+', self.features.exception(false)),
+            "UNEXCEPT" => ('-', self.features.exception(false)),
+            "INVEX" => ('+', self.features.exception(true)),
+            "UNINVEX" => ('-', self.features.exception(true)),
             _ => unreachable!(),
         };
+        let list_mode = !matches!(cmd, "OP" | "DEOP" | "VOICE" | "DEVOICE");
         ensure!(
-            mode == 'b' || self.features.symbol(mode).is_some(),
+            if list_mode {
+                self.features.list_mode(mode) && self.features.symbol(mode).is_none()
+            } else {
+                self.features.symbol(mode).is_some()
+            },
             "Server does not advertise mode {mode}"
         );
         let (first, rest) = split(args);
@@ -29,8 +38,8 @@ impl Chat {
             "Invalid channel"
         );
         if targets.is_empty() {
-            ensure!(cmd == "BAN", "Specify at least one target");
-            let list = format!("MODE {channel} +b");
+            ensure!(list_mode && flag == '+', "Specify at least one target");
+            let list = format!("MODE {channel} +{mode}");
             validate(&list)?;
             return Ok(vec![list]);
         }
@@ -38,6 +47,10 @@ impl Chat {
         // Leave space for the channel and the mode string in a 15-parameter line.
         let limit = self.features.mode_limit().min(13);
         ensure!(limit > 0, "Server disabled mode changes");
+        if list_mode && flag == '+' {
+            let count = targets.split_ascii_whitespace().count();
+            self.features.check_additions(&vec![mode; count])?;
+        }
         let base = format!("MODE {channel} {flag}");
         let mut lines = vec![];
         let mut modes = String::new();
@@ -49,7 +62,10 @@ impl Chat {
                     && !target.contains(char::is_control),
                 "Invalid mode target"
             );
-            let suffix = if mode == 'b' && !target.contains(['!', '@', '*', '?', '$', ':']) {
+            let suffix = if list_mode
+                && !self.features.extban(target)
+                && !target.contains(['!', '@', '*', '?', '$', ':'])
+            {
                 "!*@*"
             } else {
                 ""

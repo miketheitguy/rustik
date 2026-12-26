@@ -81,6 +81,10 @@ python3 tests/interop.py target/debug/rustik target/interop/local
 
 The WSL audit used `CARGO_TARGET_DIR=target/linux` and the corresponding binary path `target/linux/debug/rustik`. The tested Ubuntu packages were `ngircd 27-2build1`, `inspircd 4.7.0+ds1-2build2` and `libident0 0.32-5build1`.
 
+The [numeric examples](numerics.txt) use the form `NNN me parameters` with no source. Keep exactly one synthetic example per code in the inventory, including placeholders for reserved numerics. The Rust suite verifies this mapping, then runs each row with three source and tag variants. The terminal audit replays the same examples over TLS and checks that a following PING succeeds without spurious responses. A numeric example does not establish a server's authorization policy.
+
+The independent server test uses two accounts on a temporary loopback-only network. The first account grants channel operator privileges to the test client so that TOPIC, bans, KICK, INVITE and rejoining can be exercised without public traffic.
+
 ### Rebuild the offline inventory
 
 Save the unmodified [Modern IRC HTML](https://modern.ircdocs.horse/) as `target/spec/modern.html` and the RFC Editor text files from `https://www.rfc-editor.org/rfc/rfcNNNN.txt` as `target/spec/rfcNNNN.txt` for 1459, 2810, 2811 and 2812. Run `python tools/spec_index.py` and review the diff in `tests/spec-index.json` against the source changes before accepting new expectations.

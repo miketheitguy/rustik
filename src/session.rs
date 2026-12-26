@@ -180,7 +180,7 @@ impl Session {
                 .iter()
                 .filter(|b| {
                     b.joined
-                        && self.chat.features.channel(&b.name)
+                        && (self.chat.features.channel(&b.name) || b.name.starts_with(['!', '+']))
                         && !b.name.contains([' ', ',', '\x07'])
                         && validate(&format!("JOIN {}", b.name)).is_ok()
                 })
@@ -269,6 +269,11 @@ impl Session {
                     return false;
                 }
                 if let State::Online(c) = &mut self.state {
+                    for line in &lines {
+                        if let Some(request) = Message::parse(line) {
+                            self.chat.track_query(&request, std::time::Instant::now());
+                        }
+                    }
                     if let Err(error) = send(&mut c.stream, lines).await {
                         self.failed(error);
                     }
@@ -326,24 +331,11 @@ impl Session {
             if !ready && self.chat.login.ready {
                 // 001 can precede 005. One channel per request works even
                 // when a limit will only be advertised after registration.
-                replies.extend(
-                    self.target
-                        .join
-                        .iter()
-                        .flat_map(|s| s.split(','))
-                        .map(|s| format!("JOIN {s}")),
-                );
-                for channel in &self.rejoin {
-                    if !self
-                        .target
-                        .join
-                        .iter()
-                        .flat_map(|s| s.split(','))
-                        .any(|s| self.chat.features.same(s, channel))
-                    {
-                        replies.push(format!("JOIN {channel}"));
-                    }
-                }
+                replies.extend(join_requests(
+                    &self.target.join,
+                    &self.rejoin,
+                    &self.chat.features,
+                ));
             }
             send(&mut c.stream, replies).await?;
         }
@@ -369,9 +361,60 @@ impl Session {
     }
 }
 
+// RFC 2811 assigns a five-character identifier when !!short is
+// created. A reconnect must address that channel, not create a new one.
+fn join_requests(
+    configured: &[String],
+    rejoin: &[String],
+    features: &crate::features::Features,
+) -> Vec<String> {
+    let mut requests = Vec::new();
+    for name in configured.iter().flat_map(|s| s.split(',')) {
+        if rejoin.iter().any(|actual| {
+            if features.same(name, actual) {
+                return true;
+            }
+            let Some(short) = name.strip_prefix("!!").or_else(|| name.strip_prefix('!')) else {
+                return false;
+            };
+            actual
+                .strip_prefix('!')
+                .and_then(|s| s.split_at_checked(5))
+                .is_some_and(|(id, rest)| {
+                    id.bytes()
+                        .all(|b| b.is_ascii_uppercase() || b.is_ascii_digit())
+                        && features.same(short, rest)
+                })
+        }) {
+            continue;
+        }
+        requests.push(format!("JOIN {name}"));
+    }
+    requests.extend(rejoin.iter().map(|s| format!("JOIN {s}")));
+    requests
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn reconnect_uses_assigned_safe_channel_name() {
+        let f = crate::features::Features::default();
+        let config = ["!!room,#a".into(), "!old".into()];
+        assert_eq!(
+            join_requests(&config, &[], &f),
+            ["JOIN !!room", "JOIN #a", "JOIN !old"]
+        );
+        assert_eq!(
+            join_requests(
+                &config,
+                &["!AB0CDRoom".into(), "#A".into(), "!ABCDEold".into()],
+                &f
+            ),
+            ["JOIN !AB0CDRoom", "JOIN #A", "JOIN !ABCDEold"]
+        );
+    }
 
     #[test]
     fn credentials_and_autojoin_are_scoped_to_the_tls_endpoint() {

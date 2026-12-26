@@ -122,8 +122,47 @@ def audit(stream, reader, terminal):
     command("Repeat PART reason", "/part #a,#b bye now", ["PART #a :bye now", "PART #b :bye now"])
     command("Raw target limits", "/raw JOIN #a,#b ka,kb", [])
     command("Raw variable modes", "/raw MODE #lab +vvvv a b c d", [])
+    command("Batch five names per USERHOST", "/userhost a b c d e f", ["USERHOST a b c d e", "USERHOST f"])
+    command("Raw USERHOST over five", "/raw USERHOST a b c d e f", [])
+    command("Multiword PING token", "/ping hello world", ["PING :hello world"])
+    command("Multiword CAP REQ", "/cap req multi-prefix echo-message", ["CAP req :multi-prefix echo-message"])
+    incoming("Split CAP LIST", [
+        ":srv CAP Actual LIST * :multi-prefix", ":srv CAP Actual LIST :message-tags",
+    ], [])
+    command("Tags enabled by CAP LIST", "/raw @+example.org/id=1 TAGMSG #lab", ["@+example.org/id=1 TAGMSG #lab"])
+    incoming("Empty CAP LIST", [":srv CAP Actual LIST :"], [])
+    command("Empty list revokes tags", "/raw @+example.org/id=1 TAGMSG #lab", [])
+    incoming("Channel action limits", [
+        ":srv 005 Actual CHANTYPES=#!&+ USERLEN=3 CHANMODES=bXJ,k,l,imnst EXCEPTS=X INVEX=J EXTBAN=~,a MAXLIST=bXJ:1 :ok",
+    ], [])
+    command("UTF-8 username truncation", "/user 测试ab 0 * A Name", ["USER 测试a 0 * :A Name"])
+    command("Combined MAXLIST", "/mode #lab +bX mask mask2", [])
+    command("Reject missing key argument", "/mode #lab +k", [])
+    command("Reject extra argument on limit removal", "/mode #lab -l 10", [])
+    command("Ban exception extban", "/except ~a:account", ["MODE #lab +X ~a:account"])
+    command("Invite exception list", "/invex", ["MODE #lab +J"])
+    incoming("Mask list with intervening mode", [
+        ":srv 346 Actual #lab *!*@a", ":Ada MODE #lab +J *!*@b", ":srv 347 Actual #lab :done",
+    ], [])
+    command("Safe channel creation", "/join !!room", ["JOIN !!room"])
+    incoming("Resolve assigned name and inspect creator", [
+        ":Actual!a@h JOIN !ABCDEroom",
+    ], ["MODE !ABCDEroom O", "MODE !ABCDEroom"])
+    incoming("Safe creator and anonymity replies", [
+        ":srv 325 Actual !ABCDEroom Actual", ":srv 324 Actual !ABCDEroom +a",
+    ], [])
+    command("Explicit creator query", "/creator", ["MODE !ABCDEroom O"])
+    command("Return to lab", "/go #lab", [])
     incoming("Self KICK", [":Ada!a@h KICK #lab Actual :bye"], [])
     command("No normal channel chat after KICK", "after", [])
+    command("Unadvertised server silence", "/silence +*!*@noise", [])
+    incoming("Advertise server silence", [":srv 005 Actual SILENCE=1 :ok"], [])
+    command("Advertised server silence", "/silence +*!*@noise", ["SILENCE +*!*@noise"])
+    command("Silence limit", "/silence +a +b", [])
+    # Only the final comparison changes the assigned nickname. No fixture
+    # connects to an advertised hostname or elicits an automatic response.
+    rows = Path(__file__).with_name("numerics.txt").read_text(encoding="utf8").splitlines()
+    incoming("All indexed numeric examples followed by PING", [":srv " + row for row in rows], [])
     type_line(terminal, "/quit done")
     check("Graceful QUIT", read(), "QUIT :done")
     expect_screen(terminal, b"\x1b[?1049l")

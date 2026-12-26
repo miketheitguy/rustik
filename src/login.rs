@@ -104,6 +104,9 @@ pub struct Login {
     ended: bool,
     auth: Auth,
     offered: BTreeMap<String, String>,
+    ls_continues: bool,
+    list: Option<BTreeSet<String>>,
+    pub account: Option<String>,
     pub enabled: BTreeSet<String>,
 }
 
@@ -148,6 +151,8 @@ impl Login {
                     return Ok(vec![pong]);
                 }
             }
+            "900" if !m.arg(2).is_empty() => self.account = Some(m.arg(2).into()),
+            "901" => self.account = None,
             "001" => {
                 ensure!(
                     matches!(self.auth, Auth::Off),
@@ -178,6 +183,9 @@ impl Login {
     }
 
     fn cap(&mut self, m: &Message<'_>) -> Result<Vec<String>> {
+        if m.params.len() < 3 {
+            return Ok(vec![]);
+        }
         let caps = m
             .params
             .last()
@@ -186,7 +194,29 @@ impl Login {
             .split_ascii_whitespace();
         let op = m.arg(1).to_ascii_uppercase();
         match op.as_str() {
+            "LIST" => {
+                // A fragmented LIST replaces the enabled set atomically.
+                let listed = self.list.get_or_insert_with(BTreeSet::new);
+                for cap in caps {
+                    let name = cap.split('=').next().unwrap_or_default();
+                    ensure!(
+                        listed.len() < 512 || listed.contains(name),
+                        "Too many listed capabilities"
+                    );
+                    listed.insert(name.into());
+                }
+                if m.arg(2) != "*" {
+                    self.enabled = self.list.take().unwrap_or_default();
+                }
+            }
             "LS" | "NEW" => {
+                if op == "LS" {
+                    if !self.ls_continues {
+                        self.offered.clear();
+                    }
+                    self.ls_continues = m.arg(2) == "*";
+                }
+                let mut announced = BTreeSet::new();
                 for cap in caps {
                     let (key, val) = cap.split_once('=').unwrap_or((cap, ""));
                     ensure!(
@@ -194,8 +224,9 @@ impl Login {
                         "Too many advertised capabilities"
                     );
                     self.offered.insert(key.into(), val.into());
+                    announced.insert(key);
                 }
-                if m.arg(2) == "*" {
+                if self.ls_continues {
                     return Ok(vec![]);
                 }
                 let mut wanted: Vec<_> = [
@@ -213,9 +244,15 @@ impl Login {
                     "setname",
                 ]
                 .into_iter()
-                .filter(|c| self.offered.contains_key(*c) && !self.enabled.contains(*c))
+                .filter(|c| {
+                    (op == "LS" || announced.contains(*c))
+                        && self.offered.contains_key(*c)
+                        && !self.enabled.contains(*c)
+                })
                 .collect();
-                if let Auth::Waiting(mechanism) = &self.auth {
+                if op == "LS"
+                    && let Auth::Waiting(mechanism) = &self.auth
+                {
                     let mechanisms = self
                         .offered
                         .get("sasl")
@@ -242,6 +279,12 @@ impl Login {
                         .split('=')
                         .next()
                         .unwrap_or_default();
+                    ensure!(
+                        name != "sasl"
+                            || (op != "DEL" && !cap.starts_with('-'))
+                            || matches!(self.auth, Auth::Off),
+                        "Server withdrew required SASL"
+                    );
                     if op == "DEL" {
                         self.offered.remove(name);
                         self.enabled.remove(name);

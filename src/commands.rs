@@ -16,6 +16,7 @@ const HELP: &str = "Join with /join #room   ·   Chat with /msg nick text or /qu
 /servers [filter]   /servers show name   /servers add name URL   /servers remove name
 /ignore [nick or mask]   /unignore mask   /alias [name /command $1 $*]   /unalias name
 /op /deop /voice /devoice [#room] nick...   /ban /unban [#room] [nick or mask...]
+/except /unexcept /invex /uninvex [#room] [masks...]   /masks   /creator [!room]
 Use /raw HELP for server help or /raw CONNECT for the operator command.
 Tab switches buffers   Shift+Tab goes back   PgUp/PgDn scroll   Ctrl+C quits";
 
@@ -250,8 +251,32 @@ impl Chat {
                 }
                 return Ok(vec![]);
             }
-            "OP" | "DEOP" | "VOICE" | "DEVOICE" | "BAN" | "UNBAN" => {
+            "OP" | "DEOP" | "VOICE" | "DEVOICE" | "BAN" | "UNBAN" | "EXCEPT" | "UNEXCEPT"
+            | "INVEX" | "UNINVEX" => {
                 return self.moderate(&cmd, args);
+            }
+            "MASKS" => {
+                let i = if first.is_empty() {
+                    self.active
+                } else {
+                    self.index(first).context("Unknown channel")?
+                };
+                for row in self.buffers[i].masks.lines() {
+                    self.info(row);
+                }
+                return Ok(vec![]);
+            }
+            "CREATOR" => {
+                let room = if first.is_empty() {
+                    current.as_str()
+                } else {
+                    first
+                };
+                ensure!(
+                    room.starts_with('!') && !room.contains(',') && rest.is_empty(),
+                    "Specify one safe channel"
+                );
+                format!("MODE {room} O")
             }
             "HELP" if args.is_empty() => {
                 for line in HELP.lines() {
@@ -260,6 +285,9 @@ impl Chat {
                 return Ok(vec![]);
             }
             "FEATURES" => {
+                if let Some(account) = &self.login.account {
+                    self.info(format!("Account  {account}"));
+                }
                 self.info(format!(
                     "Capabilities  {}",
                     self.login
@@ -354,6 +382,27 @@ impl Chat {
             }
             "TOPIC" | "PART" | "KILL" | "SQUIT" | "SQUERY" => trailing(&cmd, args, 1),
             "KICK" => trailing(&cmd, args, 2),
+            "USER" => trailing(&cmd, args, 3),
+            "SERVICE" => trailing(&cmd, args, 5),
+            "OPER" if rest.contains(' ') => trailing(&cmd, args, 1),
+            "PING" | "HELP" if args.contains(' ') => trailing(&cmd, args, 0),
+            "CAP" if first.eq_ignore_ascii_case("REQ") => trailing(&cmd, args, 1),
+            "USERHOST" | "ISON" => {
+                ensure!(self.login.ready, "Waiting for registration");
+                ensure!(!args.is_empty(), "Specify at least one nickname");
+                let mut lines = Vec::new();
+                let words: Vec<_> = args.split(' ').filter(|s| !s.is_empty()).collect();
+                for chunk in words.chunks(if cmd == "USERHOST" { 5 } else { 15 }) {
+                    ensure!(
+                        chunk.iter().all(|n| !n.starts_with(':')),
+                        "Invalid nickname"
+                    );
+                    let line = format!("{cmd} {}", chunk.join(" "));
+                    validate(&line)?;
+                    lines.push(line);
+                }
+                return Ok(lines);
+            }
             "QUIT" | "AWAY" | "WALLOPS" | "PASS" => trailing(&cmd, args, 0),
             _ if args.is_empty() => cmd.clone(),
             _ => format!("{cmd} {args}"),
@@ -371,18 +420,70 @@ impl Chat {
             message.params.len() <= 15,
             "Use at most 15 outgoing parameters"
         );
+        check_parameters(&message)?;
         match message.command.as_str() {
             "NICK" => {
-                ensure!(message.params.len() == 1, "Use /nick nickname");
                 self.features.check_nick(message.arg(0))?;
             }
             "JOIN" if message.arg(0) != "0" => self.check_join(message.arg(0))?,
-            "USER" => self.features.check_length("USERLEN", message.arg(0))?,
+            "USER" => {
+                let user = message.arg(0);
+                ensure!(!user.is_empty(), "USER requires a username");
+                if let Ok(max) = self.features.get("USERLEN", "").parse::<usize>()
+                    && max > 0
+                    && let Some((at, _)) = user.char_indices().nth(max)
+                {
+                    let tags = if output.starts_with('@') {
+                        output.split_once(' ').map_or("", |(tags, _)| tags)
+                    } else {
+                        ""
+                    };
+                    let head = if tags.is_empty() {
+                        "USER".to_owned()
+                    } else {
+                        format!("{tags} USER")
+                    };
+                    let line = format!(
+                        "{head} {} {} {} :{}",
+                        &user[..at],
+                        message.arg(1),
+                        message.arg(2),
+                        message.arg(3)
+                    );
+                    validate(&line)?;
+                    return Ok(vec![line]);
+                }
+            }
             "AWAY" => self.features.check_length("AWAYLEN", message.arg(0))?,
             "KICK" => self.features.check_length("KICKLEN", message.arg(2))?,
             "TOPIC" => self.features.check_length("TOPICLEN", message.arg(1))?,
-            "LIST" => self.features.check_list(&message.params)?,
-            "MODE" => self.features.check_modes(&message.params)?,
+            "LIST" => {
+                self.features.check_list(&message.params)?;
+                if message.params.is_empty() && !self.features.tokens.contains_key("SAFELIST") {
+                    self.info("Large LIST replies may cause disconnection on this server");
+                }
+            }
+            "SILENCE" => {
+                let limit = self
+                    .features
+                    .get("SILENCE", "")
+                    .parse::<usize>()
+                    .unwrap_or_default();
+                ensure!(
+                    limit > 0,
+                    "Server did not advertise SILENCE support. Use /ignore locally"
+                );
+                let added = message
+                    .params
+                    .iter()
+                    .filter(|mask| !mask.starts_with('-'))
+                    .count();
+                ensure!(added <= limit, "SILENCE permits at most {limit} entries");
+            }
+            "MODE" => {
+                self.features.check_modes(&message.params)?;
+                self.features.check_mode_args(&message.params)?;
+            }
             "PRIVMSG" | "NOTICE" | "TAGMSG" => {
                 for name in message.arg(0).split(',') {
                     self.features.check_target(name)?;
@@ -427,6 +528,55 @@ impl Chat {
         }
         Ok(vec![output])
     }
+}
+
+// Modern syntax for client commands plus the additional client commands
+// defined in RFC 2812. Preserve extension commands and their arguments.
+fn check_parameters(m: &Message<'_>) -> Result<()> {
+    let cmd = m.command.as_str();
+    let (min, max) = match cmd {
+        "NICK" | "PASS" | "PING" | "PONG" | "ERROR" | "WALLOPS" | "TAGMSG" | "AUTHENTICATE" => {
+            (1, 1)
+        }
+        "PRIVMSG" | "NOTICE" | "KILL" | "OPER" | "SQUIT" | "SQUERY" => (2, 2),
+        "USER" => (4, 4),
+        "SERVICE" => (6, 6),
+        "CAP" | "JOIN" | "PART" | "TOPIC" | "WHOIS" => (1, 2),
+        "KICK" => (2, 3),
+        "CONNECT" | "WHOWAS" | "SUMMON" => (1, 3),
+        "MOTD" | "VERSION" | "QUIT" | "TIME" | "HELP" | "AWAY" | "ADMIN" | "INFO" | "USERS" => {
+            (0, 1)
+        }
+        "REHASH" | "RESTART" | "DIE" => (0, 0),
+        "INVITE" | "NAMES" | "LIST" | "LUSERS" | "LINKS" | "STATS" | "TRACE" | "SERVLIST" => (0, 2),
+        "MODE" | "ISON" => (1, 15),
+        "USERHOST" => (1, 5),
+        _ => return Ok(()),
+    };
+    ensure!(
+        (min..=max).contains(&m.params.len()),
+        "Wrong parameter count for {cmd}"
+    );
+    ensure!(
+        m.params.iter().take(min).all(|p| !p.is_empty()),
+        "Empty required parameter for {cmd}"
+    );
+    match cmd {
+        "JOIN" if m.params.len() == 2 => ensure!(
+            m.arg(0) != "0" && m.arg(1).split(',').count() <= m.arg(0).split(',').count(),
+            "Invalid JOIN keys"
+        ),
+        "INVITE" => ensure!(
+            m.params.len() != 1,
+            "INVITE requires a nickname and channel"
+        ),
+        "AUTHENTICATE" => ensure!(
+            m.arg(0).len() <= 400 && m.arg(0).is_ascii() && !m.arg(0).contains(' '),
+            "Invalid AUTHENTICATE chunk"
+        ),
+        _ => {}
+    }
+    Ok(())
 }
 
 // JOIN keys are positional. Keep empty slots when batching and never repeat
