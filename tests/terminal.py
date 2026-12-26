@@ -75,8 +75,16 @@ def exchange(listener, terminal, context, version, group):
                 path.write_text(json.dumps(colors), encoding="utf-8")
                 type_line(terminal, "/theme reload")
                 expect_screen(terminal, b"Loaded 6")
-                type_line(terminal, "/theme twilight")
+                type_line(terminal, "/set Theme twilight")
                 expect_screen(terminal, b"38;2;161;178;195")
+                type_line(terminal, "/set RealName Café 🌐")
+                # Ratatui may reuse the "Saved" prefix from the previous row.
+                expect_screen(terminal, b"restart")
+                saved = json.loads(Path(os.environ["RUSTIK_CONFIG"]).read_text(encoding="utf-8"))
+                assert saved["RealName"] == "Café 🌐" and saved["Theme"] == "twilight"
+                assert saved["Sasl"] == "PLAIN" and saved["Port"] == port
+                type_line(terminal, "/config RealName")
+                expect_screen(terminal, '"Café'.encode())
                 type_line(terminal, "/servers show Libera")
                 expect_screen(terminal, b"irc.libera.chat")
                 type_line(terminal, "/servers add TestNet irc://127.0.0.1:1")

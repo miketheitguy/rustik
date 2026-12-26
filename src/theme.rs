@@ -251,6 +251,12 @@ impl Themes {
         self.dir.as_deref().context("Theme directory unavailable")
     }
 
+    pub fn lookup(&self, name: &str) -> Result<&Theme> {
+        self.available
+            .get(&name.to_lowercase())
+            .context("Unknown theme. Use /theme to list themes")
+    }
+
     pub fn command(&mut self, args: &str) -> Result<Vec<String>> {
         let words: Vec<_> = args.split_whitespace().collect();
         let Some(first) = words.first() else {
@@ -333,11 +339,7 @@ impl Themes {
                 Ok(vec![message])
             }
             (name, []) if !matches!(name, "export" | "validate") => {
-                self.current = self
-                    .available
-                    .get(name)
-                    .context("Unknown theme. Use /theme to list themes")?
-                    .clone();
+                self.current = self.lookup(name)?.clone();
                 Ok(vec![])
             }
             _ => bail!("Use /theme [name | path | reload | validate name | export name [copy]]"),

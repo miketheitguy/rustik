@@ -40,7 +40,7 @@ use wire::validate;
 use {crossterm::event::EventStream, futures_util::StreamExt};
 
 fn main() -> Result<()> {
-    let options = config::load()?;
+    let (options, editor) = config::load()?;
     ensure!(
         io::stdin().is_terminal() && io::stdout().is_terminal(),
         "Run rustik in an interactive UTF-8 terminal"
@@ -48,10 +48,10 @@ fn main() -> Result<()> {
     tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()?
-        .block_on(start(options))
+        .block_on(start(options, editor))
 }
 
-async fn start(options: config::Config) -> Result<()> {
+async fn start(options: config::Config, editor: config::Editor) -> Result<()> {
     let mut notices = Vec::<String>::new();
     let service = if options.ident.user.is_some() {
         match ident::Service::start(&options) {
@@ -78,7 +78,7 @@ async fn start(options: config::Config) -> Result<()> {
     for notice in notices {
         session.chat.info(notice);
     }
-    let result = run(session).await;
+    let result = run(session, editor).await;
     if let Some(service) = service {
         service.shutdown().await;
     }
@@ -131,7 +131,12 @@ async fn read_any(
     .await
 }
 
-async fn dispatch(sessions: &mut Vec<Session>, active: &mut usize, line: &str) -> Result<bool> {
+async fn dispatch(
+    sessions: &mut Vec<Session>,
+    active: &mut usize,
+    line: &str,
+    editor: &mut config::Editor,
+) -> Result<bool> {
     let mut words = line.split_whitespace();
     let cmd = words.next().unwrap_or_default().to_ascii_lowercase();
     match cmd.as_str() {
@@ -182,10 +187,10 @@ async fn dispatch(sessions: &mut Vec<Session>, active: &mut usize, line: &str) -
             *active = sessions.len() - 1;
         }
         _ => {
-            if sessions[*active].command(line).await {
+            if sessions[*active].command(line, editor).await {
                 for (i, session) in sessions.iter_mut().enumerate() {
                     if i != *active {
-                        session.command("/quit").await;
+                        session.command("/quit", editor).await;
                     }
                 }
                 return Ok(true);
@@ -195,7 +200,7 @@ async fn dispatch(sessions: &mut Vec<Session>, active: &mut usize, line: &str) -
     Ok(false)
 }
 
-async fn run(session: Session) -> Result<()> {
+async fn run(session: Session, mut editor: config::Editor) -> Result<()> {
     let mut sessions = vec![session];
     let mut active = 0;
     let mut first = 0;
@@ -227,7 +232,7 @@ async fn run(session: Session) -> Result<()> {
                 let event = event.context("Terminal closed")??;
                 dirty = true;
                 let Some(line) = term.event(&mut sessions[active].chat, event) else { continue };
-                match dispatch(&mut sessions, &mut active, &line).await {
+                match dispatch(&mut sessions, &mut active, &line, &mut editor).await {
                     Ok(true) => return Ok(()),
                     Err(e) => sessions[active].chat.info(e.to_string()),
                     _ => {}

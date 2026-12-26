@@ -53,7 +53,7 @@ windows = { version = "0.62.2", optional = true, features = ["Storage_Search", "
 aws-lc-rs = { version = "1", default-features = false }
 crossterm_winapi = "0.9"
 rustls-cng = "0.8"
-winreg = "0.56"
+winreg = { version = "0.56", features = ["transactions"] }
 winapi = { version = "0.3", features = ["winuser", "wincon"] }
 
 [target.'cfg(unix)'.dependencies]

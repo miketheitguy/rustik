@@ -2,6 +2,9 @@ use super::{Chat, split};
 use anyhow::{Context, Result, ensure};
 
 const RESERVED: &[&str] = &[
+    "CONFIG",
+    "SET",
+    "UNSET",
     "CONNECT",
     "SERVERS",
     "STATUS",

@@ -38,6 +38,29 @@ Configure one profile, then launch `target\release\rustik.exe` on Windows or `ta
 
 For JSON, copy [config.example.json](config.example.json) to the desired location and replace the example server and nickname. Use UTF-8. For Libera.Chat, a minimal profile is `{"Server":"irc.libera.chat","Nick":"YourNick"}`. Choose your own nickname.
 
+## Editing settings in Rustik
+
+Use `/config` to see the startup profile's location and editable fields. `/config Nick` shows a saved value. `/set` saves one change immediately and `/unset` restores a default or removes an optional field. Names are case-insensitive. All sessions edit the same startup profile, even when viewing another network. These commands work offline.
+
+| Example | Effect |
+| --- | --- |
+| `/set Nick Juniper` | Save the startup nickname. Use `/nick Juniper` separately to request a live change. |
+| `/set User jun`, `/set RealName Juniper Lee` | Set registration details. `Username` and `Nickname` also work. |
+| `/set Theme Dusk`, `/unset Theme` | Save and apply a theme in this session or restore Harbor. |
+| `/set Server irc.libera.chat`, `/set Port 6697` | Set the TLS endpoint. Clear authentication and custom CA settings before switching hosts. |
+| `/set Join #rust,#help`, `/unset Join` | Replace or remove the autojoin list. |
+| `/set IdentUser jun`, then `/set IdentEnabled on` | Configure the alias before enabling ident. |
+| `/set IdentUsers {"Libera.Chat":"work"}` | Replace the JSON object of per-network or per-URL aliases. |
+| `/set IdentLocalPort 113`, `/set IdentGatewayMode Auto`, `/set IdentTimeoutSeconds 30` | Configure ident. Both IPv4 and IPv6 need port 113 in Auto mode. |
+| `/set Thumbprint <hex>` | Select Windows SASL EXTERNAL with a Personal store certificate. Paste 40, 64 or 128 hex digits. `ClientCertThumbprint` also works. |
+| `/set SaslAuthzid jun` | Choose an optional EXTERNAL authorization identity. |
+| `/set Sasl PLAIN jun`, `/set Sasl NONE` | Select a PLAIN account or disable SASL. Switching methods clears incompatible identity settings. |
+| `/set UseServerPassword on` | Enable PASS using the configured password source. |
+
+Restart Rustik for connection, authentication and ident changes. Reconnecting keeps the running profile. Passwords stay outside the editor. Keep PEM paths and Linux sandbox policy in the profile itself. Selecting a thumbprint replaces any PEM identity settings and leaves the files intact.
+
+Each edit must leave a valid profile. For example, disable ident before removing its required alias. Rustik checks for external changes before writing and reports failures in the current buffer. Restart after editing in another program.
+
 ## Color themes
 
 Use `/theme` to list the available palettes and `/theme Ember` to switch every buffer until you exit. To select one at startup, set `"Theme": "Ember"` in JSON or the `Theme` registry string. The default is Harbor.
@@ -162,6 +185,7 @@ The first directory lookup copies [servers.json](servers.json) to `~/.rustik/ser
 | `/masks [#room]` | Show locally observed masks, including live changes |
 | `/join !!room`, `/creator !ABCDEroom` | Request creation of an RFC 2811 safe channel or look up its creator |
 | `/silence +*!*@host` | Request server-side filtering where SILENCE is advertised |
+| `/config [name]`, `/set name value`, `/unset name` | [Inspect and edit the saved startup profile](#editing-settings-in-rustik) |
 | `/theme`, `/theme Dusk` | List themes or switch for the current session |
 | `/theme path`, `/theme reload` | Show the theme folder or reread its files |
 | `/theme validate Dusk` | Check the saved theme and its contrast without applying it |

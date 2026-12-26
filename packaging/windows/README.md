@@ -58,9 +58,11 @@ The package depends on the matching x64 or ARM64 Microsoft.VCLibs.140.00.UWPDesk
 
 Run `rustik` from a terminal. After verifying AppContainer and app-silo activation, Rustik opens `HKEY_CURRENT_USER\Software\rustik` with [value query access](https://learn.microsoft.com/en-us/windows/win32/api/winreg/nf-winreg-regenumvaluew). Edit this key in Registry Editor using the [same names and types as the desktop client](../../README.md#settings). A minimal profile needs two string values, `Server` and `Nick`. For example, set `Server` to `irc.libera.chat` and `Nick` to your nickname. Restart Rustik after editing.
 
-Both Windows builds share the key. The client never creates the key or writes settings. Windows still enforces [AppContainer access checks](https://learn.microsoft.com/en-us/windows/win32/secauthz/appcontainer-isolation). An invalid or inaccessible key stops startup with a registry diagnostic. Rustik never combines registry and JSON settings.
+Use [`/config`, `/set` and `/unset`](../../README.md#editing-settings-in-rustik) to inspect and edit the startup profile. Rustik requests query access at startup and adds value-setting access only when saving a registry change. Multi-value changes such as switching SASL mechanisms use a registry transaction. Windows enforces [AppContainer access checks](https://learn.microsoft.com/en-us/windows/win32/secauthz/appcontainer-isolation). An invalid or inaccessible key stops startup. A denied write reports an error and never switches to JSON.
 
-If the key is absent, Rustik reads the UTF-8 profile in LocalState. To use that fallback, copy the template once and edit the server and nickname.
+Both builds use the same logical key. [Windows can redirect packaged HKCU writes](https://learn.microsoft.com/en-us/windows/msix/desktop/desktop-to-uwp-behind-the-scenes#registry) to a private per-user location. Verify the packaged view with `/config Nick` after restarting the alias. Changes might not appear in desktop Registry Editor.
+
+If the key is absent, Rustik reads and edits the UTF-8 profile in LocalState. It never creates a registry key for JSON edits. To use that fallback, copy the template once and edit the server and nickname.
 
 ```powershell
 $family = (Get-AppxPackage -Name Rustik.Client).PackageFamilyName

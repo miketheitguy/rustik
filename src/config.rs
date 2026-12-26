@@ -1,6 +1,10 @@
 //! The registry and JSON describe one complete profile. Never combine profiles.
+mod editor;
 use crate::theme;
 use anyhow::{Context, Result, ensure};
+pub use editor::Editor;
+#[cfg(windows)]
+use editor::Values;
 use serde::Deserialize;
 use std::{
     env, fs,
@@ -221,14 +225,13 @@ pub fn read_json(path: &Path) -> Result<String> {
     Ok(data)
 }
 
-fn load_file(path: &Path) -> Result<Config> {
+fn load_file(path: &Path) -> Result<(Config, Editor)> {
     let data = read_json(path)
         .with_context(|| format!("Cannot read {}. See config.example.json", path.display()))?;
-    json(
-        data.as_bytes(),
-        path.parent().context("Expected a config file")?,
-    )
-    .with_context(|| format!("Invalid {}", path.display()))
+    let base = path.parent().context("Expected a config file")?;
+    let config =
+        json(data.as_bytes(), base).with_context(|| format!("Invalid {}", path.display()))?;
+    Ok((config, Editor::file(path, &data)?))
 }
 
 pub fn data_dir() -> Result<PathBuf> {
@@ -241,7 +244,7 @@ pub fn data_dir() -> Result<PathBuf> {
         .join(".rustik"))
 }
 
-pub fn load() -> Result<Config> {
+pub fn load() -> Result<(Config, Editor)> {
     ensure!(
         env::args_os().len() == 1,
         "rustik takes no command-line arguments. Use the registry or config.json."
@@ -258,7 +261,7 @@ pub fn load() -> Result<Config> {
 }
 
 #[cfg(not(all(windows, feature = "msix")))]
-fn load_unpacked() -> Result<Config> {
+fn load_unpacked() -> Result<(Config, Editor)> {
     if let Some(file) = env::var_os("RUSTIK_CONFIG") {
         let file = PathBuf::from(file);
         ensure!(
@@ -274,7 +277,7 @@ fn load_unpacked() -> Result<Config> {
 }
 
 #[cfg(not(all(windows, feature = "msix")))]
-fn load_default_json() -> Result<Config> {
+fn load_default_json() -> Result<(Config, Editor)> {
     #[cfg(windows)]
     let root = PathBuf::from(env::var_os("APPDATA").context("Missing APPDATA")?);
     #[cfg(unix)]
@@ -296,7 +299,10 @@ mod registry {
     use serde_json::{Map, Value};
     use winreg::{
         RegKey,
-        enums::{HKEY_CURRENT_USER, KEY_QUERY_VALUE, REG_DWORD, REG_MULTI_SZ, REG_SZ},
+        enums::{
+            HKEY_CURRENT_USER, KEY_QUERY_VALUE, KEY_SET_VALUE, REG_DWORD, REG_MULTI_SZ, REG_SZ,
+        },
+        transaction::Transaction,
     };
 
     const NAMES: &[&str] = &[
@@ -323,25 +329,33 @@ mod registry {
         "ClientCertThumbprint",
     ];
 
-    pub(super) fn load(base: &Path, fallback: impl FnOnce() -> Result<Config>) -> Result<Config> {
+    pub(super) fn load(
+        base: &Path,
+        fallback: impl FnOnce() -> Result<(Config, Editor)>,
+    ) -> Result<(Config, Editor)> {
         load_at(r"Software\rustik", base, fallback)
     }
 
     fn load_at(
         path: &str,
         base: &Path,
-        fallback: impl FnOnce() -> Result<Config>,
-    ) -> Result<Config> {
+        fallback: impl FnOnce() -> Result<(Config, Editor)>,
+    ) -> Result<(Config, Editor)> {
         let key =
             match RegKey::predef(HKEY_CURRENT_USER).open_subkey_with_flags(path, KEY_QUERY_VALUE) {
                 Ok(key) => key,
                 Err(e) if e.kind() == std::io::ErrorKind::NotFound => return fallback(),
                 Err(e) => return Err(e).with_context(|| format!(r"Opening HKCU\{path}")),
             };
-        from_key(&key, base).with_context(|| format!(r"Reading HKCU\{path}"))
+        let values = from_key(&key).with_context(|| format!(r"Reading HKCU\{path}"))?;
+        let editor = Editor::registry(path, base, values);
+        let config = editor
+            .validate()
+            .with_context(|| format!(r"Reading HKCU\{path}"))?;
+        Ok((config, editor))
     }
 
-    fn from_key(key: &RegKey, base: &Path) -> Result<Config> {
+    fn from_key(key: &RegKey) -> Result<Values> {
         let mut values = Map::new();
         for entry in key.enum_values() {
             let (name, raw) = entry?;
@@ -398,8 +412,59 @@ mod registry {
             };
             values.insert(field.into(), value);
         }
-        let profile: Profile = serde_json::from_value(Value::Object(values))?;
-        profile.validate(base)
+        Ok(values)
+    }
+
+    pub(super) fn save(path: &str, before: &Values, after: &Values) -> Result<()> {
+        let changes: Vec<_> = NAMES
+            .iter()
+            .copied()
+            .filter(|&n| before.get(n) != after.get(n))
+            .collect();
+        // Group dependent changes (e.g. PLAIN -> EXTERNAL) into a single commit.
+        let transaction = (changes.len() > 1).then(Transaction::new).transpose()?;
+        let parent = RegKey::predef(HKEY_CURRENT_USER);
+        let access = KEY_QUERY_VALUE | KEY_SET_VALUE;
+        let key = match &transaction {
+            Some(tx) => parent.open_subkey_transacted_with_flags(path, tx, access)?,
+            None => parent.open_subkey_with_flags(path, access)?,
+        };
+        ensure!(
+            from_key(&key)? == *before,
+            "Registry profile changed externally. Restart before editing"
+        );
+        for name in changes {
+            match after.get(name) {
+                None => key.delete_value(name)?,
+                Some(Value::String(text)) => key.set_value(name, text)?,
+                Some(Value::Bool(flag)) => key.set_value(name, &u32::from(*flag))?,
+                Some(Value::Number(n)) => {
+                    key.set_value(name, &u32::try_from(n.as_u64().context("Expected DWORD")?)?)?
+                }
+                Some(Value::Array(list)) if name == "Join" => {
+                    let channels = list
+                        .iter()
+                        .map(|v| v.as_str().context("Expected channel"))
+                        .collect::<Result<Vec<_>>>()?;
+                    key.set_value(name, &channels)?;
+                }
+                Some(v @ Value::Object(_)) if name == "IdentUsers" => {
+                    key.set_value(name, &v.to_string())?
+                }
+                _ => anyhow::bail!("Unsupported registry value for {name}"),
+            }
+        }
+        drop(key);
+        if let Some(tx) = transaction {
+            tx.commit()?;
+        }
+        // Reopen with the same access used at startup, including under MSIX.
+        let saved = parent.open_subkey_with_flags(path, KEY_QUERY_VALUE)?;
+        ensure!(
+            from_key(&saved)? == *after,
+            "Could not confirm saved registry values. Restart before editing"
+        );
+        Ok(())
     }
 
     fn decode(bytes: &[u8]) -> Result<String> {
@@ -433,9 +498,15 @@ mod registry {
             } else {
                 Path::new("")
             };
-            let json_profile = || json(br#"{"Server":"fallback.test","Nick":"fallback"}"#, base);
-            let read = || load_at(&path, base, json_profile);
-            let fallback = load_at(&format!(r"{path}\absent"), base, json_profile)?;
+            let json_profile = || {
+                let data = r#"{"Server":"fallback.test","Nick":"fallback"}"#;
+                Ok((
+                    json(data.as_bytes(), base)?,
+                    Editor::file(&base.join("fallback.json"), data)?,
+                ))
+            };
+            let read = || load_at(&path, base, json_profile).map(|pair| pair.0);
+            let (fallback, _) = load_at(&format!(r"{path}\absent"), base, json_profile)?;
             ensure!(
                 fallback.server == "fallback.test",
                 "Missing key did not use JSON"
@@ -491,6 +562,61 @@ mod registry {
                 "Wrong absolute path policy"
             );
             key.delete_value("CaFile")?;
+            let (_, mut editor) = load_at(&path, base, json_profile)?;
+            let (mut themes, _) = theme::Themes::open(Err(anyhow::anyhow!("test")), "Harbor")?;
+            for command in [
+                "Nick Étoile",
+                "Port 7000",
+                "Join #one,#二",
+                "IdentEnabled off",
+                r#"IdentUsers {"Libera.Chat":"foo"}"#,
+                "User tester",
+                "RealName Test User",
+            ] {
+                editor.command("SET", command, &mut themes)?;
+            }
+            let saved = read()?;
+            ensure!(
+                saved.nick == "Étoile"
+                    && saved.port == 7000
+                    && saved.join == ["#one", "#二"]
+                    && saved.ident.user.is_none()
+                    && saved.real_name == "Test User",
+                "Registry save mismatch"
+            );
+            editor.command("UNSET", "Port", &mut themes)?;
+            ensure!(read()?.port == 6697, "Default port not restored");
+            editor.command("SET", "Sasl plain alice", &mut themes)?;
+            ensure!(
+                matches!(read()?.auth, Authentication::Plain(_)),
+                "PLAIN not saved"
+            );
+            editor.command(
+                "SET",
+                &format!("thumbprint {}", "cd".repeat(64)),
+                &mut themes,
+            )?;
+            ensure!(
+                matches!(read()?.auth, Authentication::External {identity:Identity::Windows(hash),..} if hash == vec![0xcd;64]),
+                "EXTERNAL not saved"
+            );
+            ensure!(
+                editor
+                    .command("SET", "Thumbprint bad", &mut themes)
+                    .is_err(),
+                "Invalid hash accepted"
+            );
+            editor.command("UNSET", "Thumbprint", &mut themes)?;
+            ensure!(
+                matches!(read()?.auth, Authentication::None),
+                "SASL still enabled"
+            );
+            key.set_value("Nick", &"External")?;
+            ensure!(
+                editor.command("SET", "Nick wrong", &mut themes).is_err()
+                    && read()?.nick == "External",
+                "Overwrote external change"
+            );
             key.set_value("Port", &"6698")?;
             ensure!(read().is_err(), "Wrong value type was accepted");
             Ok(())

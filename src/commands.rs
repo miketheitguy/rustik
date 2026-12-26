@@ -16,6 +16,7 @@ const HELP: &str = "Join with /join #room   ·   Chat with /msg nick text or /qu
 /status or F2   server details, SASL and MOTD   Esc returns to chat
 /connect [network | URL | host [port]]   /disconnect [reason]   /reconnect   /clear [-all]
 /theme [name | path | reload | validate name | export name [copy]]
+/config [setting]   /set setting value   /unset setting   (saved profile)
 /servers [filter]   /servers show name   /servers add name URL   /servers remove name
 /ignore [nick or mask]   /unignore mask   /alias [name /command $1 $*]   /unalias name
 /op /deop /voice /devoice [#room] nick...   /ban /unban [#room] [nick or mask...]
@@ -25,6 +26,7 @@ Tab switches buffers   Shift+Tab goes back   PgUp/PgDn scroll   Ctrl+C quits";
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum Action {
+    Settings(String, String),
     Servers(String),
     Theme(String),
     Connect(Option<(String, Option<u16>)>),
@@ -68,6 +70,9 @@ impl Chat {
         if let Some(command) = line.strip_prefix('/') {
             let (name, args) = split(command);
             match name.to_ascii_uppercase().as_str() {
+                op @ ("SET" | "UNSET" | "CONFIG") => {
+                    return Ok(Action::Settings(op.into(), args.into()));
+                }
                 "THEME" => return Ok(Action::Theme(args.into())),
                 "SERVERS" => return Ok(Action::Servers(args.into())),
                 "CONNECT" if args.is_empty() => return Ok(Action::Connect(None)),
@@ -642,6 +647,22 @@ mod tests {
         let mut c = Chat::new("me", Login::default());
         c.login.ready = true;
         c
+    }
+
+    #[test]
+    fn profile_edits_are_local_and_reserved() {
+        let mut c = chat();
+        for op in ["set", "config", "unset"] {
+            for ready in [true, false] {
+                c.login.ready = ready;
+                assert_eq!(
+                    c.dispatch(&format!("/{op} Nick")).unwrap(),
+                    Action::Settings(op.to_ascii_uppercase(), "Nick".into())
+                );
+                assert!(c.dispatch(&format!("/alias {op} /msg x $*")).is_err());
+            }
+        }
+        assert!(c.dispatch("/set Nick alice\r\nOPER").is_err());
     }
 
     #[test]

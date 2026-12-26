@@ -306,9 +306,17 @@ impl Session {
     }
 
     // Returns true only when the user asked to exit the terminal.
-    pub async fn command(&mut self, line: &str) -> bool {
+    pub async fn command(&mut self, line: &str, editor: &mut crate::config::Editor) -> bool {
         match self.chat.dispatch(line) {
             Err(error) => self.chat.info(error.to_string()),
+            Ok(Action::Settings(op, args)) => match editor.command(&op, &args, &mut self.themes) {
+                Ok(rows) => {
+                    for row in rows {
+                        self.chat.info(style::clean(&row));
+                    }
+                }
+                Err(e) => self.chat.info(style::clean(&format!("Settings · {e:#}"))),
+            },
             Ok(Action::Theme(args)) => match self.themes.command(&args) {
                 Ok(rows) => {
                     for row in rows {
@@ -599,15 +607,17 @@ mod tests {
             .receive(&Message::parse(":Tester JOIN #manual").unwrap())
             .unwrap();
         s.chat.current_mut().draft = "draft 🌐".into();
-        assert!(!s.command("/disconnect").await);
+        let mut editor =
+            crate::config::Editor::file(std::path::Path::new("test.json"), "{}").unwrap();
+        assert!(!s.command("/disconnect", &mut editor).await);
         assert_eq!(s.status(), "offline");
         assert!(!s.chat.login.ready && s.chat.login.enabled.is_empty());
         assert!(s.chat.features.tokens.is_empty() && s.chat.current().users.is_empty());
         assert_eq!(s.chat.current().draft, "draft 🌐");
         assert_eq!(s.rejoin, ["#manual"]);
-        assert!(!s.command("/reconnect").await);
+        assert!(!s.command("/reconnect", &mut editor).await);
         assert_eq!(s.status(), "connecting");
-        assert!(s.command("/quit").await);
+        assert!(s.command("/quit", &mut editor).await);
         assert_eq!(s.status(), "offline");
     }
 }

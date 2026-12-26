@@ -12,7 +12,7 @@ type Password = Zeroizing<String>;
 use zeroize::Zeroizing;
 
 impl Config {
-    pub fn registration(&self) -> Result<(Login, Zeroizing<Vec<String>>)> {
+    pub fn validate_registration(&self) -> Result<()> {
         ensure!(
             self.tls || (!self.use_server_password && matches!(self.auth, Authentication::None)),
             "Credentials require TLS"
@@ -37,6 +37,12 @@ impl Config {
                 validate(&format!("JOIN {name}"))?;
             }
         }
+        validate(&format!("NICK {}", self.nick))?;
+        validate(&format!("USER {} 0 * :{}", self.user, self.real_name))
+    }
+
+    pub fn registration(&self) -> Result<(Login, Zeroizing<Vec<String>>)> {
+        self.validate_registration()?;
         let mut lines = Zeroizing::new(vec!["CAP LS 302".to_string()]);
         if self.use_server_password {
             #[cfg(target_os = "linux")]
