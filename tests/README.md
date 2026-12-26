@@ -23,6 +23,7 @@ On Windows use Python with [pywinpty](https://pypi.org/project/pywinpty/) in a t
 ```powershell
 python -m pip install pywinpty==3.1.2
 python tests/terminal.py target/release/rustik.exe
+python tests/ident.py target/release/rustik.exe
 ```
 
 On Linux use Python 3.11 or newer with its standard library.
@@ -33,7 +34,10 @@ python3 tests/elf.py "$binary"
 python3 tests/cfi.py "$(dirname "$binary")/examples/cfi_probe" enabled
 cargo test --locked --bin rustik -- --ignored --exact linux::tests::strict_policy --nocapture
 python3 tests/terminal.py "$binary"
+python3 tests/ident.py "$binary"
 ```
+
+The ident fixture uses loopback only and requires the matching `rustik-ident` beside the client on Linux. It tests a second source IP with the correct port pair, a callback before TLS, independent simultaneous registrations, IPv4 and IPv6, session switching and listener shutdown. It uses Direct on TCP 9113 by default. Set `RUSTIK_TEST_IDENT_PORT=113` to test Auto on loopback where binding TCP 113 is permitted. Loopback skips gateway discovery. The Rust worker tests exercise PCP, NAT-PMP and UPnP IGD against local simulators and check stale callbacks, cancellation and deadlines.
 
 The CFI probe runs separately with the client's release flags. It checks that a matching indirect call succeeds and a mismatched pointer type triggers a trap. For the GNU ld fallback, run the probe from that build with `disabled` and expect both calls to return. Run cross-built binaries on the target architecture.
 

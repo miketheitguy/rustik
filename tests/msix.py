@@ -47,8 +47,10 @@ def check_image(path, arch):
     print("PASS", arch, path)
 
 
-def check_package(shared, arch, binary):
+def check_package(shared, arch, binary, ident=False):
     variant = "isolated-usercerts" if shared else "isolated"
+    if ident:
+        variant += "-ident"
     package = TARGET / "msix" / f"rustik-{variant}-{arch}.msix"
     with ZipFile(package) as z:
         assert sorted(z.namelist()) == sorted([
@@ -73,7 +75,7 @@ def check_package(shared, arch, binary):
     assert alias.get(UAP10 + "Subsystem") == "console"
     command, = alias.findall("./{*}ExecutionAlias")
     assert command.get("Alias") == "rustik.exe"
-    allowed = ["internetClient"]
+    allowed = ["internetClientServer", "privateNetworkClientServer"] if ident else ["internetClient"]
     if shared:
         allowed.append("sharedUserCertificates")
     assert [c.get("Name") for c in root.findall("./{*}Capabilities/*")] == allowed
@@ -86,6 +88,7 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("arch", nargs="?", choices=ARCHES, default="x64")
     parser.add_argument("--desktop", action="store_true", help="also check both desktop tools")
+    parser.add_argument("--ident", action="store_true", help="also check the opt-in ident packages")
     args = parser.parse_args()
     arch = args.arch
     if args.desktop:
@@ -99,6 +102,8 @@ if __name__ == "__main__":
     check_image(binary, arch)
     for shared in (False, True):
         check_package(shared, arch, binary)
+        if args.ident:
+            check_package(shared, arch, binary, True)
     if arch == "arm64" and platform.machine().lower() not in ("arm64", "aarch64"):
         print("SKIP direct ARM64 activation on", platform.machine())
         raise SystemExit(0)

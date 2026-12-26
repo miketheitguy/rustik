@@ -91,7 +91,7 @@ fn strict_policy() -> Result<()> {
         println!("Landlock alone denied execution and unrelated reads");
         return Ok(());
     }
-    let (config, notices) = prepare(profile, &root)?;
+    let (config, notices) = prepare(profile, &root, None)?;
     println!("{notices:?}");
     assert_eq!(config.linux.sasl.as_ref().unwrap().as_str(), "café");
     config.linux.check_port(7001)?;

@@ -19,7 +19,7 @@ try {
         # AWS-LC's Windows ARM64 assembly requires clang-cl.
         $env:CFLAGS_aarch64_pc_windows_msvc = "$previousFlags /guard:cf /clang:-fstack-protector-all /clang:-mbranch-protection=bti+pac-ret+b-key".Trim()
     }
-    $options = @('--bins', '--target-dir', 'target', '-Z', 'unstable-options', '--artifact-dir', $output)
+    $options = @('--bin', 'rustik', '--bin', 'rustik-cert', '--target-dir', 'target', '-Z', 'unstable-options', '--artifact-dir', $output)
     if ($Msix) {
         $options = @('--features', 'msix', '--bin', 'rustik', '--target-dir', 'target/msix-build')
     }

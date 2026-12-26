@@ -33,7 +33,13 @@ CARGO_TARGET_DIR="$PWD/target/linux-bfd" RUSTIK_CFI=0 bash packaging/linux/relea
 
 [LLVM CFI](https://doc.rust-lang.org/unstable-book/compiler-flags/sanitizer.html#controlflowintegrity) checks indirect call targets against the expected function type. A failed check terminates the process. CFI builds use Rust's bundled LLD and linker-plugin LTO for Rust code, including the rebuilt standard library. Native AWS-LC code is outside this CFI coverage. The pinned LLD lacks GNU ld's memory-seal property. Runtime MDWE and mseal still apply.
 
-The [CFI exception](cfi.ignore) matches functions containing `min_stack_size`. Rust's Unix thread setup resolves glibc's private `__pthread_get_minstack` dynamically. Without the exception, CFI terminated the client when it started its first terminal worker. Recheck this exception and run the [CFI, terminal and protocol tests](../../tests/README.md) whenever the toolchain or glibc changes. The release script builds a separate CFI probe under `release/examples`. Distribute only the client.
+The [CFI exception](cfi.ignore) matches functions containing `min_stack_size`. Rust's Unix thread setup resolves glibc's private `__pthread_get_minstack` dynamically. Without the exception, CFI terminated the client when it started its first terminal worker. Recheck this exception and run the [CFI, terminal and protocol tests](../../tests/README.md) whenever the toolchain or glibc changes. The release script builds a separate CFI probe under `release/examples`. Distribute the client and, for [optional ident](../../docs/identd.md), the matching `rustik-ident` worker from the same release directory. Exclude the probe.
+
+### Ident
+
+Keep the worker beside the client. When enabled, it handles ident and optional gateway requests through a private control stream. The IRC client retains its restrictions on binding and listening. The worker requires Landlock ABI 6 or newer even in client compatibility mode. Its TCP bind rule allows just the selected port. Auto needs TCP access for gateway HTTP requests.
+
+Both address families use TCP 113 in Auto. On systems with privileged low ports, grant `CAP_NET_BIND_SERVICE` only to an administrator-owned, access-controlled installed worker if required. Avoid granting capabilities to the client or a development build. Direct mode also accepts an unprivileged high port if you forward TCP 113 and preserve the IRC server's source address.
 
 ## Policy
 

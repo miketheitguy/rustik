@@ -7,7 +7,7 @@ use seccompiler::{
 };
 use std::collections::BTreeMap;
 
-pub fn install() -> Result<()> {
+pub fn install(worker: bool, child: Option<u32>) -> Result<()> {
     let mut calls: BTreeMap<_, Vec<Rule>> = [
         SYS_read,
         SYS_write,
@@ -163,6 +163,23 @@ pub fn install() -> Result<()> {
         }
     }
     calls.insert(SYS_socket, sockets);
+    if worker {
+        calls.remove(&SYS_clone);
+        for call in [SYS_bind, SYS_listen, SYS_accept, SYS_accept4] {
+            calls.insert(call, vec![]);
+        }
+    }
+    if let Some(pid) = child {
+        calls.insert(
+            SYS_wait4,
+            vec![Rule::new(vec![Cond::new(
+                0,
+                Len::Dword,
+                Op::Eq,
+                pid.into(),
+            )?])?],
+        );
+    }
     let mut terminal = vec![];
     for request in [
         TCGETS, TCSETS, TCSETSW, TCSETSF, TCGETS2, TCSETS2, TCSETSW2, TCSETSF2, TIOCGWINSZ,

@@ -12,6 +12,7 @@ const HELP: &str = "Join with /join #room   ·   Chat with /msg nick text or /qu
 /topic [#room] [text]   /mode #room +o nick   /kick #room nick [reason]
 /whois nick   /names   /list   /away [reason]   /nick newname
 /go name or number   /close   /find mask   /features   /raw COMMAND args   //literal slash
+/connections   /switch number   /dropserver (offline)
 /connect [network | URL | host [port]]   /disconnect [reason]   /reconnect   /clear [-all]
 /theme [name | path | reload | validate name | export name [copy]]
 /servers [filter]   /servers show name   /servers add name URL   /servers remove name

@@ -4,6 +4,7 @@ mod config;
 #[cfg(test)]
 mod conformance;
 mod features;
+mod ident;
 #[cfg(all(windows, feature = "msix"))]
 mod isolation;
 #[cfg(target_os = "linux")]
@@ -44,23 +45,44 @@ fn main() -> Result<()> {
         io::stdin().is_terminal() && io::stdout().is_terminal(),
         "Run rustik in an interactive UTF-8 terminal"
     );
-    let root = config::data_dir();
-    #[cfg(target_os = "linux")]
-    let (options, notices, root) = {
-        let dir = root?;
-        let (options, notices) = linux::prepare(options, &dir)?;
-        (options, notices, Ok(dir))
-    };
-    #[cfg(not(target_os = "linux"))]
-    let notices = Vec::<String>::new();
-    let mut session = Session::new(options, root)?;
-    for notice in notices {
-        session.chat.info(notice);
-    }
     tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()?
-        .block_on(run(session))
+        .block_on(start(options))
+}
+
+async fn start(options: config::Config) -> Result<()> {
+    let mut notices = Vec::<String>::new();
+    let service = if options.ident.user.is_some() {
+        match ident::Service::start(options.ident.mode, options.ident.local_port) {
+            Ok(service) => Some(service),
+            Err(e) => {
+                notices.push(format!("Ident unavailable · {e:#}"));
+                None
+            }
+        }
+    } else {
+        None
+    };
+    let root = config::data_dir();
+    #[cfg(target_os = "linux")]
+    let (options, root) = {
+        let dir = root?;
+        let (options, warnings) =
+            linux::prepare(options, &dir, service.as_ref().map(|s| s.child.id()))?;
+        notices.extend(warnings);
+        (options, Ok(dir))
+    };
+    let mut session =
+        Session::with_client(options, root, service.as_ref().map(|s| s.client.clone()))?;
+    for notice in notices {
+        session.chat.info(notice);
+    }
+    let result = run(session).await;
+    if let Some(service) = service {
+        service.shutdown().await;
+    }
+    result
 }
 
 async fn send(stream: &mut (impl AsyncWrite + Unpin), lines: Vec<String>) -> Result<()> {
@@ -90,7 +112,93 @@ async fn send(stream: &mut (impl AsyncWrite + Unpin), lines: Vec<String>) -> Res
     Ok(())
 }
 
-async fn run(mut session: Session) -> Result<()> {
+async fn read_any(
+    sessions: &mut [Session],
+    first: usize,
+    buf: &mut [u8],
+) -> (usize, Result<usize>) {
+    // Reads and the pinned connection futures survive select cancellation.
+    std::future::poll_fn(|cx| {
+        for offset in 0..sessions.len() {
+            let index = (first + offset) % sessions.len();
+            let read = std::pin::pin!(sessions[index].read(buf));
+            if let std::task::Poll::Ready(value) = read.poll(cx) {
+                return std::task::Poll::Ready((index, value));
+            }
+        }
+        std::task::Poll::Pending
+    })
+    .await
+}
+
+async fn dispatch(sessions: &mut Vec<Session>, active: &mut usize, line: &str) -> Result<bool> {
+    let mut words = line.split_whitespace();
+    let cmd = words.next().unwrap_or_default().to_ascii_lowercase();
+    match cmd.as_str() {
+        "/connections" => {
+            let list: Vec<_> = sessions
+                .iter()
+                .enumerate()
+                .map(|(i, s)| {
+                    format!(
+                        "{}{} · {} · {}",
+                        if i == *active { "* " } else { "" },
+                        i + 1,
+                        s.host(),
+                        s.status()
+                    )
+                })
+                .collect();
+            for row in list {
+                sessions[*active].chat.info(row);
+            }
+        }
+        "/switch" => {
+            let n = words
+                .next()
+                .context("Use /switch number")?
+                .parse::<usize>()?;
+            ensure!(
+                words.next().is_none() && (1..=sessions.len()).contains(&n),
+                "Unknown connection"
+            );
+            *active = n - 1;
+        }
+        "/dropserver" => {
+            ensure!(
+                sessions.len() > 1 && sessions[*active].offline_now(),
+                "Disconnect this session first and keep one session open"
+            );
+            sessions.remove(*active);
+            *active = (*active).min(sessions.len() - 1);
+        }
+        "/connect" if !sessions[*active].offline_now() && words.next().is_some() => {
+            ensure!(
+                sessions.len() < 16,
+                "Connection limit reached. Use /dropserver on an offline session"
+            );
+            let new = sessions[*active].fork(line)?;
+            sessions.push(new);
+            *active = sessions.len() - 1;
+        }
+        _ => {
+            if sessions[*active].command(line).await {
+                for (i, session) in sessions.iter_mut().enumerate() {
+                    if i != *active {
+                        session.command("/quit").await;
+                    }
+                }
+                return Ok(true);
+            }
+        }
+    }
+    Ok(false)
+}
+
+async fn run(session: Session) -> Result<()> {
+    let mut sessions = vec![session];
+    let mut active = 0;
+    let mut first = 0;
     let mut term = Terminal::enter()?;
     #[cfg(unix)]
     let mut events = EventStream::new();
@@ -102,12 +210,15 @@ async fn run(mut session: Session) -> Result<()> {
     loop {
         tokio::select! {
             _ = tick.tick() => {
-                dirty |= session.chat.expire_queries(std::time::Instant::now());
-                if let Err(error)=session.tick().await {
-                    session.failed(error);
-                    dirty=true;
+                for session in &mut sessions {
+                    dirty |= session.chat.expire_queries(std::time::Instant::now());
+                    if let Err(error) = session.tick().await {
+                        session.failed(error);
+                        dirty = true;
+                    }
                 }
                 if dirty {
+                    let session = &sessions[active];
                     term.draw(&session.chat, &session.themes.current, session.host(), session.status())?;
                     dirty = false;
                 }
@@ -115,19 +226,25 @@ async fn run(mut session: Session) -> Result<()> {
             event = events.next() => {
                 let event = event.context("Terminal closed")??;
                 dirty = true;
-                let Some(line) = term.event(&mut session.chat, event) else { continue };
-                if session.command(&line).await {return Ok(());}
-                term.switch(&session.chat);
+                let Some(line) = term.event(&mut sessions[active].chat, event) else { continue };
+                match dispatch(&mut sessions, &mut active, &line).await {
+                    Ok(true) => return Ok(()),
+                    Err(e) => sessions[active].chat.info(e.to_string()),
+                    _ => {}
+                }
+                term.switch(&sessions[active].chat);
             }
-            count = session.read(&mut buf) => {
-                let previous=session.chat.active;
-                let result=match count{
-                    Ok(n)=>session.receive(&buf[..n]).await,
-                    Err(error)=>Err(error),
+            (index, count) = read_any(&mut sessions, first, &mut buf) => {
+                first = index + 1;
+                let session = &mut sessions[index];
+                let previous = session.chat.active;
+                let result = match count {
+                    Ok(n) => session.receive(&buf[..n]).await,
+                    Err(error) => Err(error),
                 };
-                if let Err(error)=result{session.failed(error);}
-                if session.chat.active!=previous { term.switch(&session.chat); }
-                dirty=true;
+                if let Err(error) = result { session.failed(error); }
+                if active == index && session.chat.active != previous { term.switch(&session.chat); }
+                dirty = true;
             }
         }
     }

@@ -1,6 +1,6 @@
 # rustik
 
-A Windows-first IRC client written in Rust with a Ratatui interface. Runs in Windows Terminal and UTF-8 xterm-compatible Linux terminals with 24-bit color. One connection per process, with separate channels and private conversations.
+A Windows-first IRC client written in Rust with a Ratatui interface. Runs in Windows Terminal and UTF-8 xterm-compatible Linux terminals with 24-bit color. Up to 16 simultaneous server sessions, each with its own channels and private conversations.
 
 ## Isolated Windows preview
 
@@ -63,13 +63,17 @@ Names can contain 1–48 letters, numbers, underscores or hyphens. Windows devic
 
 ## Settings
 
-The table gives the JSON property names and corresponding registry value types. Use JSON strings for REG_SZ, a string array for REG_MULTI_SZ, a number for Port and a boolean for UseServerPassword. Registry paths must be absolute. Relative paths in JSON resolve from the file's directory.
+The table gives the JSON property names and corresponding registry value types. Use JSON strings for REG_SZ except for the IdentUsers object. Use an array for REG_MULTI_SZ, numbers for ports and timeouts, and booleans for switches. Registry paths must be absolute. Relative paths in JSON resolve from the file's directory.
 
 | Name | Registry type | Meaning |
 | --- | --- | --- |
 | Server, Nick | REG_SZ | Required server hostname or IP address and nickname |
 | Theme | REG_SZ | Name of a [color theme](#color-themes). Defaults to Harbor |
 | Port | REG_DWORD | TLS port, default 6697 |
+| IdentEnabled | REG_DWORD | Enable [temporary ident replies](docs/identd.md) during registration, default 0 |
+| IdentUser, IdentUsers | REG_SZ | Explicit alias and optional JSON object of network or URL overrides |
+| IdentGatewayMode | REG_SZ | Direct (default) or Auto for temporary router leases |
+| IdentLocalPort, IdentTimeoutSeconds | REG_DWORD | Defaults to TCP 113 and 30 seconds. Auto requires TCP 113 on both ends for IPv4 and IPv6 |
 | User, RealName | REG_SZ | Registration fields, both default to rustik |
 | Join | REG_MULTI_SZ | Channels to join after welcome, one per line in Registry Editor |
 | CaFile | REG_SZ | Optional PEM bundle replacing the WebPKI roots |
@@ -109,7 +113,9 @@ The lookup accepts a full 40-digit Windows thumbprint (SHA-1), 64-digit SHA-256 
 
 ## Servers and connections
 
-Use `/disconnect` to leave the current server without exiting. The client also stays open after a network or registration error. Use `/connect` to return to the configured profile or `/reconnect` to retry the last destination. Reconnecting repeats registration, requests the configured and previously joined channels, and keeps drafts and history. Channels that require keys may need a manual JOIN. Switching to a different host, port or transport starts a fresh chat and clears the previous buffers, aliases and ignores.
+Use `/connect` with a destination while connected to open another session. Rustik switches to it and keeps the other sessions running. Use `/quit` to exit all sessions. If you enable [ident](docs/identd.md), Rustik accepts queries only from the direct IRC peer IP and checks both ports. The alias is sent in cleartext and may be requested before the TLS handshake.
+
+Use `/disconnect` to leave the current server without exiting. The client also stays open after a network or registration error. Use `/connect` to return to the configured profile or `/reconnect` to retry the last destination. Reconnecting repeats registration, requests the configured and previously joined channels, and keeps drafts and history. Channels that require keys may need a manual JOIN. Reusing an offline session for a different host, port or transport starts a fresh chat and clears the previous buffers, aliases and ignores.
 
 | Command | Action |
 | --- | --- |
@@ -120,6 +126,8 @@ Use `/disconnect` to leave the current server without exiting. The client also s
 | `/connect Libera`, `/connect Libera.Chat` | Select the preferred server by network name, ignoring case |
 | `/connect ircs://irc.libera.chat:6697/%23rust` | Connect with TLS and request a channel after registration |
 | `/connect irc.example.org 7001` | Connect to a host over TLS on a specific port |
+| `/connections`, `/switch 2` | List server sessions or select one by number |
+| `/dropserver` | Remove the selected offline session, keeping at least one session |
 | `/disconnect back later` | Send a QUIT reason and stay in the terminal |
 
 The first directory lookup copies [servers.json](servers.json) to `~/.rustik/servers.json` on Linux or `%USERPROFILE%\.rustik\servers.json` on Windows. The file maps each network name to an array of URLs. Rustik rereads this UTF-8 file for each lookup. You can edit it directly. The bundled snapshot covers 40 ranked networks with available listings from [netsplit.de](https://netsplit.de/networks/). [The importer](tools/networks.py) includes additional TLS ports documented by network operators. It caches downloaded pages under `target/netsplit`. Run `python tools/networks.py` before building to regenerate the bundled copy. A rebuild leaves existing user lists intact.

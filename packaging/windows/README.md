@@ -23,7 +23,7 @@ python tests/msix.py arm64
 
 The ARM64 files end in `-arm64.msix`. Choose the package and VCLibs framework matching the destination architecture. The package identity, alias and requested capabilities stay the same. Cross-host checks skip direct ARM64 execution. Run the activation checks on a native ARM64 system.
 
-The build calls [release.ps1](release.ps1) with the `msix` feature and a separate Cargo output directory. Both variants use the desktop release's stack protection and linker checks. The SDK's MakeAppx validator checks the package. It stages only the client, manifest and logos. No certificate generator, profile, password, private key or full-trust helper is bundled. Both outputs are **unsigned** and have the same package identity. Choose one per installation.
+The build calls [release.ps1](release.ps1) with the `msix` feature and a separate Cargo output directory. All variants use the desktop release's stack protection and linker checks. The SDK's MakeAppx validator checks the package. It stages only the client, manifest and logos. No certificate generator, profile, password, private key or full-trust helper is bundled. All outputs are **unsigned** and have the same package identity. Choose one per installation.
 
 | File under target/msix | Requested capabilities |
 | --- | --- |
@@ -32,7 +32,19 @@ The build calls [release.ps1](release.ps1) with the `msix` feature and a separat
 | rustik-isolated-arm64.msix | internetClient |
 | rustik-isolated-usercerts-arm64.msix | internetClient and sharedUserCertificates |
 
-The default requests outbound Internet access. Neither variant requests private network access, broad filesystem access, runFullTrust, an inbound listener or a loopback exemption. AppContainer network isolation can prevent access to LAN, loopback and VPN endpoints. Use the ordinary binary for the repository's loopback IRC fixtures.
+The default requests outbound Internet access. Neither standard variant requests private network access, broad filesystem access, runFullTrust, an inbound listener or a loopback exemption. AppContainer network isolation can prevent access to LAN, loopback and VPN endpoints. Use the ordinary binary for the repository's loopback IRC fixtures.
+
+### Optional ident packages
+
+For [temporary ident replies](../../docs/identd.md), build the inbound-capable variants as well. Add `-Architecture arm64` to both builds and substitute `arm64` in the test for ARM64.
+
+```powershell
+./packaging/windows/build.ps1 -Ident
+./packaging/windows/build.ps1 -Ident -SharedUserCertificates
+python tests/msix.py x64 --ident
+```
+
+The `-ident-x64.msix` and `-usercerts-ident-x64.msix` variants request `internetClientServer` and `privateNetworkClientServer` for callbacks and gateway access. Only the latter adds `sharedUserCertificates`. The worker runs inside the isolated process. The profile must also enable ident. Verify the installed package with an authorized remote IRC server on your network. Offline manifest checks cannot establish firewall reachability.
 
 ## How isolation works
 

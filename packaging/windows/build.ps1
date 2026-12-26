@@ -3,6 +3,7 @@
 param(
     [string]$Publisher = 'CN=Rustik Development',
     [switch]$SharedUserCertificates,
+    [switch]$Ident,
     [ValidateSet('x64', 'arm64')]
     [string]$Architecture = 'x64'
 )
@@ -58,6 +59,13 @@ try {
         $cap.SetAttribute('Name','sharedUserCertificates')
         $null = $manifest.Package.Capabilities.AppendChild($cap)
         $flavor = 'isolated-usercerts'
+    }
+    if ($Ident) {
+        $manifest.Package.Capabilities.FirstChild.SetAttribute('Name','internetClientServer')
+        $network = $manifest.CreateElement('Capability', $manifest.DocumentElement.NamespaceURI)
+        $network.SetAttribute('Name','privateNetworkClientServer')
+        $null = $manifest.Package.Capabilities.InsertAfter($network, $manifest.Package.Capabilities.FirstChild)
+        $flavor += '-ident'
     }
     $manifest.Save("$stage\AppxManifest.xml")
     $msix = "$root\target\msix\rustik-$flavor-$Architecture.msix"

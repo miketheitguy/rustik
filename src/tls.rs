@@ -110,9 +110,8 @@ fn config(ca_file: Option<&Path>, identity: Option<&Identity>) -> Result<ClientC
     }
 }
 
-pub async fn connect(options: &Config) -> Result<(TlsStream<TcpStream>, String)> {
+pub async fn connect(options: &Config, tcp: TcpStream) -> Result<(TlsStream<TcpStream>, String)> {
     let host = options.server.as_str();
-    let port = options.port;
     let identity = match &options.auth {
         Authentication::External { identity, .. } => Some(identity),
         _ => None,
@@ -120,10 +119,6 @@ pub async fn connect(options: &Config) -> Result<(TlsStream<TcpStream>, String)>
     let name = ServerName::try_from(host.to_owned())?;
     let connector = TlsConnector::from(Arc::new(config(options.ca_file.as_deref(), identity)?));
     let limit = Duration::from_secs(20);
-    let tcp = timeout(limit, TcpStream::connect((host, port)))
-        .await
-        .context("Connection timed out")?
-        .context("Could not connect to IRC server")?;
     let tls = timeout(limit, connector.connect(name, tcp))
         .await
         .context("TLS handshake timed out")?

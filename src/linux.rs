@@ -158,7 +158,11 @@ fn apply(label: &str, result: Result<()>, strict: bool, notices: &mut Vec<String
     Ok(())
 }
 
-pub fn prepare(mut options: Config, root: &Path) -> Result<(Config, Vec<String>)> {
+pub fn prepare(
+    mut options: Config,
+    root: &Path,
+    child: Option<u32>,
+) -> Result<(Config, Vec<String>)> {
     let strict = options.linux.policy.mode == Mode::Strict;
     let mut notices = vec![kernel::hardware_status()];
     kernel::set(libc::PR_SET_NO_NEW_PRIVS, 1).context("Setting no_new_privs")?;
@@ -231,7 +235,7 @@ pub fn prepare(mut options: Config, root: &Path) -> Result<(Config, Vec<String>)
         notices
             .push("Landlock capability and namespace rules unavailable (requires ABI 12)".into());
     }
-    filter::install().context("Installing seccomp filter")?;
+    filter::install(false, child).context("Installing seccomp filter")?;
     let mode = if strict { "strict" } else { "compatibility" };
     notices.push(format!(
         "Linux sandbox · {mode} · Landlock ABI {version} · seccomp"

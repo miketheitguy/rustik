@@ -2,6 +2,7 @@ use crate::{
     chat::Chat,
     commands::Action,
     config::{Authentication, Config},
+    ident::{Client, Registration},
     login::Login,
     send,
     servers::{Directory, Endpoint},
@@ -26,6 +27,8 @@ trait IrcStream: AsyncRead + AsyncWrite + Unpin {}
 impl<T: AsyncRead + AsyncWrite + Unpin> IrcStream for T {}
 
 struct Connection {
+    ident: Option<Registration>,
+    ident_notice: String,
     stream: Box<dyn IrcStream>,
     transport: String,
     framer: Framer,
@@ -49,12 +52,31 @@ pub struct Session {
     target: Rc<Config>,
     state: State,
     rejoin: Vec<String>,
+    ident: Option<Client>,
 }
 
 impl Session {
+    #[cfg(test)]
     pub fn new(profile: Config, root: Result<std::path::PathBuf>) -> Result<Self> {
+        Self::with_client(profile, root, None)
+    }
+
+    pub fn with_client(
+        profile: Config,
+        root: Result<std::path::PathBuf>,
+        ident: Option<Client>,
+    ) -> Result<Self> {
+        let mut session = Self::offline_session(Rc::new(profile), root, ident)?;
+        session.start();
+        Ok(session)
+    }
+
+    fn offline_session(
+        profile: Rc<Config>,
+        root: Result<std::path::PathBuf>,
+        ident: Option<Client>,
+    ) -> Result<Self> {
         let (themes, notices) = Themes::open(root, &profile.theme)?;
-        let profile = Rc::new(profile);
         let mut session = Self {
             themes,
             chat: Chat::new(&profile.nick, Login::default()),
@@ -62,12 +84,30 @@ impl Session {
             profile,
             state: State::Offline,
             rejoin: vec![],
+            ident,
         };
         for notice in notices {
             session.chat.info(notice);
         }
-        session.start();
         Ok(session)
+    }
+
+    pub fn offline_now(&self) -> bool {
+        matches!(self.state, State::Offline)
+    }
+
+    pub fn fork(&self, line: &str) -> Result<Self> {
+        let mut next = Self::offline_session(
+            self.profile.clone(),
+            crate::config::data_dir(),
+            self.ident.clone(),
+        )?;
+        let Action::Connect(address) = next.chat.dispatch(line)? else {
+            bail!("Expected /connect destination");
+        };
+        next.target = self.destination(address)?;
+        next.start();
+        Ok(next)
     }
 
     pub fn host(&self) -> &str {
@@ -86,12 +126,14 @@ impl Session {
         let Some((name, port)) = address else {
             return Ok(self.profile.clone());
         };
+        let mut network = None;
         let endpoint = if name.contains("://") {
             ensure!(port.is_none(), "Specify the port inside the URL");
             Endpoint::parse(&name)?
         } else if port.is_none()
             && let Some(endpoint) = Directory::open()?.lookup(&name)?
         {
+            network = Some(name.as_str());
             endpoint
         } else {
             let host = name.trim_start_matches('[').trim_end_matches(']');
@@ -111,7 +153,19 @@ impl Session {
         };
         #[cfg(target_os = "linux")]
         self.profile.linux.check_port(endpoint.port)?;
-        Ok(self.for_endpoint(endpoint))
+        let mut target = self.for_endpoint(endpoint);
+        let same = target.tls
+            && target.port == self.profile.port
+            && target.server.eq_ignore_ascii_case(&self.profile.server);
+        let ident = self.profile.ident.for_target(
+            if target.tls { "ircs" } else { "irc" },
+            &target.server,
+            target.port,
+            network,
+            same,
+        );
+        Rc::make_mut(&mut target).ident = ident;
+        Ok(target)
     }
 
     fn for_endpoint(&self, endpoint: Endpoint) -> Rc<Config> {
@@ -131,6 +185,13 @@ impl Session {
             Rc::new(Config {
                 #[cfg(target_os = "linux")]
                 linux: Default::default(),
+                ident: self.profile.ident.for_target(
+                    if tls { "ircs" } else { "irc" },
+                    &host,
+                    port,
+                    None,
+                    false,
+                ),
                 server: host,
                 theme: self.profile.theme.clone(),
                 port,
@@ -154,25 +215,26 @@ impl Session {
 
     fn start(&mut self) {
         let config = self.target.clone();
+        let client = self.ident.clone();
         self.chat.nick.clone_from(&config.nick);
         self.state = State::Connecting(Box::pin(async move {
             let (login, mut lines) = config.registration()?;
+            let (tcp, ident, ident_notice) =
+                timeout(Duration::from_secs(20), dial(&config, client.as_ref()))
+                    .await
+                    .context("Connection timed out")??;
             let (mut stream, transport): (Box<dyn IrcStream>, String) = if config.tls {
-                let (stream, transport) = tls::connect(&config).await?;
+                let (stream, transport) = tls::connect(&config, tcp).await?;
                 (Box::new(stream), transport)
             } else {
-                let stream = timeout(
-                    Duration::from_secs(20),
-                    TcpStream::connect((config.server.as_str(), config.port)),
-                )
-                .await
-                .context("Connection timed out")??;
-                (Box::new(stream), "PLAINTEXT".into())
+                (Box::new(tcp), "PLAINTEXT".into())
             };
             send(&mut stream, std::mem::take(&mut *lines)).await?;
             let start = Instant::now();
             Ok((
                 Box::new(Connection {
+                    ident,
+                    ident_notice,
                     stream,
                     transport,
                     framer: Framer::default(),
@@ -315,6 +377,9 @@ impl Session {
             State::Connecting(handshake) => {
                 let (c, login) = handshake.await?;
                 self.chat.login = login;
+                if !c.ident_notice.is_empty() {
+                    self.chat.info(c.ident_notice.clone());
+                }
                 self.chat.info(format!("Connected over {}", c.transport));
                 self.state = State::Online(c);
                 Ok(0)
@@ -350,6 +415,7 @@ impl Session {
             let ready = self.chat.login.ready;
             let mut replies = self.chat.receive(&m)?;
             if !ready && self.chat.login.ready {
+                c.ident.take();
                 // 001 can precede 005. One channel per request works even
                 // when a limit will only be advertised after registration.
                 replies.extend(join_requests(
@@ -380,6 +446,40 @@ impl Session {
         }
         Ok(())
     }
+}
+
+async fn dial(
+    config: &Config,
+    client: Option<&Client>,
+) -> Result<(TcpStream, Option<Registration>, String)> {
+    let address = (config.server.as_str(), config.port);
+    let (Some(user), Some(client)) = (&config.ident.user, client) else {
+        return Ok((
+            TcpStream::connect(address)
+                .await
+                .context("Could not connect to IRC server")?,
+            None,
+            String::new(),
+        ));
+    };
+    let mut last = None;
+    for peer in tokio::net::lookup_host(address).await? {
+        let (handle, notice) = client.begin(peer, user.clone(), &config.ident).await;
+        match TcpStream::connect(peer).await {
+            Ok(stream) => {
+                ensure!(
+                    stream.peer_addr()? == peer,
+                    "Peer address changed during connect"
+                );
+                handle.confirm(stream.local_addr()?);
+                return Ok((stream, Some(handle), notice));
+            }
+            Err(e) => last = Some(e),
+        }
+    }
+    Err(last
+        .unwrap_or_else(|| std::io::Error::other("No IRC addresses"))
+        .into())
 }
 
 // RFC 2811 assigns a five-character identifier when !!short is

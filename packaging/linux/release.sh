@@ -51,8 +51,9 @@ else
 fi
 native="-O2 -fPIC -U_FORTIFY_SOURCE -D_FORTIFY_SOURCE=3 -fstack-protector-all -fstack-clash-protection $native_flags"
 export "CFLAGS_${target//-/_}=$native"
-cargo +"$toolchain" build --locked --release --bin rustik --example cfi_probe --target "$target" \
+cargo +"$toolchain" build --locked --release --bin rustik --bin rustik-ident --example cfi_probe --target "$target" \
     --features hardened -Zbuild-std=std,panic_abort
 binary="$CARGO_TARGET_DIR/$target/release/rustik"
 python3 tests/elf.py "$binary"
+python3 tests/elf.py "$binary-ident"
 echo "Hardened executable $binary"

@@ -30,6 +30,15 @@ struct Profile {
     #[cfg(target_os = "linux")]
     #[serde(default)]
     linux_sandbox: crate::linux::Policy,
+    #[serde(default)]
+    ident_enabled: bool,
+    ident_user: Option<String>,
+    #[serde(default)]
+    ident_gateway_mode: crate::ident::Mode,
+    ident_timeout_seconds: Option<u16>,
+    ident_local_port: Option<u16>,
+    #[serde(default)]
+    ident_users: std::collections::BTreeMap<String, String>,
     theme: Option<String>,
     server: String,
     nick: String,
@@ -72,6 +81,7 @@ pub enum Authentication {
 
 #[derive(Clone)]
 pub struct Config {
+    pub ident: crate::ident::Settings,
     #[cfg(target_os = "linux")]
     pub linux: crate::linux::State,
     pub theme: String,
@@ -167,7 +177,17 @@ impl Profile {
         };
         let theme = self.theme.unwrap_or_else(|| "Harbor".to_owned());
         theme::check_name(&theme)?;
+        let ident = crate::ident::Settings::new(
+            self.ident_enabled,
+            self.ident_user,
+            self.ident_gateway_mode,
+            self.ident_timeout_seconds,
+            self.ident_local_port,
+            self.ident_users,
+        )?
+        .for_target("ircs", &self.server, self.port, None, true);
         Ok(Config {
+            ident,
             #[cfg(target_os = "linux")]
             linux: crate::linux::State::new(self.linux_sandbox)?,
             theme,
@@ -275,6 +295,12 @@ mod registry {
     };
 
     const NAMES: &[&str] = &[
+        "IdentEnabled",
+        "IdentUser",
+        "IdentUsers",
+        "IdentGatewayMode",
+        "IdentTimeoutSeconds",
+        "IdentLocalPort",
         "Theme",
         "Server",
         "Port",
@@ -315,13 +341,20 @@ mod registry {
                 .find(|n| n.eq_ignore_ascii_case(&name))
                 .with_context(|| format!("Unknown registry setting {name}"))?;
             let value = match (field, raw.vtype) {
-                ("Port" | "UseServerPassword", REG_DWORD) => {
+                (
+                    "Port"
+                    | "UseServerPassword"
+                    | "IdentEnabled"
+                    | "IdentTimeoutSeconds"
+                    | "IdentLocalPort",
+                    REG_DWORD,
+                ) => {
                     let n =
                         u32::from_le_bytes(raw.bytes.as_ref().try_into().context("Invalid DWORD")?);
-                    if field == "Port" {
+                    if matches!(field, "Port" | "IdentTimeoutSeconds" | "IdentLocalPort") {
                         Value::from(n)
                     } else {
-                        ensure!(n <= 1, "UseServerPassword must be 0 or 1");
+                        ensure!(n <= 1, "{field} must be 0 or 1");
                         Value::Bool(n == 1)
                     }
                 }
@@ -333,7 +366,18 @@ mod registry {
                         Value::from(s.split('\0').collect::<Vec<_>>())
                     }
                 }
-                (_, REG_SZ) if !matches!(field, "Join" | "Port" | "UseServerPassword") => {
+                ("IdentUsers", REG_SZ) => serde_json::from_str(&decode(&raw.bytes)?)?,
+                (_, REG_SZ)
+                    if !matches!(
+                        field,
+                        "Join"
+                            | "Port"
+                            | "UseServerPassword"
+                            | "IdentEnabled"
+                            | "IdentTimeoutSeconds"
+                            | "IdentLocalPort"
+                    ) =>
+                {
                     let s = decode(&raw.bytes)?;
                     ensure!(!s.contains('\0'), "Unexpected NUL in {field}");
                     Value::String(s)
@@ -375,6 +419,12 @@ mod registry {
             "Test registry key already exists"
         );
         let result = (|| -> Result<()> {
+            key.set_value("IdentEnabled", &1u32)?;
+            key.set_value("IdentUser", &"test")?;
+            key.set_value("IdentUsers", &r#"{"Libera.Chat":"other"}"#)?;
+            key.set_value("IdentGatewayMode", &"Auto")?;
+            key.set_value("IdentLocalPort", &113u32)?;
+            key.set_value("IdentTimeoutSeconds", &15u32)?;
             key.set_value("Server", &"localhost")?;
             key.set_value("Port", &6698u32)?;
             key.set_value("Nick", &"Snow🌐")?;
@@ -382,6 +432,12 @@ mod registry {
             key.set_value("Sasl", &"EXTERNAL")?;
             key.set_value("ClientCertThumbprint", &"ab".repeat(64))?;
             let c = from_key(&key)?;
+            ensure!(
+                c.ident.user.as_deref() == Some("test")
+                    && c.ident.seconds == 15
+                    && c.ident.local_port == 113,
+                "Ident registry mismatch"
+            );
             ensure!(
                 c.port == 6698 && c.nick == "Snow🌐" && c.join == ["#test", "#東京"],
                 "Registry profile mismatch"
@@ -424,6 +480,36 @@ mod tests {
         assert_eq!(c.join, ["#lobby"]);
         assert_eq!(c.port, 6697);
         assert_eq!(c.nick, "YourNick");
+    }
+    #[test]
+    fn ident_policy() {
+        let valid = parse(r#"{"Server":"localhost","Nick":"n","IdentUser":"home","IdentEnabled":true,"IdentGatewayMode":"Auto","IdentUsers":{"Test":"elsewhere"}}"#).unwrap();
+        assert_eq!(valid.ident.local_port, 113);
+        assert_eq!(
+            valid
+                .ident
+                .for_target("irc", "host", 6667, None, false)
+                .user,
+            None
+        );
+        assert_eq!(
+            valid
+                .ident
+                .for_target("ircs", "host", 6697, Some("test"), false)
+                .user
+                .as_deref(),
+            Some("elsewhere")
+        );
+        for bad in [
+            r#""IdentEnabled":true"#,
+            r#""IdentUser":"bad\r\n""#,
+            r#""IdentTimeoutSeconds":0"#,
+            r#""IdentGatewayMode":"Auto","IdentLocalPort":9113"#,
+            r#""IdentLocalPort":80"#,
+            r#""IdentUsers":{"Network":"two words"}"#,
+        ] {
+            assert!(parse(&format!(r#"{{"Server":"localhost","Nick":"n",{bad}}}"#)).is_err());
+        }
     }
     #[test]
     fn theme_setting() {
