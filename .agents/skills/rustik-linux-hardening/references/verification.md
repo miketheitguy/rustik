@@ -28,6 +28,7 @@ RUSTIK_TARGET=aarch64-unknown-linux-gnu bash packaging/linux/release.sh
 
 - Preserve `--locked`, `hardened`, rebuilt std and panic_abort, PIC/PIE, full RELRO with immediate binding, non-executable stack, separate code, text relocation rejection and all-function stack protection. Native flags include PIC, `_FORTIFY_SOURCE=3`, stack clash and stack protection. x86-64 requests full control-flow protection. ARM64 requests BTI, PAC-RET and GCS with standard native branch protection.
 - Default LLVM CFI on both targets uses rust-lld, linker-plugin LTO, `-Z sanitizer=cfi` and linked Linux getrandom. Preserve encoded flag boundaries and ignorelist content hash for rebuilds. Keep exceptions narrow for glibc minimum stack lookup, cryptoki function tables and libfido2 FFI. Native AWS-LC lies outside Rust CFI. Retest dynamic providers on toolchain changes.
+- Keep target GCC and GNU ar explicit on native and cross builds. Test with Clang available on PATH. Automatic cc-rs Clang selection can mix incompatible ThinLTO units into the Rust CFI link.
 - Use `CARGO_TARGET_DIR="$PWD/target/linux-bfd" RUSTIK_CFI=0 bash packaging/linux/release.sh` only for GNU ld comparison with the `disabled` probe. Check GNU memory-seal when supported there. The pinned LLD lacks that property. Retain runtime MDWE and mseal independently. Never force ELF compatibility declarations. GCS is optional.
 
 ## Inspect and run

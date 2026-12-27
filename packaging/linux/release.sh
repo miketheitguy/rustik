@@ -22,12 +22,14 @@ if [[ "$cfi" != 0 && "$cfi" != 1 ]]; then
     exit 1
 fi
 prefix=
+target_key=${target//-/_}
 if [[ "$host" != "$target" ]]; then
     prefix="${target%%-*}-linux-gnu-"
-    target_key=${target//-/_}
-    export "CC_$target_key=${prefix}gcc" "AR_$target_key=${prefix}ar"
     export "CARGO_TARGET_${target_key^^}_LINKER=${prefix}gcc"
 fi
+# cc-rs otherwise prefers Clang when linker-plugin LTO is active. Its ThinLTO
+# objects can conflict with Rust's CFI unit splitting. Keep AWS-LC native.
+export "CC_$target_key=${prefix}gcc" "AR_$target_key=${prefix}ar"
 export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$PWD/target/linux}"
 unset CARGO_ENCODED_RUSTFLAGS RUSTIK_REQUIRE_SEAL
 export RUSTFLAGS="-C relocation-model=pic -C relro-level=full -Z stack-protector=all $arch_flags"
@@ -61,7 +63,7 @@ else
     fi
 fi
 native="-O2 -fPIC -U_FORTIFY_SOURCE -D_FORTIFY_SOURCE=3 -fstack-protector-all -fstack-clash-protection $native_flags"
-export "CFLAGS_${target//-/_}=$native"
+export "CFLAGS_$target_key=$native"
 cargo +"$toolchain" build --locked --release --bin rustik --bin rustik-ident --example cfi_probe --target "$target" \
     --features hardened -Zbuild-std=std,panic_abort
 binary="$CARGO_TARGET_DIR/$target/release/rustik"

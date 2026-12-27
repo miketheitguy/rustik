@@ -16,6 +16,8 @@ For [both Debian packages](../packaging/linux/README.md#build-a-debian-package),
 
 ## Release assembly
 
+Exercise the Linux release on hosts with both Clang and GCC available. Target C objects must still use GCC. Verify the link and both CFI probe outcomes before packaging.
+
 After building both Debian packages and the Windows bundle, rehearse the [release workflow](../docs/development.md#publish-a-github-release) on Linux with Python 3.11+ and `dpkg-deb`. The output directory must be new.
 
 ```bash

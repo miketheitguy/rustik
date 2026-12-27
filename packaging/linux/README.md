@@ -19,6 +19,8 @@ rustup toolchain install nightly-2026-10-01 --profile minimal --component rust-s
 bash packaging/linux/release.sh
 ```
 
+The release script selects the target GCC and GNU archiver explicitly, even when Clang is installed. This keeps native AWS-LC objects separate from Rust's LLVM CFI and avoids incompatible LTO unit splitting during linking.
+
 The output is `target/linux/<target-triple>/release/rustik` unless you set `CARGO_TARGET_DIR`. Run it with no arguments. On an x86-64 GNU/Linux build machine with the GNU ARM64 cross toolchain and sysroot installed, run `RUSTIK_TARGET=aarch64-unknown-linux-gnu bash packaging/linux/release.sh` for ARM64.
 
 The release rebuilds Rust's standard library with stack protection, requests full RELRO, PIE, non-executable stack and separate code segments, and rejects text relocations. It passes stack checks, stack clash protection and `_FORTIFY_SOURCE=3` to native C builds. These compiler switches do not instrument hand-written assembly. GNU ld's memory seal property is requested when supported. The client separately calls [mseal](https://docs.kernel.org/userspace-api/mseal.html) on its own non-writable code and read-only file mappings. This does not seal the heap, thread stacks or every shared library.
