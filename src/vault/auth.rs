@@ -7,6 +7,10 @@ use p256::ecdsa::{Signature, VerifyingKey, signature::Verifier};
 pub(super) const RP: &str = "rustik.invalid";
 pub(super) const MAX_AUTH: usize = 8192;
 pub(super) trait Device {
+    // Only public enrollment metadata belongs in the local status window.
+    fn enrollment_report(&self) -> Option<&str> {
+        None
+    }
     fn register(&mut self, client: &[u8], user: &[u8; 32], exclude: &[u8]) -> Result<Vec<u8>>;
     fn assertion(&mut self, client: &[u8], credential: &Credential) -> Result<Assertion>;
 }
@@ -148,7 +152,7 @@ impl Credential {
             .map_err(|_| anyhow::anyhow!("FIDO assertion signature mismatch"))?;
         ensure!(
             response.prf.len() == 32 && response.prf.iter().any(|x| *x != 0),
-            "Missing FIDO PRF"
+            "Expected one nonzero 32-byte FIDO PRF result"
         );
         Ok(response.prf)
     }

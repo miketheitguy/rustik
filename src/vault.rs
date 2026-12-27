@@ -82,7 +82,11 @@ impl Envelope {
             salt: random()?,
             nonce: random()?,
         };
-        let cipher = header.cipher(header.credential.evaluate(token)?)?;
+        let prf = header
+            .credential
+            .evaluate(token)
+            .context("First PRF assertion failed")?;
+        let cipher = header.cipher(prf)?;
         let tag = cipher
             .encrypt_in_place_detached(
                 (&header.nonce).into(),
@@ -94,7 +98,9 @@ impl Envelope {
         ciphertext.extend_from_slice(&tag);
         let envelope = Self { header, ciphertext };
         // A fresh verified assertion must reproduce the PRF and recover this very certificate.
-        envelope.unlock(token)?;
+        envelope
+            .unlock(token)
+            .context("Second PRF assertion or certificate recovery failed")?;
         Ok(envelope)
     }
 
@@ -289,18 +295,35 @@ fn reserve() -> Result<std::sync::MutexGuard<'static, ()>> {
     OP.try_lock()
         .map_err(|_| anyhow::anyhow!("YubiKey operation busy"))
 }
-pub fn enroll(action: Action) -> Result<Record> {
+fn wrap_and_save(
+    root: &Path,
+    algorithm: Algorithm,
+    cert: Vec<u8>,
+    seed: Secret,
+    token: &mut impl Device,
+    exclude: &[u8],
+) -> Result<(Record, Option<String>)> {
+    let result = Envelope::wrap(algorithm, cert, seed, token, exclude)
+        .and_then(|envelope| save(root, envelope));
+    let report = token.enrollment_report().map(str::to_owned);
+    match (result, report) {
+        (Err(error), Some(report)) => Err(error.context(report)),
+        (result, report) => Ok((result?, report)),
+    }
+}
+
+pub fn enroll(action: Action) -> Result<(Record, Option<String>)> {
     let _guard = reserve()?;
     let root = crate::config::data_dir()?;
     fs::create_dir_all(&root)?;
-    let envelope = match action {
+    match action {
         Action::Create(algorithm) => {
             let mut token = Token::open("Create identity")?;
             let mut seed = Zeroizing::new(vec![0; algorithm.length()]);
             getrandom::fill(&mut seed)
                 .map_err(|_| anyhow::anyhow!("Secure randomness unavailable"))?;
             let cert = Material::from_seed(algorithm, &seed)?.certificate()?;
-            Envelope::wrap(algorithm, cert, seed, &mut token, &[])?
+            wrap_and_save(&root, algorithm, cert, seed, &mut token, &[])
         }
         Action::Backup(selection) => {
             let source = selection.load(&root)?;
@@ -308,10 +331,16 @@ pub fn enroll(action: Action) -> Result<Record> {
             let h = source.header;
             Material::from_seed(h.algorithm, &seed)?.bind(&h)?;
             let mut target = Token::open("Enroll a DIFFERENT backup key")?;
-            Envelope::wrap(h.algorithm, h.cert, seed, &mut target, &h.credential.id)?
+            wrap_and_save(
+                &root,
+                h.algorithm,
+                h.cert,
+                seed,
+                &mut target,
+                &h.credential.id,
+            )
         }
-    };
-    save(&root, envelope)
+    }
 }
 
 /// The pinned public certificate and a single deferred authorization. Preparing

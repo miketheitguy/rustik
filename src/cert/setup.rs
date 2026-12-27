@@ -15,6 +15,7 @@ enum Completion {
     Created {
         entry: Entry,
         provider: String,
+        report: Option<Box<str>>,
         host: String,
         port: u16,
         tls: bool,
@@ -112,6 +113,7 @@ impl Catalog {
             Ok(Completion::Created {
                 entry,
                 provider: options.provider,
+                report: None,
                 host,
                 port,
                 tls,
@@ -139,8 +141,10 @@ impl Catalog {
         let (host, port, tls) = (target.server.clone(), target.port, target.tls);
         setup.last = None;
         setup.job = Some(tokio::task::spawn_blocking(move || {
+            let (record, report) = crate::vault::enroll(action)?;
             Ok(Completion::Created {
-                entry: Entry::yubikey(crate::vault::enroll(action)?),
+                entry: Entry::yubikey(record),
+                report: report.map(String::into_boxed_str),
                 provider: "YubiKey".into(),
                 host,
                 port,
@@ -169,13 +173,18 @@ impl Catalog {
             Completion::Created {
                 entry,
                 provider,
+                report,
                 host,
                 port,
                 tls,
                 ..
             } => {
                 self.entries.push(entry);
-                self.created_rows(setup, &provider, (&host, port, tls), values)
+                let mut rows = self.created_rows(setup, &provider, (&host, port, tls), values);
+                if let Some(report) = report {
+                    rows.insert(0, format!("{report} · PRF verified twice"));
+                }
+                rows
             }
         }))
     }

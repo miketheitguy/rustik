@@ -71,7 +71,7 @@ Run `cargo test --locked --bin rustik vault` on both platforms. Linux can additi
 
 The TLS 1.2 and TLS 1.3 loopback tests count unlock attempts. Missing client requests, incompatible schemes, wrong hostnames and future-dated server certificates must cause zero prompts. Concurrent connections to two hostnames must share one unlock. A blocked simulated authenticator lets the current-thread runtime advance past the TLS network deadline, handle `/status` and answer PING before releasing the signer.
 
-On Windows, `python tests/yubikey_appcontainer.py` runs the WebAuthn availability check and synthetic signing tests in disposable AppContainers. It never opens a consent prompt or enrolls a credential.
+On Windows, `python tests/yubikey_appcontainer.py` runs the WebAuthn availability check, registration options, versioned result parsing and synthetic signing tests in disposable AppContainers. It never opens a consent prompt or enrolls a credential. The vault suite checks that a false or absent PRF flag still permits verification over USB, rejects unconfirmed transports and malformed PRF results, and verifies that neither a failed first assertion nor a failed recovery writes a file.
 
 Hardware qualification requires disposable real keys, a test account and a controlled TLS server. Keep PINs and decrypted secrets out of logs. Repeat on native Windows desktop, MSIX and Linux with the sandbox enabled.
 

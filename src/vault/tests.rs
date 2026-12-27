@@ -95,6 +95,85 @@ fn fixture(alg: Algorithm) -> Result<(Envelope, Fake)> {
 }
 
 #[test]
+fn enrollment_requires_two_fresh_verified_results_before_saving() -> Result<()> {
+    struct Probe {
+        token: Fake,
+        calls: usize,
+        fail_on: usize,
+        output: Vec<u8>,
+    }
+    impl Device for Probe {
+        fn enrollment_report(&self) -> Option<&str> {
+            Some("WebAuthn attestation v5 · PRF flag false · transport USB")
+        }
+        fn register(&mut self, client: &[u8], user: &[u8; 32], exclude: &[u8]) -> Result<Vec<u8>> {
+            self.token.register(client, user, exclude)
+        }
+        fn assertion(&mut self, client: &[u8], credential: &Credential) -> Result<Assertion> {
+            assert_ne!(client, self.token.previous);
+            self.calls += 1;
+            let mut response = self.token.assertion(client, credential)?;
+            if self.calls == self.fail_on {
+                response.prf = Zeroizing::new(self.output.clone());
+            }
+            Ok(response)
+        }
+    }
+    let root = std::env::temp_dir().join(format!("rustik-check-{}", digest(&random::<32>()?)));
+    fs::create_dir(&root)?;
+    let algorithm = Algorithm::P384;
+    let seed = Zeroizing::new(vec![7; algorithm.length()]);
+    let cert = Material::from_seed(algorithm, &seed)?.certificate()?;
+    let mut probe = Probe {
+        token: Fake::new(1),
+        calls: 0,
+        fail_on: 0,
+        output: vec![],
+    };
+    for (attempt, output) in [
+        (1, vec![]),
+        (1, vec![0; 32]),
+        (1, vec![7; 31]),
+        (2, vec![0; 32]),
+        (2, vec![7; 33]),
+        (2, vec![7; 32]),
+    ] {
+        probe.fail_on = attempt;
+        probe.calls = 0;
+        probe.output = output;
+        let failure = wrap_and_save(
+            &root,
+            algorithm,
+            cert.clone(),
+            seed.clone(),
+            &mut probe,
+            &[],
+        )
+        .err()
+        .context("An invalid assertion saved a key")?;
+        assert_eq!(probe.calls, attempt);
+        let message = format!("{failure:#}");
+        assert!(message.contains("PRF flag false"));
+        assert!(message.contains(if attempt == 1 {
+            "First PRF"
+        } else {
+            "Second PRF"
+        }));
+        assert!(fs::read_dir(&root)?.next().is_none());
+    }
+    probe.calls = 0;
+    probe.fail_on = 0;
+    let (record, report) = wrap_and_save(&root, algorithm, cert, seed, &mut probe, &[])?;
+    assert_eq!(report.as_deref(), probe.enrollment_report());
+    assert_eq!(probe.calls, 2);
+    assert_eq!(fs::read_dir(&root)?.count(), 1);
+    record.selection.load(&root)?.unlock(&mut probe)?;
+    assert_eq!(probe.calls, 3);
+    fs::remove_dir_all(root)?;
+    Ok(())
+}
+
+#[test]
 fn prf_interop_vector() {
     let input = std::array::from_fn(|i| i as u8);
     assert_eq!(
