@@ -546,12 +546,12 @@ impl Chat {
                             b.leave();
                         }
                     }
-                    self.log(
-                        i,
-                        "·",
-                        format!("{nick} {} {}", m.command, m.params.join(" ")),
-                        time,
-                    );
+                    let body = if joining {
+                        format!("{nick} has joined {target}")
+                    } else {
+                        format!("{nick} {} {}", m.command, m.params.join(" "))
+                    };
+                    self.log(i, "·", body, time);
                 }
                 return Ok(out);
             }
@@ -750,6 +750,24 @@ mod tests {
     use super::*;
     fn feed(chat: &mut Chat, s: &str) {
         chat.receive(&Message::parse(s).unwrap()).unwrap();
+    }
+
+    #[test]
+    fn join_messages_show_only_the_nickname_and_each_channel() {
+        let mut c = Chat::new("Me", Login::default());
+        feed(&mut c, ":Me!user@host JOIN :#Café");
+        assert_eq!(c.current().log.back().unwrap().body, "Me has joined #Café");
+        feed(&mut c, ":Me JOIN #dev");
+        feed(&mut c, ":Éva!user@host JOIN #Café,#dev account :Real Name");
+        for channel in ["#Café", "#dev"] {
+            let b = &c.buffers[c.index(channel).unwrap()];
+            assert_eq!(b.log.len(), 2);
+            assert_eq!(
+                b.log.back().unwrap().body,
+                format!("Éva has joined {channel}")
+            );
+            assert!(b.users.contains_key("Éva"));
+        }
     }
 
     #[test]

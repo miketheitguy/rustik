@@ -743,6 +743,7 @@ mod tests {
             assert!(row(3).contains("developers"));
             assert_eq!(cells[(17, 2)].bg, rgb(theme.accent));
             assert!(cells[(17, 2)].modifier.contains(Modifier::BOLD));
+            assert!(row(10).contains("me has joined #dev"));
             assert!(row(11).contains("hello"));
             assert!((4..12).all(|y| !row(y).contains("Café") && !row(y).contains("333")));
         }

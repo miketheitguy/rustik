@@ -1,0 +1,4 @@
+interface:
+  display_name: "Semantic Versioning"
+  short_description: "Choose release versions from compatibility changes"
+  default_prompt: "Use $semantic-versioning to assess the changes since the relevant release and recommend the next version with compatibility evidence."

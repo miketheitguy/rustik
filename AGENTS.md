@@ -1,6 +1,14 @@
 # Working on Rustik
 
-This file applies to the whole repository. It records project decisions and why they matter. It was checked against the 0.1.24 tree. When changing a decision, update the relevant section, tests and user documentation together. Keep this guide useful across machines. Leave out credentials, real profiles, personal paths and transient build logs.
+This file applies to the whole repository. It records project decisions and why they matter. It was checked against the 0.1.25 tree. When changing a decision, update the relevant section, tests and user documentation together. Keep this guide useful across machines. Leave out credentials, real profiles, personal paths and transient build logs.
+
+## Repository skills
+
+The [local skills](.agents/skills/) are self-contained snapshots. Follow Rustik's release scripts and project-specific requirements when applying general examples.
+
+- [Rust production patterns](.agents/skills/build-rust/SKILL.md), [Rust best practices](.agents/skills/rust-best-practices/SKILL.md) and [code review](.agents/skills/rust-check/SKILL.md)
+- [Rust security hardening](.agents/skills/rust-security-hardening/SKILL.md) and [Windows hardening](.agents/skills/rust-windows-hardening/SKILL.md)
+- [Version selection](.agents/skills/semantic-versioning/SKILL.md) and [technical documentation](.agents/skills/technical-documentation/SKILL.md)
 
 ## Product and scope
 
