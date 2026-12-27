@@ -98,7 +98,7 @@ fn ranked(hello: bool, vbs: bool, software: bool) -> Vec<String> {
             } else {
                 ""
             };
-            rows.push(format!("{prefix}/cert create {provider} CREATE · {label}"));
+            rows.push(format!("{prefix}/cert create {provider} · {label}"));
         }
     }
     if rows.is_empty() {
@@ -128,8 +128,9 @@ mod tests {
             let methods: Vec<_> = rows
                 .iter()
                 .filter_map(|s| {
-                    s.split_once(" CREATE")
-                        .map(|(a, _)| a.split_whitespace().last().unwrap())
+                    let row = s.strip_prefix("Recommended · ").unwrap_or(s);
+                    let (method, _) = row.strip_prefix("/cert create ")?.split_once(" · ")?;
+                    Some(method)
                 })
                 .collect();
             assert_eq!(methods, expected);

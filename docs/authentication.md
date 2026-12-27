@@ -30,7 +30,7 @@ For PLAIN, substitute your account for `jun` in `/set Sasl PLAIN jun`. Restart R
 
 Keep a working way to sign in until you verify the certificate. For [Libera.Chat](https://libera.chat/guides/certfp), sign in to the account that should own the fingerprint first.
 
-1. Enter `/cert setup`. Choose a [provider](certificates.md) and run its creation command ending in `CREATE`. You can also use an existing certificate.
+1. Enter `/cert setup`. Choose a [provider](certificates.md) and run its creation command. You can also use an existing certificate.
 2. Run `/cert list`, then `/cert show 1` with the number for your certificate. Verify the provider and copy the **public certificate fingerprint**.
 3. Check `/services` and ask the network for its syntax with `/ns HELP CERT`. If the service accepts an explicit fingerprint, use `/ns CERT ADD FINGERPRINT`. Replace `FINGERPRINT` with the public digest the network requires. Rustik displays SHA-512 and SHA-256.
 4. Wait for the service to confirm registration. Rustik sends no registration request automatically.

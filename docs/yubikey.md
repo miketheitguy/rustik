@@ -25,7 +25,7 @@ Rustik leaves version 1 files untouched. To use the previous identity again, res
 
 ## Enroll an identity
 
-1. Run `/cert create yubikey alg=P-384 CREATE`. Use `alg=ML-DSA-87` only with a compatible TLS 1.3 server.
+1. Run `/cert create yubikey alg=P-384`. Use `alg=ML-DSA-87` only with a compatible TLS 1.3 server.
 2. Approve the request on the authenticator. A key that returns a PRF result during enrollment needs one registration. Otherwise Rustik requests one additional signed assertion. The platform controls PIN prompts.
 3. Check `/cert yubikey list` and `/cert show 1` using the actual catalogue number. [Register the fingerprint and select the identity](authentication.md#set-up-sasl-external).
 4. Restart and confirm successful account authentication in **F2**. The local check before saving verifies encryption and certificate matching. The first independent unlock checks hardware recovery.
@@ -34,8 +34,8 @@ Each additional identity has a fresh signing key and fingerprint. If there is on
 
 | Goal | Command |
 | --- | --- |
-| Reuse the authenticator credential shown for certificate 1 | `/cert create yubikey reuse=1 CREATE` |
-| Enroll a different physical key | `/cert create yubikey new CREATE` |
+| Reuse the authenticator credential shown for certificate 1 | `/cert create yubikey reuse=1` |
+| Enroll a different physical key | `/cert create yubikey new` |
 | Close all five-second reuse windows | `/cert yubikey lock` |
 
 With multiple credentials, specify `reuse=NUMBER` or `new`. The number refers to an entry in the certificate catalogue. It is independent of the device number on the Linux PIN screen.
@@ -43,7 +43,7 @@ With multiple credentials, specify `reuse=NUMBER` or `new`. The number refers to
 ## Back up the same certificate
 
 1. Attach a separate PIN-configured USB key. On Linux, attach both keys before starting Rustik.
-2. Run `/cert yubikey add-backup 1 new CREATE` for a fresh backup credential. To reuse a credential already on the backup key, replace `new` with `reuse=2` using its catalogue number.
+2. Run `/cert yubikey add-backup 1 new` for a fresh backup credential. To reuse a credential already on the backup key, replace `new` with `reuse=2` using its catalogue number.
 3. Unlock the source, then approve the backup on the other device. Verify both entries have the same certificate fingerprint and different credential labels.
 4. Select and test the backup with the original key disconnected. Restart after changing devices on Linux.
 

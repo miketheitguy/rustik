@@ -496,7 +496,7 @@ mod tests {
             let rows = editor.certificate(args, &mut setup, &target, &mut themes)?;
             assert!(rows.join(" ").contains("/cert create"));
         }
-        for args in ["CrEaTe Lab CREATE", "create extra arguments here CREATE"] {
+        for args in ["CrEaTe Lab", "create extra arguments here"] {
             let err = editor
                 .certificate(args, &mut setup, &target, &mut themes)
                 .unwrap_err();
@@ -530,9 +530,9 @@ mod tests {
             let (mut themes, _) = Themes::open(Err(anyhow::anyhow!("test")), "Harbor")?;
             let mut setup = crate::cert::Setup::default();
             let mut cmd = |args: &str| editor.certificate(args, &mut setup, &config, &mut themes);
-            cmd("assign ircs://ONE.invalid 1")?;
+            cmd("AsSiGn IrCs://ONE.invalid 1")?;
             cmd("assign ircs://two.invalid:7001 2")?;
-            let listing = cmd("assignments")?.join(" ");
+            let listing = cmd("AsSiGnMeNtS")?.join(" ");
             assert!(
                 listing.contains("ircs://one.invalid:6697")
                     && listing.contains("ircs://two.invalid:7001")

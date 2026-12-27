@@ -77,8 +77,7 @@ impl Catalog {
             rows.push("/cert yubikey · portable USB FIDO2-protected identity".into());
             if self.root.is_some() {
                 rows.push(
-                    "/cert create <name> CREATE · P-256 · stores an unencrypted private PEM key"
-                        .into(),
+                    "/cert create <name> · P-256 · stores an unencrypted private PEM key".into(),
                 );
                 rows.push("/cert create · more algorithms and subject options".into());
             }
@@ -245,6 +244,52 @@ mod tests {
     }
 
     #[test]
+    fn yubikey_creation_defaults_and_mixed_case_options() -> Result<()> {
+        use crate::vault::{Algorithm, Choice};
+        let catalog = Catalog::test_slots()?;
+        assert!(matches!(
+            catalog.yubikey_create_options(&[])?,
+            (Algorithm::P384, Choice::Auto)
+        ));
+        assert!(matches!(
+            catalog.yubikey_create_options(&["AlG=ml-dsa-87", "NeW"])?,
+            (Algorithm::MlDsa87, Choice::New)
+        ));
+        assert!(matches!(
+            catalog.yubikey_create_options(&["ALG=p-384", "ReUsE=2"])?,
+            (Algorithm::P384, Choice::Reuse(slot)) if slot.provider() == catalog.yubikey_slot("2")?.provider()
+        ));
+        for args in [&["new", "REUSE=1"], &["ALG=p-384", "alg=P-384"]] {
+            assert!(catalog.yubikey_create_options(args).is_err());
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn mixed_case_commands_validate_before_starting_enrollment() -> Result<()> {
+        let mut catalog = Catalog::test_slots()?;
+        let mut setup = Setup::default();
+        let target = crate::config::test_profile(r#"{"Server":"localhost","Nick":"Tester"}"#);
+        let mut run =
+            |args: &str| catalog.command(args, &Values::new(), Path::new(""), &mut setup, &target);
+        assert!(matches!(run("CrEaTe")?, Edit::Info(rows) if rows == create::help()));
+        for cmd in ["YuBiKeY LiSt", "YUBIKEY STATUS"] {
+            assert!(matches!(run(cmd)?, Edit::Info(rows) if rows.len() == 3));
+        }
+        for cmd in [
+            "CrEaTe SoFtWaRe AlG=invalid",
+            "CrEaTe YuBiKeY ReUsE=0",
+            "YuBiKeY AdD-BaCkUp 1 REUSE=0",
+            "create software CREATE",
+            "create yubikey CREATE",
+        ] {
+            assert!(run(cmd).is_err(), "{cmd}");
+        }
+        assert!(!setup.busy());
+        Ok(())
+    }
+
+    #[test]
     fn backup_slot_selection_is_unambiguous_and_export_is_disabled() -> Result<()> {
         let mut catalog = Catalog::default();
         let mut setup = Setup::default();
@@ -279,8 +324,8 @@ mod tests {
         for cmd in [
             "export",
             "export 1",
-            "create yubikey alg=BAD CREATE",
-            "create yubikey exportable CREATE",
+            "create yubikey alg=BAD",
+            "create yubikey exportable",
         ] {
             assert!(
                 catalog

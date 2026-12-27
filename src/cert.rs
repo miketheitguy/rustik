@@ -574,16 +574,39 @@ impl Catalog {
         };
         Ok(s.clone())
     }
+
     fn yubikey_choice(&self, args: &[&str]) -> Result<crate::vault::Choice> {
         use crate::vault::Choice;
         match args {
-            ["CREATE"] => Ok(Choice::Auto),
-            ["new", "CREATE"] => Ok(Choice::New),
-            [arg, "CREATE"] if arg.starts_with("reuse=") => {
-                Ok(Choice::Reuse(self.yubikey_slot(&arg[6..])?))
+            [] => Ok(Choice::Auto),
+            [arg] if arg.eq_ignore_ascii_case("new") => Ok(Choice::New),
+            [arg]
+                if let Some((key, id)) = arg.split_once('=')
+                    && key.eq_ignore_ascii_case("reuse") =>
+            {
+                Ok(Choice::Reuse(self.yubikey_slot(id)?))
             }
-            _ => bail!("Use [new|reuse=<number>] CREATE after the algorithm or backup source"),
+            _ => bail!("Use [new|reuse=<number>] after the algorithm or backup source"),
         }
+    }
+
+    fn yubikey_create_options(
+        &self,
+        args: &[&str],
+    ) -> Result<(crate::vault::Algorithm, crate::vault::Choice)> {
+        use crate::vault::Algorithm;
+        if let [first, rest @ ..] = args
+            && let Some((key, value)) = first.split_once('=')
+            && key.eq_ignore_ascii_case("alg")
+        {
+            let algorithm = match value.to_ascii_lowercase().as_str() {
+                "p-384" => Algorithm::P384,
+                "ml-dsa-87" => Algorithm::MlDsa87,
+                _ => bail!("Use alg=P-384 or alg=ML-DSA-87"),
+            };
+            return Ok((algorithm, self.yubikey_choice(rest)?));
+        }
+        Ok((Algorithm::P384, self.yubikey_choice(args)?))
     }
 
     pub fn command(
@@ -603,19 +626,15 @@ impl Catalog {
         let rest = words.get(1..).unwrap_or_default();
         let rows = match (op.as_str(), rest) {
             ("create", [name, args @ ..]) if name.eq_ignore_ascii_case("yubikey") => {
-                use crate::vault::{Algorithm, Action};
-                let (alg,rest) = match args {
-                    ["alg=P-384",rest @ ..] => (Algorithm::P384,rest),
-                    ["alg=ML-DSA-87",rest @ ..] => (Algorithm::MlDsa87,rest),
-                    [arg,..] if arg.starts_with("alg=")=>bail!("Use alg=P-384 or alg=ML-DSA-87"),
-                    _=>(Algorithm::P384,args),
-                };
-                self.yubikey(setup, target, Action::Create(alg),self.yubikey_choice(rest)?)?
+                let (alg, choice) = self.yubikey_create_options(args)?;
+                self.yubikey(setup, target, crate::vault::Action::Create(alg), choice)?
             }
-            ("yubikey", ["add-backup", id, rest @ ..]) => {
-                self.yubikey(setup, target, crate::vault::Action::Backup(self.yubikey_slot(id)?),self.yubikey_choice(rest)?)?
+            ("yubikey", [cmd, id, rest @ ..]) if cmd.eq_ignore_ascii_case("add-backup") => {
+                let source = self.yubikey_slot(id)?;
+                let choice = self.yubikey_choice(rest)?;
+                self.yubikey(setup, target, crate::vault::Action::Backup(source), choice)?
             }
-            ("yubikey", ["list"] | ["status"]) => {
+            ("yubikey", [cmd]) if cmd.eq_ignore_ascii_case("list") || cmd.eq_ignore_ascii_case("status") => {
                 let mut rows = vec!["YubiKey slots · select one with /cert select <number>".into()];
                 rows.extend(self.entries.iter().enumerate()
                     .filter(|(_, e)| matches!(e.kind, Kind::YubiKey(_))).map(|(i, e)| e.summary(i)));
@@ -624,9 +643,9 @@ impl Catalog {
             ("yubikey", _) => vec![
                 "/connectcert ircs://host [ircs://host …] · share the selected certificate explicitly".into(),
                 "/cert yubikey lock · end the 5 second unlock window".into(),
-                "/cert create yubikey alg=P-384 CREATE · or alg=ML-DSA-87 (TLS 1.3 only)".into(),
-                "Reuse the only known credential automatically · add reuse=<number> or new before CREATE to choose a key".into(),
-                "/cert yubikey list · /cert yubikey add-backup <number> CREATE · use a different key".into(),
+                "/cert create yubikey [alg=P-384|alg=ML-DSA-87] [new|reuse=<number>]".into(),
+                "Default P-384 · ML-DSA-87 requires TLS 1.3 · reuse the only eligible credential automatically".into(),
+                "/cert yubikey list · /cert yubikey add-backup <number> [new|reuse=<number>] · use a different key".into(),
                 "USB FIDO2 PRF · PIN and touch · signs in memory · private key export disabled".into(),
                 #[cfg(target_os="linux")]
                 "Attach keys before startup. Select the device number in the local PIN dialog.".into(),
@@ -664,12 +683,11 @@ impl Catalog {
                 .enumerate()
                 .map(|(i, e)| e.summary(i))
                 .collect(),
-            ("create", [name, .., "CREATE"]) => {
+            ("create", [name, ..]) => {
                 ensure!(!setup.busy() && self.enrolling.upgrade().is_none(),"Certificate task already running");
                 ensure!(self.entries.len() < MAX, "Certificate limit reached");
-                let fields = args.trim()[words[0].len()..].trim_start()[name.len()..]
-                    .trim_end_matches("CREATE")
-                    .trim();
+                // Keep quoted whitespace and subject values exactly as entered.
+                let fields = args.trim_start()[words[0].len()..].trim_start()[name.len()..].trim_start();
                 let options = create::Options::parse(name, fields)?;
                 #[cfg(windows)]
                 {

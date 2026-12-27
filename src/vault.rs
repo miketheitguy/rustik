@@ -378,7 +378,7 @@ fn choose(
             if let Some(one) = eligible.next() {
                 ensure!(
                     eligible.next().is_none(),
-                    "Multiple YubiKey credentials · use reuse=<number> or new before CREATE"
+                    "Multiple YubiKey credentials · use reuse=<number> or new"
                 );
                 return Ok(Target::Reuse(one.clone()));
             }

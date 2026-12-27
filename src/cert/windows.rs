@@ -826,7 +826,9 @@ mod tests {
         let options = setup::options();
         eprintln!("{options:?}");
         ensure!(
-            options.iter().any(|s| s.contains("software CREATE")),
+            options
+                .iter()
+                .any(|s| s.contains("/cert create software ·")),
             "Software KSP unavailable"
         );
         Ok(())

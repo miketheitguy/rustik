@@ -60,15 +60,15 @@ pub(super) struct Options {
 
 pub(super) fn help() -> Vec<String> {
     vec![
-        "/cert create yubikey alg=P-384 CREATE · or alg=ML-DSA-87 · /cert yubikey".into(),
+        "/cert create yubikey alg=P-384 · or alg=ML-DSA-87 · /cert yubikey".into(),
         #[cfg(windows)]
-        "/cert create <software|vbs|hello|tpm> [options] CREATE · software alone accepts exportable".into(),
+        "/cert create <software|vbs|hello|tpm> [options] · software alone accepts exportable".into(),
         #[cfg(windows)]
         "Software prefers VBS unless exportable · vbs requires it · hello and tpm default to RSA-2048".into(),
         #[cfg(windows)]
         "Software/VBS also accept ML-DSA-44/65/87 where supported · requires TLS 1.3 and server support".into(),
         #[cfg(target_os="linux")]
-        "/cert create <name> [options] CREATE · creates a private, unencrypted PEM key · also supports Ed25519".into(),
+        "/cert create <name> [options] · creates a private, unencrypted PEM key · also supports Ed25519".into(),
         "alg=P-256 (default for software) | P-384 | P-521 | RSA-2048 | RSA-3072 | RSA-4096".into(),
         "20 years · optional subject fields cn=\"IRC user\" o=Example ou=Chat l=City st=State c=US".into(),
     ]
@@ -213,7 +213,7 @@ mod tests {
 
     #[test]
     fn parses_subject_without_attribute_injection() -> Result<()> {
-        let opts = Options::parse("software", r#"alg=P-384 cn="Éva A, O=literal" c=de"#)?;
+        let opts = Options::parse("software", r#"AlG=p-384 CN="Éva A, O=literal" C=de"#)?;
         assert_eq!(opts.algorithm, Algorithm::P384);
         assert_eq!(
             opts.subject,
@@ -234,11 +234,13 @@ mod tests {
     #[cfg(windows)]
     #[test]
     fn no_protection_downgrade() -> Result<()> {
-        let opts = Options::parse("vbs", "ML-DSA-87")?;
+        let opts = Options::parse("VbS", "mL-dSa-87")?;
+        assert_eq!(opts.provider, "vbs");
         assert_eq!(opts.algorithm, Algorithm::MlDsa(87));
         assert!(!opts.exportable);
+        assert!(Options::parse("SoFtWaRe", "ExPoRtAbLe")?.exportable);
         for ksp in ["vbs", "tpm", "hello"] {
-            assert!(Options::parse(ksp, "exportable").is_err());
+            assert!(Options::parse(ksp, "EXPORTABLE").is_err());
         }
         Ok(())
     }

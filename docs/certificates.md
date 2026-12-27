@@ -6,14 +6,16 @@ Use this guide to create, inspect, or export a client certificate. Register the 
 
 Jump to [Windows CNG](#windows-key-storage), [Linux PEM](#linux-pem-files), [Linux PKCS#11](#linux-pkcs11), [export](#export-an-eligible-key), or the [command reference](#command-reference).
 
+Use `/cert create` for help. Adding a provider or Linux identity name starts creation immediately. Commands, provider names, options, and algorithms are case-insensitive. Rustik preserves Linux filenames and subject text as typed, except that country codes are uppercased.
+
 ## Choose a provider
 
 | Where the signing key lives | Platform | Starting command |
 | --- | --- | --- |
 | Windows key storage provider (KSP) | Windows | `/cert setup` |
-| Private PEM file | Linux | `/cert create Libera CREATE` |
+| Private PEM file | Linux | `/cert create Libera` |
 | Existing PKCS#11 token | Linux | Configure the module, then `/cert list` |
-| Encrypted Rustik file unlocked by a FIDO2 key | Both | [`/cert create yubikey CREATE`](yubikey.md) |
+| Encrypted Rustik file unlocked by a FIDO2 key | Both | [`/cert create yubikey`](yubikey.md) |
 
 Certificate numbers can change between launches. Confirm the fingerprint before selecting one. The subject is visible to servers that receive the certificate. Use a pseudonym if appropriate.
 
@@ -23,11 +25,11 @@ Rustik creates signing keys through Windows Cryptography Next Generation (CNG) a
 
 | Command | Provider and policy |
 | --- | --- |
-| `/cert create software CREATE` | Software KSP, P-256, prefer VBS |
-| `/cert create software exportable alg=P-384 CREATE` | Software KSP, conventional software storage with encrypted export permission |
-| `/cert create vbs alg=ML-DSA-87 cn="IRC pseudonym" CREATE` | Software KSP, require and verify VBS protection |
-| `/cert create hello CREATE` | Microsoft Passport KSP, RSA-2048 by default |
-| `/cert create tpm CREATE` | Microsoft Platform Crypto Provider, RSA-2048 by default |
+| `/cert create software` | Software KSP, P-256, prefer VBS |
+| `/cert create software exportable alg=P-384` | Software KSP, conventional software storage with encrypted export permission |
+| `/cert create vbs alg=ML-DSA-87 cn="IRC pseudonym"` | Software KSP, require and verify VBS protection |
+| `/cert create hello` | Microsoft Passport KSP, RSA-2048 by default |
+| `/cert create tpm` | Microsoft Platform Crypto Provider, RSA-2048 by default |
 
 The setup checks recommend Windows Hello, required virtualization-based security (VBS), then software, in that order when available. You can select a Trusted Platform Module (TPM) explicitly. Availability checks cannot guarantee that device policy permits enrollment. Use `/cert show 1` to inspect actual protection and export permissions.
 
@@ -40,7 +42,7 @@ To select an existing store certificate, use `/cert select 1` or `/set Thumbprin
 For a managed identity, choose a unique name and run a command such as the following.
 
 ```text
-/cert create Libera alg=P-384 cn="IRC pseudonym" o=Example c=US CREATE
+/cert create Libera alg=P-384 cn="IRC pseudonym" o=Example c=US
 ```
 
 Rustik creates `certificates/Libera/certificate.pem` and `certificates/Libera/private-key.pem` beside the profile. The private key is **unencrypted**. Keep the directory private and protect backups. Creation refuses to replace existing files.
@@ -49,7 +51,7 @@ For a managed PEM identity, `/cert select` stores `Sasl` as `EXTERNAL`, `ClientC
 
 ## Key and subject options
 
-For Windows KSP and Linux PEM creation, put options before the final `CREATE`. Support depends on the provider.
+For Windows KSP and Linux PEM creation, put options after the provider or identity name. Support depends on the provider.
 
 - `alg` accepts `P-256`, `P-384`, `P-521`, `RSA-2048`, `RSA-3072`, or `RSA-4096`. Linux also accepts `Ed25519`. See the Windows table for provider defaults.
 - `cn`, `o`, `ou`, `l`, `st`, and a two-letter `c` set subject fields. Quote values that contain spaces. The default common name is `rustik IRC client`.
@@ -97,8 +99,8 @@ Rustik keeps this output out of IRC and chat history. Terminal capture can still
 | `/cert yubikey` | Show [USB FIDO2 enrollment, backup and unlock commands](yubikey.md) |
 | `/cert show [id]` | Display protection information and the SHA-256 and SHA-512 fingerprints. Omit the ID for the saved selection. |
 | `/cert export [id]` | Prompt twice for a password and display an encrypted PKCS#8 key and its public leaf certificate locally. Omit the ID for the saved selection. |
-| `/cert create software CREATE` | Windows only. Create a signing identity in the current user’s Personal store. |
-| `/cert create`, then `/cert create Libera CREATE` | Linux only. Generate a 20-year self-signed P-256 client certificate and unencrypted PEM key under a new name |
+| `/cert create software` | Windows only. Create a signing identity in the current user’s Personal store. |
+| `/cert create`, then `/cert create Libera` | Linux only. Generate a 20-year self-signed P-256 client certificate and unencrypted PEM key under a new name |
 | `/cert select 1` | Save the identity and enable SASL EXTERNAL. Linux also accepts a unique name such as `/cert select Libera`. |
 | `/cert fingerprint [id]` | Display the SHA-512 fingerprint of the specified certificate or the saved selection |
 | `/cert clear` | Remove the startup EXTERNAL selection. Per-network assignments stay in place. |

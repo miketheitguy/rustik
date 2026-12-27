@@ -76,10 +76,13 @@ def yubikey_commands(term):
     # Clear scrollback so Ratatui must repaint every character of the response.
     for command, marker in [
         ("/cert yubikey", b"add-backup"),
+        ("/CeRt YuBiKeY LiSt", b"slots"),
+        ("/CeRt YuBiKeY AdD-BaCkUp 0 NeW", b"list"),
+        ("/CeRt CrEaTe", b"alg=P-256"),
         ("/cert assignments", b"certificate"),
-        ("/cert create yubikey alg=BAD CREATE", b"alg=P-384"),
-        ("/cert create yubikey new reuse=1 CREATE", b"reuse="),
-        ("/cert create yubikey reuse=0 CREATE", b"list"),
+        ("/CeRt cReAtE YuBiKeY ALG=BAD", b"alg=P-384"),
+        ("/cert create yubikey new reuse=1", b"reuse="),
+        ("/cert create yubikey AlG=p-384 ReUse=0", b"list"),
         ("/connectcert ircs://example.invalid", b"YubiKey"),
     ]:
         type_line(term, "/clear")
@@ -102,7 +105,7 @@ def windows_store(binary, home, profile):
         expect_screen(term, b"User\\My")
         type_line(term, "/clear")
         expect_screen(term, b"\x1b[?25h")
-        type_line(term, "/cert create Lab CREATE")
+        type_line(term, "/CeRt CrEaTe Lab")
         expect_screen(term, b"unsupported")
         name = os.environ.get("RUSTIK_TEST_CERT_NAME")
         if name:
@@ -111,7 +114,7 @@ def windows_store(binary, home, profile):
             assert provider in ("software", "vbs ML-DSA-87", "software exportable")
             type_line(term, "/clear")
             expect_screen(term, b"\x1b[?25h")
-            type_line(term, f"/cert create {provider} cn={name} CREATE")
+            type_line(term, f"/CeRt CrEaTe {provider.upper()} CN={name}")
             expect_screen(term, b"NickServ")
             term.write("\x0c")
             data = expect_screen(term, b"Created ")
@@ -159,7 +162,7 @@ def managed(binary, home, profile):
     def exercise(term):
         expect_screen(term, b"offline")
         yubikey_commands(term)
-        type_line(term, "/cert create Lab CREATE")
+        type_line(term, "/CeRt CrEaTe Lab")
         expect_screen(term, b"show")
         # The scrollback row can be partially repainted over the export dialog.
         # The normal chat footer always returns when the dialog closes.
