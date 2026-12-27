@@ -1,0 +1,85 @@
+# Configuration reference
+
+Run `/config` to see which profile Rustik loaded. All sessions edit that same startup profile, including while offline. A connection to another server does not change the file or registry location.
+
+[Documentation](README.md) · [Authentication](authentication.md) · [Themes](themes.md) · [Ident](identd.md)
+
+## Profile lookup
+
+Rustik reads one complete profile. An invalid selected profile stops startup. Rustik never merges sources.
+
+| Build | Lookup order |
+| --- | --- |
+| Windows desktop | `RUSTIK_CONFIG` → `HKCU\Software\rustik` → `%APPDATA%\rustik\config.json` → first-run setup |
+| Windows MSIX | AppContainer registry value `RustikProfile` → existing `HKCU\Software\rustik` → `LocalState\config.json` → first-run setup |
+| Linux | `RUSTIK_CONFIG` → `$XDG_CONFIG_HOME/rustik/config.json` or `~/.config/rustik/config.json` → first-run setup |
+
+On unpackaged builds, `RUSTIK_CONFIG` must name an existing file by absolute path. MSIX uses the package state directory under `%LOCALAPPDATA%\Packages\PACKAGE_FAMILY_NAME\LocalState`. Find the family name with `Get-AppxPackage Rustik.Client | Select-Object PackageFamilyName`.
+
+Windows setup defaults to the registry. The AppContainer stores the complete JSON document in one string value. The desktop registry uses individual named values. See [Windows profile access](security/windows.md#profile-access) for the difference.
+
+## Minimal JSON profile
+
+Save UTF-8 JSON up to 1 MiB. Use the exact field names shown below. Rustik rejects unknown fields. Replace `YourNick` with a valid nickname.
+
+```json
+{
+  "Server": "irc.libera.chat",
+  "Nick": "YourNick"
+}
+```
+
+See the [JSON example](../config.example.json) and [desktop registry example](../config.example.reg) for additional fields.
+
+## Edit settings in Rustik
+
+Use `/config Nick` to read a value. `/set` saves immediately. `/unset` removes an optional value or restores its default. Names are case-insensitive in the editor.
+
+| Example | Effect |
+| --- | --- |
+| `/set Nick Juniper` | Save the startup nickname. Use `/nick Juniper` separately to request a live change. |
+| `/set User jun`, `/set RealName Juniper Lee` | Set registration details. `Username` and `Nickname` also work. |
+| `/set Theme Dusk`, `/unset Theme` | Save and apply a theme in this session or restore Harbor. |
+| `/set Server irc.libera.chat`, `/set Port 6697` | Set the TLS endpoint. Clear authentication and custom CA settings before switching hosts. |
+| `/set Join #rust,#help`, `/unset Join` | Replace or remove the autojoin list. |
+| `/set IdentUser jun`, then `/set IdentEnabled on` | Configure the alias before enabling ident. |
+| `/set IdentUsers {"Libera.Chat":"work"}` | Replace the JSON object of per-network or per-URL aliases. |
+| `/set IdentLocalPort 113`, `/set IdentGatewayMode Auto`, `/set IdentTimeoutSeconds 30` | Configure ident. Both IPv4 and IPv6 need port 113 in Auto mode. |
+| `/set Thumbprint <hex>` | Select SASL EXTERNAL by SHA-256 or SHA-512 fingerprint. Windows also accepts 40-digit Personal store thumbprints. |
+| `/set SaslAuthzid jun` | Choose an optional EXTERNAL authorization identity. |
+| `/set Sasl PLAIN jun`, `/set Sasl NONE` | Select a PLAIN account or disable SASL. Switching methods clears incompatible identity settings. |
+| `/set UseServerPassword on` | Enable PASS using the configured password source. |
+
+Each edit must leave a valid profile. Disable ident before removing its alias. Restart after changing connection settings or editing the file externally. Reconnecting uses the running profile. On Linux, edit PEM paths and sandbox policy in JSON.
+
+## Settings
+
+The registry types apply to desktop HKCU. For JSON, use strings, booleans for switches, numbers for ports and timeouts, and a string array for `Join`. Use JSON objects for `IdentUsers` and `ServiceAliases` and an array for `CertificateAssignments`. In HKCU, encode those three structures as JSON strings.
+
+| Name | Registry type | Meaning |
+| --- | --- | --- |
+| Server, Nick | REG_SZ | Required server hostname or IP address and nickname |
+| Theme | REG_SZ | Name of a [color theme](themes.md). Defaults to Harbor |
+| Port | REG_DWORD | TLS port, default 6697 |
+| IdentEnabled | REG_DWORD | Enable [temporary ident replies](identd.md) during registration, default 0 |
+| IdentUser, IdentUsers | REG_SZ | Explicit alias and optional JSON object of network or URL overrides |
+| ServiceAliases | REG_SZ | JSON object of [service shortcuts](servers.md#service-routing) by directory name or server URL |
+| IdentGatewayMode | REG_SZ | Direct (default) or Auto for temporary router leases |
+| IdentLocalPort, IdentTimeoutSeconds | REG_DWORD | Defaults to TCP 113 and 30 seconds. Auto requires TCP 113 on both ends for IPv4 and IPv6 |
+| User, RealName | REG_SZ | Registration fields, both default to rustik |
+| Join | REG_MULTI_SZ | Channels to join after welcome, one per line in Registry Editor |
+| CaFile | REG_SZ | Optional PEM bundle replacing the WebPKI roots |
+| UseServerPassword | REG_DWORD | Set to 1 to send PASS from `RUSTIK_SERVER_PASSWORD`. Default 0 |
+| Sasl | REG_SZ | NONE (default), PLAIN or EXTERNAL |
+| SaslAccount | REG_SZ | PLAIN account. Set the password in `RUSTIK_SASL_PASSWORD` |
+| ClientCertThumbprint | REG_SZ | Fingerprint of the selected client certificate |
+| CertificateAssignments | REG_SZ | JSON array of [per-network certificate assignments](authentication.md#assign-certificates-to-networks) |
+| ClientCertProvider | REG_SZ | Rustik sets `YUBIKEY:<file SHA-256>` for portable identities. Linux also accepts PEM or PKCS11. |
+| ClientCertUri, ClientKeyUri | Linux JSON | Paired PKCS#11 selectors for the public certificate and signing key |
+| ClientCert, ClientKey | Linux JSON | Alternative EXTERNAL identity using a PEM chain with leaf first and an unencrypted PEM key |
+| SaslAuthzid | REG_SZ | Optional EXTERNAL authorization identity, empty by default |
+| LinuxSandbox | Linux JSON | Object with `Mode`, `ExtraPorts`, and `IdentGatewayPorts`. See [Linux policy](../packaging/linux/README.md#policy). |
+
+Use absolute CA paths in HKCU desktop profiles. Relative file paths in ordinary JSON resolve from the profile directory. MSIX requires paths relative to LocalState. Windows rejects PEM client keys. Keep passwords out of profiles and choose a [password source](authentication.md#password-sources).
+
+After a change, check `/config`, restart, and open **F2** to confirm the live connection.

@@ -1,8 +1,10 @@
 # Happy Eyeballs v3 for IRC
 
+[Documentation](README.md) · [Current dialer](architecture.md#connection-lifecycle)
+
 ## Decision
 
-Build an IRC-specific connection scheduler in Rust and use Mozilla’s scheduler as a reference for timing tests. This is a design evaluation. Rustik 0.1.10 still uses the sequential dialer in `src/session.rs`.
+Build an IRC-specific connection scheduler in Rust and use Mozilla’s scheduler as a reference for timing tests. This is a design evaluation. The [current implementation](../src/session.rs) still tries addresses sequentially.
 
 The target is the TCP and TLS behavior of [Happy Eyeballs v3, draft 06](https://datatracker.ietf.org/doc/html/draft-ietf-happy-happyeyeballs-v3-06). The draft can change. Rustik connects to the host, port and transport selected by the user. This design omits HTTP versions, HTTP/3, QUIC, Alt-Svc and HTTPS DNS records. It does not add IRC service discovery.
 

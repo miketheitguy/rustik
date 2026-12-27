@@ -2,6 +2,8 @@
 
 Rustik can answer [RFC 1413](https://www.rfc-editor.org/rfc/rfc1413.html) queries while registering with an IRC server. It is off by default. **Ident sends the alias in cleartext, potentially before TLS verifies the IRC server.** Choose a pseudonym you are willing to disclose. Ident does not authenticate the server or the person behind an IP address.
 
+[Documentation](README.md) · [Ident security decisions](security/ident.md)
+
 ## Configuration
 
 Add these properties to a UTF-8 profile. This example enables automatic gateway configuration. Omit `IdentGatewayMode` to leave the gateway alone.
@@ -22,7 +24,7 @@ Add these properties to a UTF-8 profile. This example enables automatic gateway 
 }
 ```
 
-On Windows desktop and MSIX use the same names in `HKCU\Software\rustik`. If the key is absent, the isolated package reads `LocalState\config.json`.
+Use `/config` to identify your [active profile](configuration.md#profile-lookup). Windows desktop uses the individual HKCU values listed here. MSIX defaults to the private AppContainer registry. Use `/set IdentUser river` followed by `/set IdentEnabled on` for Direct mode. Restart Rustik to apply the change.
 
 | Property | Registry type | Behavior |
 | --- | --- | --- |

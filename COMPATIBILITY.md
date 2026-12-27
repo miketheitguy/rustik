@@ -2,6 +2,8 @@
 
 The target is full client interoperability with the four RFCs and the [Modern IRC Client Protocol](https://modern.ircdocs.horse/). **Modern IRC takes precedence wherever the specifications conflict.** The [conformance report](CONFORMANCE.md) covers the fixes and the remaining verification work. Modern IRC is a living document, so the checks must evolve with it.
 
+[Documentation](docs/README.md) · [Transport decisions](docs/security/transport.md) · [Input handling](docs/security/input.md)
+
 ## Scope
 
 | Reference | Client behavior |

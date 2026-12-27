@@ -8,7 +8,7 @@ This file applies to the whole repository. It records project decisions and why 
 - Require UTF-8 from the first byte, including before negotiation and on servers without `UTF8ONLY`. Support xterm-compatible terminals, Windows Terminal, Unicode and 24-bit color. Use upstream Ratatui and Crossterm. There is no local Ratatui fork or submodule.
 - The executable takes no arguments. Use first-run prompts, local slash commands and persistent profiles. Keep ordinary use possible without a shell script, manual registry edits, elevation or a pre-existing profile.
 - Treat [Modern IRC](https://modern.ircdocs.horse/) as authoritative wherever it conflicts with RFC 1459, 2810, 2811 or 2812. Aim for every applicable client requirement. Server routing and enforcement belong to servers. Preserve legacy interoperability within the UTF-8 and transport security requirements.
-- Read [README.md](README.md) for commands, [COMPATIBILITY.md](COMPATIBILITY.md) for protocol policy and [CONFORMANCE.md](CONFORMANCE.md) for evidence and gaps. Full conformance is a goal. Parsing every numeric, indexing a specification or passing a finite suite cannot establish it.
+- Start with the [documentation index](docs/README.md). Read the [command reference](docs/commands.md) for controls, [security decisions](docs/security/README.md) for trust boundaries, [COMPATIBILITY.md](COMPATIBILITY.md) for protocol policy and [CONFORMANCE.md](CONFORMANCE.md) for evidence and gaps. Full conformance is a goal. Parsing every numeric, indexing a specification or passing a finite suite cannot establish it.
 
 ## Runtime and ownership
 

@@ -6,6 +6,8 @@ Separate checks covered ARM64 on Linux 7.0 with Landlock ABI 8 and x86-64 PKCS#1
 
 On 2026-12-25 the [terminal audit](tests/conformance.py) passed **78 of 78** checks on both Windows x64 and Linux x64 under WSL. The previous report in commit `44bec13` recorded eight failures in 36 checks. All eight have regression coverage. This report separates the finite sets tested exhaustively from the behavior still requiring verification.
 
+[Documentation](docs/README.md) · [Compatibility policy](COMPATIBILITY.md) · [Reproduce the audit](tests/README.md#protocol-audit)
+
 ## Interpreting the specifications
 
 [Modern IRC](https://modern.ircdocs.horse/) takes precedence over conflicting RFC text. [RFC 1459](https://www.rfc-editor.org/rfc/rfc1459.html) and [RFC 2812](https://www.rfc-editor.org/rfc/rfc2812.html) supply additional client messages. [RFC 2810](https://www.rfc-editor.org/rfc/rfc2810.html) describes the network architecture and [RFC 2811](https://www.rfc-editor.org/rfc/rfc2811.html) supplies channel semantics. Server routing, operator authorization and server-to-server replication are outside the client's role.

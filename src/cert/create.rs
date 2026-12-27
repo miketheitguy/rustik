@@ -70,7 +70,7 @@ pub(super) fn help() -> Vec<String> {
         #[cfg(target_os="linux")]
         "/cert create <name> [options] CREATE · creates a private, unencrypted PEM key · also supports Ed25519".into(),
         "alg=P-256 (default for software) | P-384 | P-521 | RSA-2048 | RSA-3072 | RSA-4096".into(),
-        "One year · optional subject fields cn=\"IRC user\" o=Example ou=Chat l=City st=State c=US".into(),
+        "20 years · optional subject fields cn=\"IRC user\" o=Example ou=Chat l=City st=State c=US".into(),
     ]
 }
 

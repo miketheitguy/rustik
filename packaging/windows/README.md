@@ -1,10 +1,12 @@
 # Isolated Windows terminal client
 
-The experimental installer includes native x64 and ARM64 packages. Both use [Win32 app isolation](https://learn.microsoft.com/en-us/windows/win32/secauthz/app-isolation-overview). Microsoft lists the feature as a preview. The manifest targets Windows 11 24H2 build 26100.2161 or newer, using the [release notes](https://learn.microsoft.com/en-us/windows/win32/secauthz/app-isolation-release-notes) for the isolation manifest support floor. Use an up-to-date Windows SDK 10.0.26100 or later and Visual Studio 2022 17.10.2 or newer with C++ build tools.
+The Windows installer includes native x64 and ARM64 packages. Both use [Win32 app isolation](https://learn.microsoft.com/en-us/windows/win32/secauthz/app-isolation-overview). Microsoft lists the feature as a preview. The manifest targets Windows 11 24H2 build 26100.2161 or newer, using the [release notes](https://learn.microsoft.com/en-us/windows/win32/secauthz/app-isolation-release-notes) for the isolation manifest support floor. Use an up-to-date Windows SDK 10.0.26100 or later and Visual Studio 2022 17.10.2 or newer with C++ build tools.
+
+[Documentation](../../docs/README.md) · [Windows security decisions](../../docs/security/windows.md)
 
 ## Build
 
-Build on Windows x64 with Rustup, Python 3, the Windows SDK and the [MSVC x64, ARM64 and Clang tools](../../README.md#start-chatting). From the repository root in PowerShell, run
+Build on Windows x64 with Rustup, Python 3, the Windows SDK and the [MSVC x64, ARM64 and Clang tools](../../docs/development.md#windows-desktop). From the repository root in PowerShell, run
 
 ```powershell
 rustup toolchain install nightly-2026-10-01 --profile minimal --component rust-src
@@ -14,7 +16,7 @@ python tests/msix.py
 
 The single release file is **`target/msix/rustik.msixbundle`**. Windows selects the applicable architecture at deployment. The build calls [release.ps1](release.ps1) with the `msix` feature for both targets, preserving the release hardening flags. MakeAppx validates each package and bundles just the two new packages, using the version from [AppxManifest.xml](AppxManifest.xml). Both share the same publisher, application identity, console alias and capabilities. Ignore any standalone MSIX files left from older builds.
 
-Sign the **bundle** before installation. The component packages can remain unsigned. Microsoft’s [bundling guidance](https://learn.microsoft.com/en-us/windows/msix/packaging-tool/bundle-msix-packages) advises continuing to distribute updates as bundles once you publish one. Increment the manifest version for each release.
+For distribution, sign the **bundle** before installation. The component packages can remain unsigned. Microsoft’s [bundling guidance](https://learn.microsoft.com/en-us/windows/msix/packaging-tool/bundle-msix-packages) advises continuing to distribute updates as bundles once you publish one. Increment the manifest version for each release.
 
 ### Process hardening
 
@@ -54,6 +56,27 @@ With direct path access Rustik streams the content to the destination and submit
 
 DCC offers supply no verifiable URL. Rustik omits the source and referrer to use the Windows Restricted Sites default. Windows controls scanning and Mark of the Web. The broker can set the final mark to Internet instead. Rustik does not require a specific zone, change SmartScreen settings or launch the attachment.
 
+## Unsigned development bundle
+
+For local testing on a trusted machine, use the [Microsoft unsigned package identity](https://learn.microsoft.com/en-us/windows/msix/package/unsigned-package). The default build publisher lacks the required OID. Preserve the same publisher and increase the four-part version for upgrades.
+
+Build from the repository root in PowerShell.
+
+```powershell
+$publisher = 'CN=Rustik Development, OID.2.25.311729368913984317654407730594956997722=1'
+./packaging/windows/build.ps1 -Publisher $publisher
+python tests/msix.py
+```
+
+Only install an unsigned executable bundle you built or independently verified. Windows requires elevation for unsigned executable packages. On the test machine, close Rustik and run the following from the repository root in elevated PowerShell.
+
+```powershell
+Add-AppxPackage -Path .\target\msix\rustik.msixbundle -AllowUnsigned
+Get-AppxPackage -Name Rustik.Client | Select-Object Version, Architecture, Publisher
+```
+
+Check the version and publisher, then open a normal terminal as the intended user and run `rustik`. Use `/config` to confirm storage. A signed package has a different identity from this development build. Back up the profile and any [encrypted identities](../../docs/yubikey.md) before changing package families.
+
 ## Sign and verify on a test system
 
 Use an existing trusted **code-signing** identity whose subject matches the manifest publisher. The default publisher CN=Rustik Development is a placeholder. An IRC client certificate is a separate identity. The following example uses a thumbprint in the current user's personal store, supplied in `RUSTIK_SIGNING_THUMBPRINT`, from a Visual Studio developer shell. See [Microsoft SignTool guidance](https://learn.microsoft.com/en-us/windows/msix/package/sign-app-package-using-signtool).
@@ -79,7 +102,7 @@ Run `rustik` in a terminal under the account that will use it. After verifying A
 
 New profiles use [GetAppContainerRegistryLocation](https://learn.microsoft.com/en-us/windows/win32/api/userenv/nf-userenv-getappcontainerregistrylocation). Rustik stores the complete profile as JSON in one `REG_SZ` value named `RustikProfile`, then reopens the key to verify it before connecting. If creation fails and the value is still absent, you can opt into a UTF-8 JSON file. Run `/config` to see the active source.
 
-Use [`/config`, `/set` and `/unset`](../../README.md#editing-settings-in-rustik) to inspect and edit the startup profile. Rustik requests query access at startup and adds value-setting access only when saving a registry change. For older HKCU profiles, the isolated build uses ordinary registry calls. If a later write in a group fails, Rustik checks for competing edits before attempting to undo the completed writes. A process or system crash can still interrupt a multi-value edit. The AppContainer profile replaces its single registry value in one operation. Windows enforces [AppContainer access checks](https://learn.microsoft.com/en-us/windows/win32/secauthz/appcontainer-isolation). An invalid or inaccessible existing profile stops startup. A denied edit reports an error and never switches to JSON.
+Use [`/config`, `/set` and `/unset`](../../docs/configuration.md#edit-settings-in-rustik) to inspect and edit the startup profile. Rustik requests query access at startup and adds value-setting access only when saving a registry change. For older HKCU profiles, the isolated build uses ordinary registry calls. If a later write in a group fails, Rustik checks for competing edits before attempting to undo the completed writes. A process or system crash can still interrupt a multi-value edit. The AppContainer profile replaces its single registry value in one operation. Windows enforces [AppContainer access checks](https://learn.microsoft.com/en-us/windows/win32/secauthz/appcontainer-isolation). An invalid or inaccessible existing profile stops startup. A denied edit reports an error and never switches to JSON.
 
 The unpackaged Windows client uses `HKCU\Software\rustik` by default. [Windows merges virtualized and regular HKCU for reads](https://learn.microsoft.com/en-us/windows/msix/desktop/flexible-virtualization), so one lookup covers both views of this legacy key. The separate `RustikProfile` value is read through the AppContainer handle. Rustik never combines fields from multiple profiles.
 
@@ -105,9 +128,9 @@ $profilePath = Join-Path $state 'config.json'
 [IO.File]::Copy((Resolve-Path config.example.json).Path, $profilePath, $false)
 ```
 
-The settings follow the [ordinary JSON schema](../../README.md). For Libera.Chat use `{"Server":"irc.libera.chat","Nick":"YourNick"}` with your own nickname. The first `/servers` lookup seeds servers.json in LocalState. For a custom public CA bundle, use a `CaFile` path relative to LocalState. Both profile sources require `ClientCertThumbprint` for EXTERNAL. Client PEM paths are rejected. Protect that directory and keep a backup before uninstalling. The server list and JSON fallback are separate from the unpackaged app.
+The settings follow the [profile reference](../../docs/configuration.md#settings). For Libera.Chat use `{"Server":"irc.libera.chat","Nick":"YourNick"}` with your own nickname. The first `/servers` lookup seeds servers.json in LocalState. For a custom public CA bundle, use a `CaFile` path relative to LocalState. Both profile sources require `ClientCertThumbprint` for EXTERNAL. Client PEM paths are rejected. Protect that directory and keep a backup before uninstalling. The server list and JSON fallback are separate from the unpackaged app.
 
-The isolated build stores [editable themes](../../README.md#color-themes) in `LocalState\themes`. Run `/theme path` to locate the folder. At startup rustik creates any missing starter files from the JSON included in the executable. Use `/theme export Harbor Midnight` to make a copy, edit the JSON, then run `/theme reload` and `/theme Midnight`. The same folder holds all user-added themes. No extra package capabilities are needed. Back up any edits before uninstalling.
+The isolated build stores [editable themes](../../docs/themes.md) in `LocalState\themes`. Run `/theme path` to locate the folder. At startup rustik creates any missing starter files from the JSON included in the executable. Use `/theme export Harbor Midnight` to make a copy, edit the JSON, then run `/theme reload` and `/theme Midnight`. The same folder holds all user-added themes. No extra package capabilities are needed. Back up any edits before uninstalling.
 
 The [sharedUserCertificates capability](https://learn.microsoft.com/en-us/windows/apps/develop/security/certificates) permits broader certificate access than the single configured thumbprint. The client still selects a unique certificate by fingerprint. Use `/cert create` in the client. The selected KSP and the package’s store access must permit enrollment and signing. Test CNG private-key access and any consent UI under isolation before relying on store-backed EXTERNAL. Verify inherited password variables on the intended terminal. The client stops if required credentials are missing.
 
