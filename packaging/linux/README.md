@@ -1,5 +1,13 @@
 # Linux hardening and isolation
 
+## Start a packaged build
+
+The 0.1.15 GNU/Linux archives require glibc 2.39 or later and libgcc_s. The default strict sandbox requires Linux 6.12 or later with the [required kernel features](#policy). No capabilities are required for the IRC client. Only the optional [ident worker](#ident) may need permission to bind TCP 113.
+
+Extract the archive for your architecture and run `./rustik` as your regular user in a UTF-8 terminal. Keep `rustik-ident` next to it if you use ident. The first launch asks for your server, TLS port and nickname. The defaults connect to Libera.Chat with a generated guest nickname. Type `/quit` to cancel before saving. The new JSON profile uses mode 0600 under `$XDG_CONFIG_HOME/rustik` or `~/.config/rustik`. New configuration directories use mode 0700. Existing profiles and explicitly configured paths keep their current behavior.
+
+Use `/help` for commands, F2 for server status and F3 to release the mouse for text selection. On a server advertising SASL EXTERNAL, run `/cert setup` to view Linux certificate options. Register the public SHA-512 fingerprint with your network before using `/cert use` to switch the saved login. Linux supports managed PEM keys and existing PKCS#11 identities.
+
 ## Build and run
 
 Install GCC, GNU binutils, CMake, Python 3 and Rustup. From the repository root run
@@ -88,6 +96,19 @@ Compatibility mode warns about unavailable MDWE, sealing, Landlock coverage and 
 
 ## Landlock policy and its limits
 
+Rustik installs [a common deny-by-default ruleset](../../src/linux/landlock_policy.rs) with separate grants for the [client](../../src/linux.rs) and [ident worker](../../src/bin/rustik-ident.rs). There is no policy file to install. The client clears its effective, permitted, inheritable and ambient Linux capabilities before reading the profile. The worker independently limits its capabilities before accepting work.
+
+| Resource | Client | Ident worker |
+| --- | --- | --- |
+| Linux capabilities | None | Only an existing `CAP_NET_BIND_SERVICE` when TCP 113 requires it |
+| Files | Theme and server state, managed certificate creation, selected credential files, resolver inputs, terminal | No file grants in Direct mode. Auto may read the IPv4 and IPv6 route tables and IPv6 interface addresses. |
+| Outbound TCP | Configured IRC ports and DNS | None in Direct mode. Auto allows configured gateway HTTP ports. |
+| TCP listeners | None | Only the configured ident port |
+| UDP on ABI 10+ | Ephemeral source port and DNS destination 53 | Ephemeral source port, destination 53 for route selection, plus 5351 and 1900 for Auto gateway discovery |
+| Namespace acquisition on ABI 12+ | Denied | Denied |
+
+The client pins the profile descriptor and loads configured modules before installing Landlock. A configured PKCS#11 module runs as trusted native code. On ABI 1–7 Rustik checks for other threads before applying the rules and stops if the application is already multithreaded. ABI 8+ uses thread synchronization. Errors applying a detected policy stop startup in both modes.
+
 [Landlock](https://docs.kernel.org/userspace-api/landlock.html) restricts the resources a task may use. Each layer denies the rights it handles unless a rule grants them. Matching grants in one layer combine. Every enforced layer must allow an operation. A later rule cannot reopen access denied by an earlier layer. Kernel updates do not automatically add new access rights to existing policies. Rustik probes the ABI and explicitly opts into supported rights.
 
 | Kernel ABI | Policy used by rustik |
@@ -101,7 +122,7 @@ Compatibility mode warns about unavailable MDWE, sealing, Landlock coverage and 
 | 11 | The kernel can set no_new_privs during enforcement. Rustik already sets it earlier, including on older ABIs. |
 | 12 and later | Add a second layer denying new namespace acquisition and capability use. This uses the [kernel UAPI](https://github.com/torvalds/linux/blob/master/include/uapi/linux/landlock.h) because [landlock 0.4.8](https://docs.rs/landlock/0.4.8/landlock/enum.ABI.html) models rights through ABI 10. |
 
-- **Files.** The writable tree is `~/.rustik`, including themes and the server directory. Keep private keys, password files and unrelated data outside this tree. Rustik needs regular file creation, writing and removal for theme exports and atomic replacement of `servers.json`. Explicit rules allow reading resolver inputs, time zone data, random devices and configured TLS files. Replacing a permitted file with a different inode may require restarting. Landlock does not hide all metadata or revoke existing descriptors.
+- **Files.** Rustik can list the `~/.rustik/themes` directory and an explicitly configured token store. It cannot list the state root. Atomic replacement of `~/.rustik/servers.json` needs regular file creation, writing and removal in the state tree. These grants apply to other files there too, so keep keys, passwords and unrelated data outside it. Explicit rules allow reading resolver inputs, time zone data, random devices and configured TLS files. Replacing a permitted file with a different inode may require restarting. Landlock does not hide all metadata or revoke existing descriptors.
 - **Profile edits.** Before sandboxing, Rustik tries to open the selected JSON file for reading and writing. The [settings commands](../../README.md#editing-settings-in-rustik) use that descriptor and require a regular file with one link. The containing directory receives no additional permissions. Linux saves in place with trailing JSON whitespace for shorter updates. This preserves file permissions but cannot guarantee atomic replacement across a crash. A read-only profile still works for startup.
 - **Networking.** TCP destinations include ports 6667 and 6697, the profile port, ports in the startup server list and up to 128 nonzero `ExtraPorts` entries. The combined IRC list is limited to 512 distinct ports. DNS also needs TCP port 53. Port rules do not filter IP addresses, hostnames or payloads. Saving a server on a new port requires restarting before connecting to it. Before ABI 10 there is no Landlock UDP port filter. Before ABI 9 pathname sockets are outside its scope. Custom NSS modules or nonstandard resolver paths may require deployment changes.
 - **Terminal.** [Device IOCTL restrictions](https://docs.kernel.org/userspace-api/landlock.html#ioctl-support) attach at open time. They do not restrict the inherited terminal descriptors. The [seccomp-BPF](https://docs.kernel.org/userspace-api/seccomp_filter.html) filter also checks individual terminal requests on inherited descriptors.

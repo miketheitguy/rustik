@@ -14,6 +14,8 @@ pub(super) type Values = Map<String, Value>;
 enum Source {
     #[cfg(windows)]
     Registry(String),
+    #[cfg(all(windows, feature = "msix"))]
+    PackageRegistry,
     File {
         path: PathBuf,
         #[cfg(target_os = "linux")]
@@ -43,6 +45,7 @@ const FIELDS: &[&str] = &[
     "IdentLocalPort",
     "IdentTimeoutSeconds",
     "IdentUsers",
+    "ServiceAliases",
     "UseServerPassword",
     "Sasl",
     "SaslAccount",
@@ -107,6 +110,12 @@ fn change(values: &mut Values, name: &str, input: &str) -> Result<()> {
             "direct" => "Direct".into(),
             _ => bail!("Use Auto or Direct"),
         },
+        "ServiceAliases" => {
+            let rules: crate::services::Rules = serde_json::from_str(input).map_err(|_| {
+                anyhow::anyhow!("Expected a JSON object of networks or URLs to service mappings")
+            })?;
+            serde_json::to_value(rules)?
+        }
         "IdentUsers" => {
             let aliases: std::collections::BTreeMap<String, String> =
                 serde_json::from_str(input)
@@ -164,6 +173,17 @@ fn change(values: &mut Values, name: &str, input: &str) -> Result<()> {
 }
 
 impl Editor {
+    #[cfg(all(windows, feature = "msix"))]
+    pub(super) fn package_registry(base: &Path, values: Values) -> Self {
+        Self {
+            certs: Default::default(),
+            pending_export: None,
+            source: Source::PackageRegistry,
+            base: base.into(),
+            values,
+        }
+    }
+
     #[cfg(windows)]
     pub(super) fn registry(path: &str, base: &Path, values: Values) -> Self {
         Self {
@@ -203,45 +223,73 @@ impl Editor {
         Ok(())
     }
 
+    #[cfg(windows)]
+    pub async fn poll_certificate(
+        &mut self,
+        setup: &mut crate::cert::Setup,
+    ) -> Option<Result<Vec<String>>> {
+        self.certs.poll(setup, &self.values).await
+    }
+
+    pub fn certificate(
+        &mut self,
+        args: &str,
+        setup: &mut crate::cert::Setup,
+        target: &Config,
+        themes: &mut Themes,
+    ) -> Result<Vec<String>> {
+        ensure!(
+            !args.chars().any(char::is_control),
+            "Control characters are not allowed"
+        );
+
+        use crate::cert::Edit;
+        match self
+            .certs
+            .command(args.trim(), &self.values, &self.base, setup, target)?
+        {
+            Edit::Info(rows) => Ok(rows),
+            Edit::Export(target) => {
+                self.pending_export = Some(target);
+                Ok(Vec::new())
+            }
+            Edit::Clear => {
+                ensure!(
+                    self.values.get("Sasl").and_then(Value::as_str) == Some("EXTERNAL"),
+                    "No EXTERNAL selection"
+                );
+                let rows = self.command("UNSET", "Sasl", themes)?;
+                setup.selected();
+                Ok(rows)
+            }
+            Edit::Select(fields) => {
+                let mut next = self.values.clone();
+                clear_auth(&mut next);
+                next.insert("Sasl".into(), "EXTERNAL".into());
+                next.extend(fields);
+                validate(&next, &self.base)?.validate_registration()?;
+                if next != self.values {
+                    self.save(&next)?;
+                    self.values = next;
+                }
+                setup.selected();
+                Ok(vec!["Saved SASL EXTERNAL · restart Rustik to apply".into()])
+            }
+        }
+    }
+
     pub fn command(&mut self, op: &str, args: &str, themes: &mut Themes) -> Result<Vec<String>> {
         ensure!(
             !args.chars().any(char::is_control),
             "Control characters are not allowed"
         );
         let args = args.trim();
-        if op == "CERT" {
-            use crate::cert::Edit;
-            match self.certs.command(args, &self.values, &self.base)? {
-                Edit::Info(rows) => return Ok(rows),
-                Edit::Export(target) => {
-                    self.pending_export = Some(target);
-                    return Ok(Vec::new());
-                }
-                Edit::Clear => {
-                    ensure!(
-                        self.values.get("Sasl").and_then(Value::as_str) == Some("EXTERNAL"),
-                        "No EXTERNAL selection"
-                    );
-                    return self.command("UNSET", "Sasl", themes);
-                }
-                Edit::Select(fields) => {
-                    let mut next = self.values.clone();
-                    clear_auth(&mut next);
-                    next.insert("Sasl".into(), "EXTERNAL".into());
-                    next.extend(fields);
-                    validate(&next, &self.base)?.validate_registration()?;
-                    if next != self.values {
-                        self.save(&next)?;
-                        self.values = next;
-                    }
-                    return Ok(vec!["Saved SASL EXTERNAL · restart Rustik to apply".into()]);
-                }
-            }
-        }
         if args.is_empty() && op != "UNSET" {
             let source = match &self.source {
                 #[cfg(windows)]
                 Source::Registry(path) => format!(r"HKCU\{path}"),
+                #[cfg(all(windows, feature = "msix"))]
+                Source::PackageRegistry => super::package_registry::LABEL.into(),
                 Source::File { path, .. } => path.display().to_string(),
             };
             let mut rows = vec![
@@ -317,6 +365,8 @@ impl Editor {
             #[cfg(windows)]
             Source::Registry(path) => super::registry::save(path, &self.values, next)
                 .with_context(|| format!(r"Saving HKCU\{path}")),
+            #[cfg(all(windows, feature = "msix"))]
+            Source::PackageRegistry => super::package_registry::save(&self.values, next),
             Source::File { path, .. } => {
                 let mut data = serde_json::to_vec_pretty(next)?;
                 data.push(b'\n');
@@ -423,12 +473,16 @@ mod tests {
         );
         let original = editor.values.clone();
         let (mut themes, _) = Themes::open(Err(anyhow::anyhow!("test")), "Harbor")?;
+        let mut setup = crate::cert::Setup::default();
+        let target = editor.validate()?;
         for args in ["", "list", "create"] {
-            let rows = editor.command("CERT", args, &mut themes)?;
+            let rows = editor.certificate(args, &mut setup, &target, &mut themes)?;
             assert!(rows.join(" ").contains("/cert create"));
         }
         for args in ["CrEaTe Lab CREATE", "create extra arguments here CREATE"] {
-            let err = editor.command("CERT", args, &mut themes).unwrap_err();
+            let err = editor
+                .certificate(args, &mut setup, &target, &mut themes)
+                .unwrap_err();
             assert!(err.to_string().contains("unsupported on Windows"));
         }
         for name in [
@@ -483,6 +537,7 @@ mod tests {
             "IdentGatewayMode auto",
             "IdentTimeoutSeconds 12",
             r#"IdentUsers {"Libera.Chat":"alias"}"#,
+            r#"ServiceAliases {"Libera.Chat":{"ns":"Login","cs":null}}"#,
             "Sasl PLAIN test",
         ] {
             editor.command("SET", cmd, &mut themes)?;
@@ -496,6 +551,11 @@ mod tests {
         assert_eq!(saved.theme, "Dusk");
         assert_eq!(themes.current.name, "Dusk");
         assert_eq!(saved.ident.seconds, 12);
+        let mut network = saved.clone();
+        network.network = Some("libera.chat".into());
+        let routes = network.service_aliases.resolve(&network);
+        assert_eq!(routes.target(0), Some("Login"));
+        assert_eq!(routes.target(1), None);
         assert_eq!(
             saved
                 .ident
@@ -521,6 +581,7 @@ mod tests {
             ("SET", "Thumbprint abc"),
             ("SET", "Sasl PLAIN user password"),
             ("SET", "SaslPassword secret"),
+            ("SET", r##"ServiceAliases {"Libera.Chat":{"ns":"#oops"}}"##),
             ("SET", "Join #a,,#b"),
             ("UNSET", "Nick"),
             ("UNSET", "IdentUser"),

@@ -15,7 +15,9 @@ use tokio_rustls::rustls::pki_types::CertificateDer;
 use tokio_rustls::rustls::pki_types::pem::PemObject;
 mod create;
 mod export;
+mod setup;
 pub use export::Export;
+pub use setup::Setup;
 #[cfg(target_os = "linux")]
 mod token;
 #[cfg(windows)]
@@ -90,6 +92,8 @@ pub struct Catalog {
     root: Option<PathBuf>,
     #[cfg(target_os = "linux")]
     created: std::collections::HashMap<PathBuf, crate::linux::Password>,
+    #[cfg(windows)]
+    enrolling: std::sync::Weak<()>,
     entries: Vec<Entry>,
     providers: Vec<String>,
 }
@@ -413,7 +417,45 @@ impl Catalog {
         }
     }
 
-    pub fn command(&mut self, args: &str, values: &Values, base: &Path) -> Result<Edit> {
+    fn select(&self, e: &Entry, base: &Path) -> Result<Edit> {
+        #[cfg(windows)]
+        let _ = base;
+        let mut fields = Values::new();
+        #[cfg(target_os = "linux")]
+        if let Kind::File(cert, key) = &e.kind
+            && !self.root.as_ref().is_some_and(|dir| cert.starts_with(dir))
+        {
+            for (name, file) in [("ClientCert", cert), ("ClientKey", key)] {
+                let path = file.strip_prefix(base).unwrap_or(file);
+                fields.insert(
+                    name.into(),
+                    path.to_str().context("Expected UTF-8 path")?.into(),
+                );
+            }
+            return Ok(Edit::Select(fields));
+        }
+        ensure!(
+            self.entries
+                .iter()
+                .filter(|a| a.provider() == e.provider() && a.der == e.der)
+                .count()
+                == 1,
+            "Duplicate certificate in provider"
+        );
+        fields.insert("ClientCertThumbprint".into(), e.hash().into());
+        #[cfg(target_os = "linux")]
+        fields.insert("ClientCertProvider".into(), e.provider().into());
+        Ok(Edit::Select(fields))
+    }
+
+    pub fn command(
+        &mut self,
+        args: &str,
+        values: &Values,
+        base: &Path,
+        setup: &mut Setup,
+        target: &Config,
+    ) -> Result<Edit> {
         let words = args.split_whitespace().collect::<Vec<_>>();
         let op = words
             .first()
@@ -422,16 +464,20 @@ impl Catalog {
             .to_ascii_lowercase();
         let rest = words.get(1..).unwrap_or_default();
         let rows = match (op.as_str(), rest) {
+            ("setup", []) => self.methods(setup)?,
+            ("later", []) => vec!["Certificate setup dismissed · /cert setup to reopen".into()],
             ("", []) => vec![
+                "/cert setup · /cert later · /cert use (save the new certificate for EXTERNAL)"
+                    .into(),
                 "/cert create · /cert export [id] · encrypted PKCS#8 and certificate".into(),
                 #[cfg(windows)]
                 "/cert providers · /cert list · /cert show <number>".into(),
                 #[cfg(windows)]
-                "/cert select <number> · /cert fingerprint · /cert clear".into(),
+                "/cert select <number> · /cert fingerprint [id] · /cert clear".into(),
                 #[cfg(target_os = "linux")]
                 "/cert providers · /cert list · /cert show <id>".into(),
                 #[cfg(target_os = "linux")]
-                "/cert select <id> · /cert fingerprint · /cert clear".into(),
+                "/cert select <id> · /cert fingerprint [id] · /cert clear".into(),
             ],
             ("providers", []) => self.providers.clone(),
             ("list", []) if self.entries.is_empty() => {
@@ -455,20 +501,20 @@ impl Catalog {
                     .trim();
                 let options = create::Options::parse(name, fields)?;
                 #[cfg(windows)]
-                self.entries.push(windows::create(&options).map_err(|e| {
-                    anyhow::anyhow!(
-                        "{} {:?} enrollment failed · {e:#}",
-                        options.provider,
-                        options.algorithm
-                    )
-                })?);
+                {
+                    self.enroll(setup, target, options)?
+                }
                 #[cfg(target_os = "linux")]
-                self.create(name, &options)?;
-                vec![format!(
-                    "Created {name} · /cert show {} · /cert select {}",
-                    self.entries.len(),
-                    self.entries.len()
-                )]
+                {
+                    setup.selected();
+                    self.create(name, &options)?;
+                    self.created_rows(
+                        setup,
+                        name,
+                        (&target.server, target.port, target.tls),
+                        values,
+                    )
+                }
             }
             ("create", _) => create::help(),
             ("export", []) => return self.export(self.current(values, base)?),
@@ -485,7 +531,12 @@ impl Catalog {
             ("fingerprint", []) => {
                 vec![format!("SHA-512 · {}", self.current(values, base)?.hash())]
             }
-            ("show" | "select" | "export", [id]) => {
+            ("use", []) => {
+                let index = setup.selection(target, values)?;
+                let entry = self.entries.get(index).context("Missing certificate")?;
+                return self.select(entry, base);
+            }
+            ("show" | "select" | "export" | "fingerprint", [id]) => {
                 #[cfg(windows)]
                 let i = id
                     .parse::<usize>()
@@ -506,36 +557,14 @@ impl Catalog {
                     i
                 };
                 let e = self.entries.get(i).context("Unknown certificate number")?;
+                if op == "fingerprint" {
+                    return Ok(Edit::Info(vec![format!("SHA-512 · {}", e.hash())]));
+                }
                 if op == "export" {
                     return self.export(e);
                 }
                 if op == "select" {
-                    let mut fields = Values::new();
-                    #[cfg(target_os = "linux")]
-                    if let Kind::File(cert, key) = &e.kind
-                        && !self.root.as_ref().is_some_and(|dir| cert.starts_with(dir))
-                    {
-                        for (name, file) in [("ClientCert", cert), ("ClientKey", key)] {
-                            let path = file.strip_prefix(base).unwrap_or(file);
-                            fields.insert(
-                                name.into(),
-                                path.to_str().context("Expected UTF-8 path")?.into(),
-                            );
-                        }
-                        return Ok(Edit::Select(fields));
-                    }
-                    ensure!(
-                        self.entries
-                            .iter()
-                            .filter(|a| a.provider() == e.provider() && a.der == e.der)
-                            .count()
-                            == 1,
-                        "Duplicate certificate in provider"
-                    );
-                    fields.insert("ClientCertThumbprint".into(), e.hash().into());
-                    #[cfg(target_os = "linux")]
-                    fields.insert("ClientCertProvider".into(), e.provider().into());
-                    return Ok(Edit::Select(fields));
+                    return self.select(e, base);
                 }
                 vec![
                     e.summary(i),

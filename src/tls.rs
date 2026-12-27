@@ -61,8 +61,7 @@ fn windows_identity(hash: &[u8]) -> Result<rustls_cng::config::CngCredentials> {
         "Missing selected certificate in chain"
     );
     // The KSP can prompt for user presence (Windows Hello or a hardware key).
-    let key = leaf
-        .acquire_key(false)
+    let key = crate::cert::windows::acquire_key(leaf, false)
         .context("Acquiring the selected certificate's CNG private key")?;
     Ok(CngCredentials {
         key,

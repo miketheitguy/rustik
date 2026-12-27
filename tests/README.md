@@ -36,17 +36,24 @@ python tests/ident.py target/release/rustik.exe
 
 On Linux use Python 3.11 or newer with its standard library.
 
+For paired x86-64 and ARM64 release checks, boot both guests from the same kernel source package and revision. The 0.1.15 comparison uses Debian `linux` version `7.4-1~exp1` with images `7.4-amd64` and `7.4-arm64`. Record `uname -mrv` inside each guest and compare the Debian revision and the Landlock ABI reported by the client and ident policy tests. Keep older-kernel coverage separate from the architecture comparison.
+
 ```sh
 binary=target/linux/$(rustc -vV | sed -n 's/^host: //p')/release/rustik
 python3 tests/elf.py "$binary"
 python3 tests/cfi.py "$(dirname "$binary")/examples/cfi_probe" enabled
 cargo test --locked --bin rustik -- --ignored --exact linux::tests::strict_policy --nocapture
 cargo test --locked --bin rustik-ident -- --ignored --exact helper_policy --nocapture
+python3 tests/linux_setup.py "$binary"
 python3 tests/terminal.py "$binary"
+python3 tests/certificates.py "$binary"
+python3 tests/conformance.py "$binary"
 python3 tests/ident.py "$binary"
 ```
 
 The ident fixture uses loopback only and requires the matching `rustik-ident` beside the client on Linux. It tests a second source IP with the correct port pair, a callback before TLS, independent simultaneous registrations, IPv4 and IPv6, session switching and listener shutdown. It uses Direct on TCP 9113 by default. Set `RUSTIK_TEST_IDENT_PORT=113` to test Auto on loopback where binding TCP 113 is permitted. Loopback skips gateway discovery. The Rust worker tests exercise PCP, NAT-PMP and UPnP IGD against local simulators and check stale callbacks, cancellation and deadlines.
+
+The Linux setup test uses a temporary home directory and pseudo-terminal. It checks first launch, UTF-8 profile creation, directory and file permissions, profile editing after confinement and the running client's capability sets. The client policy test checks Landlock separately before testing the combined sandbox. It exercises allowed and denied TCP connections, denied listeners, UDP filtering, theme enumeration, write-only enrollment and read access to individual managed keys.
 
 The Linux helper policy test uses fresh subprocesses for Direct, Auto and Auto with an empty gateway list. It verifies outbound TCP permissions against IPv4 and IPv6 loopback listeners, bind restrictions, denied file reads, UNIX socket and executable memory restrictions, and UDP filtering on ABI 10 or later. It needs no privileged port.
 
@@ -58,9 +65,15 @@ The harness launches rustik without arguments and supplies a temporary UTF-8 JSO
 
 ## Windows native checks
 
+The regular unit suite covers unsafe attachment names, cancellation, rejection, scanner removal and destination collisions. On Windows with NTFS zone marking enabled, these optional checks submit disposable text files to Attachment Manager. Zone checks are test-only.
+
+- `cargo test --locked --bin rustik attachment::tests::native_save -- --ignored --exact` checks a Unicode-named file and Restricted Sites mark in a temporary folder.
+- `cargo test --locked --bin rustik attachment::tests::native_downloads -- --ignored --exact` creates and removes a unique text file in the actual Downloads folder. It checks the contents, mark, duplicate refusal and staging cleanup.
+- `python tests/downloads_appcontainer.py` exercises the same Downloads path in a temporary AppContainer without installing an MSIX. The parent checks the actual Downloads file for an Internet or Restricted Sites mark, then removes the test file. Only the scratch directory gets a write grant. Installed Win32 App Silo activation requires separate testing.
+
 Build the [Windows MSIX bundle](../packaging/windows/README.md#build) and run `python tests/msix.py` before signing. The test checks that the bundle contains exactly the x64 and ARM64 packages, with matching identities, the full capability set, isolated app declarations and the console alias. It compares both executables to the hardened builds, checks PE security flags and inspects ARM64 instructions for signed returns and branch landing pads. To include the desktop tools, build them with `./packaging/windows/release.ps1` and `./packaging/windows/release.ps1 -Architecture arm64`, then run `python tests/msix.py --desktop`. Native ARM64 runtime tests require an ARM64 machine.
 
-Run these optional checks in PowerShell after building the release binaries and installing pywinpty. The registry test creates a unique volatile test key under HKCU\Software and removes it afterward. Run it with both feature sets to check registry reads, writes, resets, SASL transitions, JSON fallback and certificate path rules. These tests run outside AppContainer. The [installed alias test](../packaging/windows/README.md#sign-and-verify-on-a-test-system) verifies the active token and profile selection after signing and installation. The store test uses the client’s `/cert create` with the Software KSP, checks the non-exportable key, then tests SASL EXTERNAL by Windows thumbprint, SHA-256 fingerprint and SHA-512 fingerprint. It deletes the newly generated client certificate and private key in a cleanup block. It never enrolls Windows Hello or provisions TPM keys.
+Run these optional checks in PowerShell after building the release binaries and installing pywinpty. The registry test creates a unique volatile test key under HKCU\Software and removes it afterward. Run it with both feature sets to check registry reads, writes, resets, SASL transitions, JSON fallback and certificate path rules. These tests run outside AppContainer. The [installed alias test](../packaging/windows/README.md#sign-and-verify-on-a-test-system) verifies the active token and profile selection after signing and installation. The store test runs `/cert setup` and creates a disposable Software KSP certificate. It verifies that the profile stays unchanged until `/cert use`, compares the displayed SHA-512 fingerprint with the saved value, clears the selection, then tests SASL EXTERNAL by Windows thumbprint, SHA-256 fingerprint and SHA-512 fingerprint. It deletes the newly generated client certificate and private key in a cleanup block. It never enrolls Windows Hello or provisions TPM keys.
 
 ```powershell
 cargo test --locked --bin rustik config::registry::native_ -- --ignored
@@ -70,7 +83,20 @@ cargo test --locked --features msix --bin rustik config::registry::native_ -- --
 # With VBS, ML-DSA and a compatible OpenSSL server
 .\tests\windows-store.ps1 -MlDsa
 cargo test --locked --bin rustik cert::windows::tests::software_roundtrip -- --ignored --exact
+cargo test --locked --bin rustik cert::windows::signing::tests
+cargo test --locked --bin rustik cert::windows::tests::software_mldsa -- --ignored
+cargo test --locked --bin rustik cert::windows::tests::vbs_mldsa87 -- --ignored --exact
+cargo test --locked --bin rustik cert::windows::tests::hello_preflight -- --ignored --exact
+python tests/hello_appcontainer.py
 ```
+
+`pss_retry_signs_and_verifies_with_cng` simulates the initial TPM attribute error, signs with an ephemeral Software KSP key and checks that Windows rejects a modified signature. It runs without installing a certificate. The optional store tests cover P-256, P-384, P-521, RSA-2048/3072/4096, ML-DSA-44/65/87 and VBS-protected ML-DSA-87 on supported Windows builds.
+
+`hello_preflight` asks the Microsoft Passport KSP to accept a fresh user-qualified container name and signing settings. It releases the handle before finalization and leaves the certificate store untouched.
+
+`hello_appcontainer.py` runs this check with a temporary AppContainer profile and the package’s `sharedUserCertificates` capability. It checks the child token, the app-scoped Passport name, RSA-2048 and the export policy. It also runs the provider checks used by `/cert setup`, including the Windows Hello availability query. It removes the profile and test executable afterward. This exercises AppContainer restrictions without installing an MSIX. Installed app silo activation and Windows Hello consent need separate tests.
+
+The separate `hello_roundtrip` test requires an enrolled Windows Hello user and may prompt for consent. It creates a temporary personal certificate, reopens it, requests an RSA-PSS signature and rolls back the certificate and key.
 
 ## Interoperability fixtures
 

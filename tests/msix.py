@@ -27,6 +27,11 @@ def check_image(path, arch):
     assert struct.unpack_from("<H", image, opt)[0] == 0x20B, "Expected PE32+"
     dll_flags, = struct.unpack_from("<H", image, opt+70)
     assert dll_flags & 0x4160 == 0x4160, "Expected high entropy, ASLR, NX and CFG"
+    for api in (b"CryptExportPublicKeyInfo", b"CryptEncodeObjectEx", b"BCryptHash",
+                b"NCryptSignHash", b"CryptVerifyCertificateSignatureEx",
+                b"CertSetCertificateContextProperty", b"CryptAcquireCertificatePrivateKey"):
+        assert api + b"\0" in image, f"Missing {api!r} in {path}"
+    assert b"CertCreateSelfSignCertificate\0" not in image, "Unexpected implicit certificate signing"
     if arch == "arm64":
         # Smoke check for B-key signed returns and BTI landing pads in executable code.
         for i in range(sections):
@@ -64,8 +69,14 @@ def check_package(bundle, identity, entry):
             "Assets/Square150.png", "AppxManifest.xml", "AppxBlockMap.xml",
             "[Content_Types].xml",
         ])
-        assert z.read("rustik.exe") == binary.read_bytes()
+        image = z.read("rustik.exe")
+        assert image == binary.read_bytes()
+        assert b"AppContainer registry (RustikProfile)" in image
+        assert b"GetAppContainerRegistryLocation\x00" in image
+        for api in (b"RegCreateKeyTransactedW", b"RegOpenKeyTransactedW"):
+            assert api + b"\x00" not in image, f"Transactional registry API in {package}"
         root = ET.fromstring(z.read("AppxManifest.xml"))
+        assert not root.findall(".//{*}RegistryWriteVirtualization")
     inner, = root.findall("./{*}Identity")
     assert inner.attrib == {**identity.attrib, "ProcessorArchitecture": arch}
     dependency, = root.findall("./{*}Dependencies/{*}PackageDependency")

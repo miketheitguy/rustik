@@ -1,11 +1,11 @@
 //! The registry and JSON describe one complete profile. Never combine profiles.
 mod editor;
-#[cfg(windows)]
+#[cfg(all(windows, feature = "msix"))]
+mod package_registry;
 mod setup;
 use crate::theme;
 use anyhow::{Context, Result, ensure};
 pub use editor::Editor;
-#[cfg(windows)]
 use editor::Values;
 use serde::Deserialize;
 use std::{
@@ -45,6 +45,8 @@ struct Profile {
     ident_local_port: Option<u16>,
     #[serde(default)]
     ident_users: std::collections::BTreeMap<String, String>,
+    #[serde(default)]
+    service_aliases: crate::services::Rules,
     theme: Option<String>,
     server: String,
     nick: String,
@@ -97,6 +99,8 @@ pub enum Authentication {
 
 #[derive(Clone)]
 pub struct Config {
+    pub service_aliases: crate::services::Overrides,
+    pub network: Option<String>,
     pub ident: crate::ident::Settings,
     #[cfg(target_os = "linux")]
     pub linux: crate::linux::State,
@@ -222,6 +226,8 @@ impl Profile {
         )?
         .for_target("ircs", &self.server, self.port, None, true);
         Ok(Config {
+            service_aliases: crate::services::Overrides::new(self.service_aliases)?,
+            network: None,
             ident,
             #[cfg(target_os = "linux")]
             linux: crate::linux::State::new(self.linux_sandbox)?,
@@ -282,10 +288,9 @@ pub fn load() -> Result<(Config, Editor)> {
     );
     #[cfg(all(windows, feature = "msix"))]
     {
-        // Verify the package token before reading either profile. File paths
-        // from both sources remain relative to this package's LocalState.
+        // Verify the package token before accessing any profile.
         let state = crate::isolation::state_dir()?;
-        registry::load(&state, || Ok(state.join("config.json")))
+        package_registry::load(&state)
     }
     #[cfg(not(all(windows, feature = "msix")))]
     load_unpacked()
@@ -303,8 +308,8 @@ fn load_unpacked() -> Result<(Config, Editor)> {
     }
     #[cfg(windows)]
     return registry::load(Path::new(""), default_json_path);
-    #[cfg(unix)]
-    load_file(&default_json_path()?)
+    #[cfg(target_os = "linux")]
+    setup::linux_profile(&default_json_path()?)
 }
 
 #[cfg(not(all(windows, feature = "msix")))]
@@ -328,18 +333,20 @@ fn default_json_path() -> Result<PathBuf> {
 mod registry {
     use super::*;
     use serde_json::{Map, Value};
+    #[cfg(not(feature = "msix"))]
+    use winreg::transaction::Transaction;
     use winreg::{
         RegKey,
         enums::{
             HKEY_CURRENT_USER, KEY_QUERY_VALUE, KEY_SET_VALUE, REG_DWORD, REG_MULTI_SZ, REG_SZ,
         },
-        transaction::Transaction,
     };
 
     const NAMES: &[&str] = &[
         "IdentEnabled",
         "IdentUser",
         "IdentUsers",
+        "ServiceAliases",
         "IdentGatewayMode",
         "IdentTimeoutSeconds",
         "IdentLocalPort",
@@ -358,14 +365,13 @@ mod registry {
         "ClientCertThumbprint",
     ];
 
+    pub(super) const PATH: &str = r"Software\rustik";
+
     pub(super) fn load(
         base: &Path,
         json_path: impl FnOnce() -> Result<PathBuf>,
     ) -> Result<(Config, Editor)> {
-        const PATH: &str = r"Software\rustik";
-        load_at(PATH, base, || {
-            setup::load_or_prompt(PATH, base, &json_path()?)
-        })
+        load_at(PATH, base, || setup::load_or_prompt(base, &json_path()?))
     }
 
     fn read_at(path: &str) -> Result<Values> {
@@ -378,6 +384,7 @@ mod registry {
         from_key(&key).with_context(|| format!(r"Reading HKCU\{path}"))
     }
 
+    #[cfg(not(feature = "msix"))]
     pub(super) fn unconfigured(path: &str) -> Result<bool> {
         Ok(read_at(path)?.is_empty())
     }
@@ -435,7 +442,9 @@ mod registry {
                         Value::from(s.split('\0').collect::<Vec<_>>())
                     }
                 }
-                ("IdentUsers", REG_SZ) => serde_json::from_str(&decode(&raw.bytes)?)?,
+                ("IdentUsers" | "ServiceAliases", REG_SZ) => {
+                    serde_json::from_str(&decode(&raw.bytes)?)?
+                }
                 (_, REG_SZ)
                     if !matches!(
                         field,
@@ -458,95 +467,161 @@ mod registry {
         Ok(values)
     }
 
+    #[cfg(not(feature = "msix"))]
     pub(super) fn initialize(path: &str, values: &Values) -> Result<()> {
-        let parent = RegKey::predef(HKEY_CURRENT_USER);
-        let access = KEY_QUERY_VALUE | KEY_SET_VALUE;
-        let empty = Values::new();
-        // Prefer a single atomic creation. Some isolated hosts permit standard
-        // registry calls but do not support transacted registry operations.
-        let transaction = Transaction::new().and_then(|tx| {
-            let (key, _) = parent.create_subkey_transacted_with_flags(path, &tx, access)?;
-            Ok((tx, key))
-        });
-        match transaction {
-            Ok((tx, key)) => {
-                write_values(&key, &empty, values)?;
-                drop(key);
-                tx.commit()?;
-            }
-            Err(_) => {
-                let (key, _) = parent.create_subkey_with_flags(path, access)?;
-                write_values(&key, &empty, values)?;
-            }
-        }
-        ensure!(
-            read_at(path)? == *values,
-            r"Could not verify new registry profile in HKCU\{path}"
-        );
-        Ok(())
+        persist(path, &Values::new(), values, true)
     }
 
     pub(super) fn save(path: &str, before: &Values, after: &Values) -> Result<()> {
-        // Group dependent changes (e.g. PLAIN -> EXTERNAL) into a single commit.
-        let multiple = NAMES
-            .iter()
-            .filter(|&&n| before.get(n) != after.get(n))
-            .nth(1)
-            .is_some();
-        let transaction = multiple.then(Transaction::new).transpose()?;
-        let parent = RegKey::predef(HKEY_CURRENT_USER);
-        let access = KEY_QUERY_VALUE | KEY_SET_VALUE;
-        let key = match &transaction {
-            Some(tx) => parent.open_subkey_transacted_with_flags(path, tx, access)?,
-            None => parent.open_subkey_with_flags(path, access)?,
-        };
-        write_values(&key, before, after)?;
-        drop(key);
-        if let Some(tx) = transaction {
-            tx.commit()?;
-        }
-        ensure!(
-            read_at(path)? == *after,
-            "Could not confirm saved registry values. Restart before editing"
-        );
-        Ok(())
+        persist(path, before, after, false)
     }
 
-    fn write_values(key: &RegKey, before: &Values, after: &Values) -> Result<()> {
+    const ACCESS: u32 = KEY_QUERY_VALUE | KEY_SET_VALUE;
+
+    fn persist(path: &str, before: &Values, after: &Values, create: bool) -> Result<()> {
+        let parent = RegKey::predef(HKEY_CURRENT_USER);
         let changes: Vec<_> = NAMES
             .iter()
             .copied()
             .filter(|&n| before.get(n) != after.get(n))
             .collect();
+        // Use ordinary HKCU calls in the app silo. A transacted create can
+        // fail with ERROR_RM_NOT_ACTIVE (6801) before virtualization.
+        #[cfg(not(feature = "msix"))]
+        if changes.len() > 1 {
+            let mut opened = false;
+            let attempt = (|| -> Result<()> {
+                let tx = Transaction::new().context("CreateTransaction")?;
+                let key = if create {
+                    parent
+                        .create_subkey_transacted_with_flags(path, &tx, ACCESS)
+                        .context("RegCreateKeyTransactedW")?
+                        .0
+                } else {
+                    parent
+                        .open_subkey_transacted_with_flags(path, &tx, ACCESS)
+                        .context("RegOpenKeyTransactedW")?
+                };
+                opened = true;
+                check_before(&key, before)?;
+                for &name in &changes {
+                    write_value(&key, name, after.get(name))?;
+                }
+                drop(key);
+                tx.commit().context("CommitTransaction")
+            })();
+            match attempt {
+                Ok(()) => return verify(path, after),
+                Err(e)
+                    if (create && !opened)
+                        || e.downcast_ref::<std::io::Error>().is_some_and(|e| {
+                            e.raw_os_error()
+                                == Some(windows_sys::Win32::Foundation::ERROR_RM_NOT_ACTIVE as i32)
+                        }) =>
+                {
+                    // The transaction and its handles have been dropped. Do not
+                    // replay a commit that succeeded or overwrite another writer.
+                    if opened && read_at(path)? == *after {
+                        return Ok(());
+                    }
+                }
+                Err(e) => return Err(e),
+            }
+        }
+        let key = if create {
+            parent
+                .create_subkey_with_flags(path, ACCESS)
+                .context("RegCreateKeyExW (query and set values)")?
+                .0
+        } else {
+            parent
+                .open_subkey_with_flags(path, ACCESS)
+                .context("RegOpenKeyExW (query and set values)")?
+        };
+        write_values(&key, before, after, &changes)?;
+        drop(key);
+        verify(path, after)
+    }
+
+    fn verify(path: &str, after: &Values) -> Result<()> {
         ensure!(
-            from_key(key)? == *before,
+            read_at(path)? == *after,
+            r"Could not verify HKCU\{path}. Restart before editing"
+        );
+        Ok(())
+    }
+
+    fn check_before(key: &RegKey, before: &Values) -> Result<()> {
+        ensure!(
+            from_key(key).context("Checking existing registry values with RegEnumValueW")?
+                == *before,
             "Registry profile changed externally. Restart before editing"
         );
-        for name in changes {
-            match after.get(name) {
-                None => key.delete_value(name)?,
-                Some(Value::String(text)) => key.set_value(name, text)?,
-                Some(Value::Bool(flag)) => key.set_value(name, &u32::from(*flag))?,
-                Some(Value::Number(n)) => {
-                    key.set_value(name, &u32::try_from(n.as_u64().context("Expected DWORD")?)?)?
+        Ok(())
+    }
+
+    fn write_values(key: &RegKey, before: &Values, after: &Values, changes: &[&str]) -> Result<()> {
+        check_before(key, before)?;
+        for (index, &name) in changes.iter().enumerate() {
+            if let Err(error) = write_value(key, name, after.get(name)) {
+                // Ordinary registry APIs cannot commit a group. Only undo our
+                // completed writes if no other process has changed the profile.
+                if index != 0 {
+                    let mut partial = before.clone();
+                    for &completed in &changes[..index] {
+                        match after.get(completed) {
+                            Some(value) => {
+                                partial.insert(completed.into(), value.clone());
+                            }
+                            None => {
+                                partial.remove(completed);
+                            }
+                        }
+                    }
+                    check_before(key, &partial)?;
+                    for &completed in changes[..index].iter().rev() {
+                        write_value(key, completed, before.get(completed))
+                            .context("Could not restore registry profile after a failed edit")?;
+                    }
+                    check_before(key, before)?;
                 }
-                Some(Value::Array(list)) if name == "Join" => {
-                    let channels = list
-                        .iter()
-                        .map(|v| v.as_str().context("Expected channel"))
-                        .collect::<Result<Vec<_>>>()?;
-                    key.set_value(name, &channels)?;
-                }
-                Some(v @ Value::Object(_)) if name == "IdentUsers" => {
-                    key.set_value(name, &v.to_string())?
-                }
-                _ => anyhow::bail!("Unsupported registry value for {name}"),
+                return Err(error);
             }
         }
         Ok(())
     }
 
-    fn decode(bytes: &[u8]) -> Result<String> {
+    fn write_value(key: &RegKey, name: &str, value: Option<&Value>) -> Result<()> {
+        match value {
+            None => key.delete_value(name),
+            Some(Value::String(text)) => key.set_value(name, text),
+            Some(Value::Bool(flag)) => key.set_value(name, &u32::from(*flag)),
+            Some(Value::Number(n)) => {
+                key.set_value(name, &u32::try_from(n.as_u64().context("Expected DWORD")?)?)
+            }
+            Some(Value::Array(list)) if name == "Join" => {
+                let channels = list
+                    .iter()
+                    .map(|v| v.as_str().context("Expected channel"))
+                    .collect::<Result<Vec<_>>>()?;
+                key.set_value(name, &channels)
+            }
+            Some(v @ Value::Object(_)) if matches!(name, "IdentUsers" | "ServiceAliases") => {
+                key.set_value(name, &v.to_string())
+            }
+            _ => anyhow::bail!("Unsupported registry value for {name}"),
+        }
+        .with_context(|| {
+            let operation = if value.is_some() {
+                "RegSetValueExW"
+            } else {
+                "RegDeleteValueW"
+            };
+            format!("{operation} for {name}")
+        })
+    }
+
+    pub(super) fn decode(bytes: &[u8]) -> Result<String> {
         ensure!(bytes.len().is_multiple_of(2), "Malformed registry string");
         let units = bytes
             .as_chunks::<2>()
@@ -559,6 +634,7 @@ mod registry {
             .to_owned())
     }
 
+    #[cfg(not(feature = "msix"))]
     #[test]
     #[ignore = "creates and removes a disposable first-launch registry profile"]
     fn native_first_launch() -> Result<()> {
@@ -652,6 +728,37 @@ mod registry {
                 "Missing key did not use JSON"
             );
             ensure!(read()?.server == "fallback.test", "Empty key blocked setup");
+            {
+                let store = parent.open_subkey_with_flags(&path, ACCESS)?;
+                // Reject the second field after a successful first write.
+                let invalid = Values::from_iter([
+                    ("Server".into(), "example.org".into()),
+                    ("Port".into(), Value::Null),
+                ]);
+                ensure!(
+                    write_values(&store, &Values::new(), &invalid, &["Server", "Port"]).is_err()
+                        && from_key(&store)?.is_empty(),
+                    "Partial registry write remained"
+                );
+                #[cfg(feature = "msix")]
+                package_registry::test_store(&store, base)?;
+            }
+            let query = parent.open_subkey_with_flags(&path, KEY_QUERY_VALUE)?;
+            let profile = Values::from_iter([("Nick".into(), "PrivateNick".into())]);
+            let denied = write_values(&query, &Values::new(), &profile, &["Nick"])
+                .err()
+                .context("Query-only handle allowed a registry write")?;
+            let detail = format!("{denied:#}");
+            ensure!(
+                denied
+                    .downcast_ref::<std::io::Error>()
+                    .and_then(|e| e.raw_os_error())
+                    == Some(5)
+                    && detail.contains("RegSetValueExW")
+                    && detail.contains("Nick")
+                    && !detail.contains("PrivateNick"),
+                "Missing or unsafe registry diagnostic"
+            );
             key.set_value("IdentEnabled", &1u32)?;
             ensure!(read().is_err(), "An incomplete key must fail");
             key.set_value("IdentUser", &"test")?;
@@ -716,6 +823,7 @@ mod registry {
                 "Join #one,#二",
                 "IdentEnabled off",
                 r#"IdentUsers {"Libera.Chat":"foo"}"#,
+                r#"ServiceAliases {"Libera.Chat":{"cs":"ChannelService"}}"#,
                 "User tester",
                 "RealName Test User",
             ] {

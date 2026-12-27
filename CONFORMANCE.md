@@ -1,5 +1,9 @@
 # IRC client conformance report
 
+On 2026-12-26 the x86-64 and ARM64 Linux 0.1.15 releases each passed **90 of 90** [terminal audit checks](tests/conformance.py) in isolated QEMU guests running the same Debian Linux revision `7.4-1~exp1`. The guests reported `7.4-amd64` and `7.4-arm64` respectively. Both reported Landlock ABI 12 and passed the strict client and ident policy tests, CFI probe, first-run setup, terminal interaction, IPv4 and IPv6 ident, and SASL EXTERNAL using managed certificates over TLS 1.2 and 1.3.
+
+Separate checks covered ARM64 on Linux 7.0 with Landlock ABI 8 and x86-64 PKCS#11 authentication with SoftHSM using P-256 and P-384. These tests used loopback peers and simulated gateways. Four ident tests failed on the default WSL network and passed unchanged in a private network namespace as well as in both guests.
+
 On 2026-12-25 the [terminal audit](tests/conformance.py) passed **78 of 78** checks on both Windows x64 and Linux x64 under WSL. The previous report in commit `44bec13` recorded eight failures in 36 checks. All eight have regression coverage. This report separates the finite sets tested exhaustively from the behavior still requiring verification.
 
 ## Interpreting the specifications

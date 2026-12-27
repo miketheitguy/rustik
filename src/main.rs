@@ -1,3 +1,5 @@
+#[cfg(windows)]
+pub mod attachment;
 mod cert;
 mod chat;
 mod commands;
@@ -14,6 +16,7 @@ mod login;
 mod masks;
 mod replies;
 mod servers;
+mod services;
 mod session;
 mod style;
 mod theme;
@@ -41,6 +44,8 @@ use wire::validate;
 use {crossterm::event::EventStream, futures_util::StreamExt};
 
 fn main() -> Result<()> {
+    #[cfg(target_os = "linux")]
+    linux::drop_capabilities()?;
     let (options, editor) = config::load()?;
     ensure!(
         io::stdin().is_terminal() && io::stdout().is_terminal(),
@@ -176,6 +181,11 @@ async fn dispatch(
                 sessions.len() > 1 && sessions[*active].offline_now(),
                 "Disconnect this session first and keep one session open"
             );
+            #[cfg(windows)]
+            ensure!(
+                !sessions[*active].certificate_busy(),
+                "Wait for certificate setup to finish"
+            );
             sessions.remove(*active);
             *active = (*active).min(sessions.len() - 1);
         }
@@ -218,6 +228,8 @@ async fn run(session: Session, mut editor: config::Editor) -> Result<()> {
         tokio::select! {
             _ = tick.tick() => {
                 for session in &mut sessions {
+                    #[cfg(windows)]
+                    { dirty |= session.poll_certificate(&mut editor).await; }
                     dirty |= session.chat.expire_queries(std::time::Instant::now());
                     if let Err(error) = session.tick().await {
                         session.failed(error);
@@ -225,15 +237,15 @@ async fn run(session: Session, mut editor: config::Editor) -> Result<()> {
                     }
                 }
                 if dirty {
-                    let session = &sessions[active];
-                    term.draw(session)?;
+                    term.draw(&mut sessions[active])?;
                     dirty = false;
                 }
             }
             event = events.next() => {
                 let event = event.context("Terminal closed")??;
                 dirty = true;
-                let Some(line) = term.event(&mut sessions[active].chat, event) else { continue };
+                let Some(line) = term.event(&mut sessions[active], event) else { continue };
+                let line = zeroize::Zeroizing::new(line);
                 match dispatch(&mut sessions, &mut active, &line, &mut editor).await {
                     Ok(true) => return Ok(()),
                     Err(e) => sessions[active].chat.info(e.to_string()),

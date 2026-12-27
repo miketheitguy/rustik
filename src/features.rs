@@ -131,6 +131,19 @@ impl Features {
         a.chars().map(&fold).eq(b.chars().map(&fold))
     }
 
+    pub fn nick_sort_key(&self, nick: &str, symbols: &str) -> (usize, String) {
+        let rank = self
+            .prefix()
+            .1
+            .chars()
+            .position(|symbol| symbols.contains(symbol))
+            .unwrap_or(usize::MAX);
+        (
+            rank,
+            self.normalized(nick).chars().map(self.fold()).collect(),
+        )
+    }
+
     // Track the input positions reachable after each wildcard. No recursive backtracking.
     pub fn matches(&self, mask: &str, name: &str) -> bool {
         let fold = self.fold();

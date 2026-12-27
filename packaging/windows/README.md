@@ -32,9 +32,19 @@ The profile controls ident and authentication at runtime. The ident worker runs 
 
 The [manifest](AppxManifest.xml) sets the [UAP18 isolation attributes](https://learn.microsoft.com/en-us/windows/win32/secauthz/app-isolation-packaging-with-vs) to Isolated.App, appContainer and appSilo. Microsoft illustrates a legacy full-trust entry point for compatibility. MakeAppx required runFullTrust with that declaration. Rustik instead uses the [UAP10 AppContainer declaration](https://learn.microsoft.com/en-us/windows/msix/msix-container) for the base application. The [console alias](https://learn.microsoft.com/en-us/uwp/schemas/appxpackage/uapmanifestschema/element-uap5-appexecutionalias) inherits activation settings from the application. Each console launch gets its own process.
 
-[The Rust startup guard](../../src/isolation.rs) queries the process token for both [TokenIsAppContainer and TokenIsAppSilo](https://learn.microsoft.com/en-us/windows-hardware/drivers/ddi/ntifs/ne-ntifs-_token_information_class). A false value, an unsupported query or an unexpected result size stops startup before profile resolution. The single Win32 unsafe block is limited to that fixed-size query. Package data comes from Windows.Storage.ApplicationData.Current.LocalFolder. The isolated binary cannot serve as an unpackaged fallback.
+[The Rust startup guard](../../src/isolation.rs) queries the process token for both [TokenIsAppContainer and TokenIsAppSilo](https://learn.microsoft.com/en-us/windows-hardware/drivers/ddi/ntifs/ne-ntifs-_token_information_class). A false value, an unsupported query or an unexpected result size stops startup before profile resolution. A separate [registry wrapper](../../src/config/package_registry.rs) obtains an owned key handle for the private AppContainer profile when needed. Package data comes from Windows.Storage.ApplicationData.Current.LocalFolder. The isolated binary cannot serve as an unpackaged fallback.
 
 Avoid launching from folders containing secrets. Microsoft describes [working-directory access for UWP console aliases](https://learn.microsoft.com/en-us/windows/uwp/launch-resume/console-uwp#uwp-console-app-behavior). Verify effective permissions with the [Application Capability Profiler](https://learn.microsoft.com/en-us/windows/win32/secauthz/app-isolation-capability-profiler) on the target OS. The client ignores the working directory, home directory server list and `RUSTIK_CONFIG` for package data.
+
+## Attachment handling for future DCC receives
+
+The Windows-only [attachment module](../../src/attachment.rs) provides a save API. DCC transfers remain disabled. After explicit acceptance, a future receiver can create a `PendingDownload` with a single validated filename, stream into its writer on a blocking worker, verify completion and await `finish()`. Dropping an unfinished download attempts to remove its staged file.
+
+Rustik stages files under `LocalState\downloads` in MSIX or `%USERPROFILE%\.rustik\downloads` on desktop. After the writer closes, [Windows.Storage.DownloadsFolder](https://learn.microsoft.com/en-us/uwp/api/windows.storage.downloadsfolder) reserves a new file in the user's configured Downloads folder. A duplicate name fails. This requires no additional manifest capability or Downloads folder permission changes.
+
+With direct path access Rustik streams the content to the destination and submits it to [IAttachmentExecute::Save](https://learn.microsoft.com/en-us/windows/win32/api/shobjidl_core/nf-shobjidl_core-iattachmentexecute-save). When Windows grants only brokered access, Rustik submits the staged file with its original filename to Attachment Manager first. After successful review it uses the Windows storage broker to copy the file into the new reservation. Review failures never trigger a second attempt. Rustik requests deletion of the reservation on failure and reports cleanup errors.
+
+DCC offers supply no verifiable URL. Rustik omits the source and referrer to use the Windows Restricted Sites default. Windows controls scanning and Mark of the Web. The broker can set the final mark to Internet instead. Rustik does not require a specific zone, change SmartScreen settings or launch the attachment.
 
 ## Sign and verify on a test system
 
@@ -56,15 +66,27 @@ The package depends on the matching x64 or ARM64 Microsoft.VCLibs.140.00.UWPDesk
 
 ## Configure and use
 
-Run `rustik` in a terminal under the account that will use it. After verifying AppContainer and app-silo activation, Rustik checks `HKEY_CURRENT_USER\Software\rustik` first. An absent or empty key lets the client check for `LocalState\config.json`. If neither contains a profile, Rustik asks for a server, TLS port and nickname. Press Enter at all three prompts to use Libera.Chat, port 6697 and a random guest nickname. Type `/quit` to cancel before saving.
+Run `rustik` in a terminal under the account that will use it. After verifying AppContainer and app-silo activation, Rustik looks for `RustikProfile` in the private AppContainer registry. If that value is absent, Rustik checks for a legacy profile under `HKCU\Software\rustik`, then `LocalState\config.json`. Existing profiles stay in their original store. A malformed or unreadable primary profile stops startup so Rustik cannot silently switch identities. If no profile exists, Rustik asks for a server, TLS port and nickname. Press Enter at all three prompts to use Libera.Chat, port 6697 and a random guest nickname. Type `/quit` to cancel before saving.
 
-Rustik creates the key in the running user's registry view, writes `Server` and `Nick` as strings and `Port` as a DWORD, and reopens it to verify the saved values before connecting. Run `/config` to see the active source. If Windows denies creation and no registry values are present, you can explicitly choose a new UTF-8 JSON profile instead.
+New profiles use [GetAppContainerRegistryLocation](https://learn.microsoft.com/en-us/windows/win32/api/userenv/nf-userenv-getappcontainerregistrylocation). Rustik stores the complete profile as JSON in one `REG_SZ` value named `RustikProfile`, then reopens the key to verify it before connecting. If creation fails and the value is still absent, you can opt into a UTF-8 JSON file. Run `/config` to see the active source.
 
-Use [`/config`, `/set` and `/unset`](../../README.md#editing-settings-in-rustik) to inspect and edit the startup profile. Rustik requests query access at startup and adds value-setting access only when saving a registry change. Multi-value changes such as switching SASL mechanisms use a registry transaction. Windows enforces [AppContainer access checks](https://learn.microsoft.com/en-us/windows/win32/secauthz/appcontainer-isolation). An invalid or inaccessible existing profile stops startup. A denied edit reports an error and never switches to JSON.
+Use [`/config`, `/set` and `/unset`](../../README.md#editing-settings-in-rustik) to inspect and edit the startup profile. Rustik requests query access at startup and adds value-setting access only when saving a registry change. For older HKCU profiles, the isolated build uses ordinary registry calls. If a later write in a group fails, Rustik checks for competing edits before attempting to undo the completed writes. A process or system crash can still interrupt a multi-value edit. The AppContainer profile replaces its single registry value in one operation. Windows enforces [AppContainer access checks](https://learn.microsoft.com/en-us/windows/win32/secauthz/appcontainer-isolation). An invalid or inaccessible existing profile stops startup. A denied edit reports an error and never switches to JSON.
 
-Both builds use the same logical key. [Windows can redirect packaged HKCU writes](https://learn.microsoft.com/en-us/windows/msix/desktop/desktop-to-uwp-behind-the-scenes#registry) to a private per-user location. Verify the packaged view with `/config Nick` after restarting the alias. Changes might not appear in desktop Registry Editor.
+The unpackaged Windows client uses `HKCU\Software\rustik` by default. [Windows merges virtualized and regular HKCU for reads](https://learn.microsoft.com/en-us/windows/msix/desktop/flexible-virtualization), so one lookup covers both views of this legacy key. The separate `RustikProfile` value is read through the AppContainer handle. Rustik never combines fields from multiple profiles.
 
-To prepare a JSON profile before first launch, leave the registry key absent or empty, copy the template once and edit the server and nickname. JSON edits stay in the file.
+### Diagnosing a registry denial
+
+If setup reports a denial, record the operation and Windows error code shown before the JSON prompt. Version 0.1.3.0 could combine two errors in a single message. Error 6801 on `RegCreateKeyTransactedW` means the transaction resource manager is inactive. The ordinary `RegCreateKeyExW` retry can fail independently. Starting in 0.1.4.0, the isolated build skips the transacted call entirely.
+
+| Operation | What to check |
+| --- | --- |
+| Create the private profile | Rustik sets a value on the existing AppContainer key. It does not require subkey creation under `HKCU\Software`. |
+| Open or update the profile | Rustik needs `KEY_QUERY_VALUE` to read and verify values and `KEY_SET_VALUE` to write or remove them. |
+| GetAppContainerRegistryLocation | Check the private registry error and whether the process was launched through the installed alias. |
+
+Use [Process Monitor](https://learn.microsoft.com/en-us/sysinternals/downloads/procmon) on the affected device. Filter by process name `rustik.exe` and registry path containing `RustikProfile` or `\Software\rustik`. Compare the last failed operation and requested access with any subsequent successful retry. Avoid sharing traces containing profile data. [AppContainer access checks](https://learn.microsoft.com/en-us/windows/win32/secauthz/implementing-an-appcontainer) apply to the package as well as the signed-in user. Do not grant packages write access to all of `HKCU\Software`.
+
+To prepare a JSON profile before first launch, leave both registry profiles unconfigured, copy the template once and edit the server and nickname. JSON edits stay in the file.
 
 ```powershell
 $family = (Get-AppxPackage -Name Rustik.Client).PackageFamilyName

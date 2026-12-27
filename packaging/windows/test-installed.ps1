@@ -29,7 +29,7 @@ try {
         throw 'Timed out waiting for the alias to check configuration.'
     }
     $message = $output.GetAwaiter().GetResult()
-    $setup = $message.Contains('First launch requires an interactive UTF-8 terminal to set up HKCU\Software\rustik')
+    $setup = $message.Contains('First launch requires an interactive UTF-8 terminal to set up AppContainer registry (RustikProfile)')
     $loaded = $message.Contains('Run rustik in an interactive UTF-8 terminal')
     if ($process.ExitCode -eq 0 -or !($setup -or $loaded) -or ($setup -and $hadJson)) {
         throw "Activation or isolation check failed. $message"

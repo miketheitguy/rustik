@@ -4,7 +4,7 @@ A Windows-first IRC client written in Rust with a Ratatui interface. Runs in Win
 
 ## Isolated Windows preview
 
-The [Windows MSIX bundle](packaging/windows/README.md) includes native x64 and ARM64 builds with ident and Windows certificate-store support. It uses Win32 app isolation and the `rustik.exe` console alias. It requires Windows 11 24H2 with app silo support and a trusted package signature. The packaged client reads `HKCU\Software\rustik` first and falls back to `LocalState\config.json` when the key is absent or empty. If both are missing, it starts interactive registry setup. Server lists and themes stay in LocalState. The following setup instructions cover the ordinary unpackaged builds.
+The [Windows MSIX bundle](packaging/windows/README.md) includes native x64 and ARM64 builds with ident and Windows certificate-store support. It uses Win32 app isolation and the `rustik.exe` console alias. It requires Windows 11 24H2 with app silo support and a trusted package signature. The packaged client uses the private AppContainer registry by default. If `RustikProfile` is absent, it checks for an existing `HKCU\Software\rustik` profile, then `LocalState\config.json`, before offering first-launch setup. Server lists and themes stay in LocalState. The following setup instructions cover the ordinary unpackaged builds.
 
 ## Start chatting
 
@@ -32,9 +32,9 @@ The Linux release script enables LLVM Control-Flow Integrity (CFI) by default on
 
 Configure one profile, then launch `target\release\rustik.exe` on Windows or `target/linux/<target-triple>/release/rustik` on Linux. The Linux script prints the exact path. Rustik takes no command-line arguments.
 
-- **Windows desktop and MSIX** use `HKCU\Software\rustik` by default. With no saved profile, Rustik asks for a server, TLS port and nickname. Press Enter three times to accept Libera.Chat, port 6697 and a random guest nickname. Rustik creates the key, saves your answers and reads them back before connecting. Run `/config` to check the source. Setup is per Windows user on each device.
-- If the registry key is absent or empty, an existing UTF-8 JSON profile takes precedence over setup. Desktop builds check `%APPDATA%\rustik\config.json` and MSIX builds check `%LOCALAPPDATA%\Packages\<PackageFamilyName>\LocalState\config.json`. The unpackaged `RUSTIK_CONFIG` override still selects an explicit file. Restart Rustik after editing a profile externally.
-- **Linux** reads `$XDG_CONFIG_HOME/rustik/config.json` or `~/.config/rustik/config.json` by default.
+- **Unpackaged Windows** uses `HKCU\Software\rustik` by default. **MSIX** uses the AppContainer registry. With no saved profile, Rustik asks for a server, TLS port and nickname. Press Enter three times to accept Libera.Chat, port 6697 and a random guest nickname. Rustik saves your answers and reads them back before connecting. Run `/config` to check the source. Setup is per Windows user on each device.
+- If no registry profile exists, an existing UTF-8 JSON profile takes precedence over setup. Desktop builds check `%APPDATA%\rustik\config.json` and MSIX builds check `%LOCALAPPDATA%\Packages\<PackageFamilyName>\LocalState\config.json`. The unpackaged `RUSTIK_CONFIG` override still selects an explicit file. Restart Rustik after editing a profile externally.
+- **Linux** reads `$XDG_CONFIG_HOME/rustik/config.json` or `~/.config/rustik/config.json` by default. If the default file is missing, Rustik asks for a TLS server, port and nickname. Press Enter for Libera.Chat on 6697 with a random guest nickname or type `/quit` to cancel. Setup writes a private UTF-8 profile before connecting. An explicit `RUSTIK_CONFIG` must point to an existing profile.
 - **Unpackaged builds** accept an explicit absolute JSON path through the `RUSTIK_CONFIG` environment variable. This takes precedence over all other locations. Rustik reads one profile and stops if it is invalid.
 
 For JSON, copy [config.example.json](config.example.json) to the desired location and replace the example server and nickname. Use UTF-8. For Libera.Chat, a minimal profile is `{"Server":"irc.libera.chat","Nick":"YourNick"}`. Choose your own nickname.
@@ -87,7 +87,7 @@ Names can contain 1–48 letters, numbers, underscores or hyphens. Windows devic
 
 ## Settings
 
-The table gives the JSON property names and corresponding registry value types. Use JSON strings for REG_SZ except for the IdentUsers object. Use an array for REG_MULTI_SZ, numbers for ports and timeouts, and booleans for switches. On Windows desktop, registry certificate paths must be absolute. In MSIX, all certificate file paths must be relative to LocalState, including those in the registry. Relative paths in ordinary JSON profiles resolve from the file's directory.
+The table gives the JSON property names and corresponding registry value types. Use JSON strings for REG_SZ except for the IdentUsers and ServiceAliases objects. Use an array for REG_MULTI_SZ, numbers for ports and timeouts, and booleans for switches. On Windows desktop, registry certificate paths must be absolute. In MSIX, all certificate file paths must be relative to LocalState, including those in the registry. Relative paths in ordinary JSON profiles resolve from the file's directory.
 
 | Name | Registry type | Meaning |
 | --- | --- | --- |
@@ -96,6 +96,7 @@ The table gives the JSON property names and corresponding registry value types. 
 | Port | REG_DWORD | TLS port, default 6697 |
 | IdentEnabled | REG_DWORD | Enable [temporary ident replies](docs/identd.md) during registration, default 0 |
 | IdentUser, IdentUsers | REG_SZ | Explicit alias and optional JSON object of network or URL overrides |
+| ServiceAliases | REG_SZ | JSON object of [service shortcuts](#network-services) by directory name or server URL |
 | IdentGatewayMode | REG_SZ | Direct (default) or Auto for temporary router leases |
 | IdentLocalPort, IdentTimeoutSeconds | REG_DWORD | Defaults to TCP 113 and 30 seconds. Auto requires TCP 113 on both ends for IPv4 and IPv6 |
 | User, RealName | REG_SZ | Registration fields, both default to rustik |
@@ -114,17 +115,23 @@ The configured profile requires verified TLS, prefers TLS 1.3 and accepts TLS 1.
 
 ## Certificate commands
 
-The IRC client manages certificates directly. Commands work offline and edit the startup profile. Existing IRC sessions keep their current credentials until Rustik restarts.
+After a TLS login, Rustik offers `/cert setup` once if the server explicitly advertises EXTERNAL in its [SASL mechanism list](https://ircv3.net/specs/extensions/sasl-3.2) and the connection is not already using EXTERNAL. The hint appears in the footer and F2 status. You can also run setup offline or when the server advertises only `sasl`.
+
+1. Run `/cert setup` and choose a method. Run its command ending in `CREATE` to confirm. You can keep chatting while Windows checks providers or asks for consent.
+2. Copy the public SHA-512 fingerprint shown after creation. While identified, check `/msg NickServ HELP CERT`. On networks that accept an explicit fingerprint, use `/msg NickServ CERT ADD <fingerprint>`. Rustik sends nothing automatically.
+3. After NickServ confirms registration, run `/cert use` in the same session. This replaces the saved SASL settings, including any PLAIN account, with EXTERNAL. Restart Rustik and check F2. Existing connections keep their current credentials.
 
 | Command | Result |
 | --- | --- |
+| `/cert setup`, `/cert later` | Show available methods or dismiss the hint for this connection |
+| `/cert use` | Select the newly created certificate for the matching startup TLS host and port |
 | `/cert providers`, `/cert list` | Show configured providers and the numbered startup catalogue |
 | `/cert show [id]` | Display protection information and the SHA-256 and SHA-512 fingerprints. Omit the ID for the saved selection. |
 | `/cert export [id]` | Prompt twice for a password and display an encrypted PKCS#8 key and its public leaf certificate locally. Omit the ID for the saved selection. |
 | `/cert create software CREATE` | Windows only. Create a signing identity in the current user’s Personal store. |
 | `/cert create`, then `/cert create Libera CREATE` | Linux only. Generate a one-year self-signed P-256 client certificate and unencrypted PEM key under a new name |
 | `/cert select 1` | Save the identity and enable SASL EXTERNAL. Linux also accepts a unique name such as `/cert select Libera`. |
-| `/cert fingerprint` | Display the saved selection’s SHA-512 fingerprint |
+| `/cert fingerprint [id]` | Display the SHA-512 fingerprint of the specified certificate or the saved selection |
 | `/cert clear` | Disable EXTERNAL and leave the certificate and key intact |
 
 Numbers are local to the catalogue. Use the displayed fingerprint to verify an identity before selecting it. On Linux the client creates a private `certificates/<name>/` folder next to the JSON profile with `certificate.pem` and `private-key.pem`. Creation never replaces files or changes your account. Keep backups of the key private.
@@ -176,7 +183,15 @@ Rustik creates one-year self-signed client certificates directly in `CurrentUser
 
 Software and VBS also accept `ML-DSA-44`, `ML-DSA-65` and `ML-DSA-87` on compatible Windows builds. ML-DSA client authentication requires TLS 1.3 and a server offering the corresponding signature scheme. Hybrid ML-KEM key exchange alone does not establish that support. Every TLS client signature goes to the certificate’s KSP. SASL EXTERNAL then uses the identity authenticated by TLS.
 
+On Windows, `/cert setup` checks [Windows Hello availability for the current user](https://learn.microsoft.com/en-us/uwp/api/windows.security.credentials.keycredentialmanager.issupportedasync) and tests an unfinalized RSA signing key with the Passport KSP. It recommends Hello first, then required VBS isolation, then the Software KSP. The VBS check uses the [provider’s isolation flag](https://learn.microsoft.com/en-us/windows/win32/seccng/key-storage-property-identifiers) and an unfinalized P-256 key requesting isolation. These checks save no keys. Enrollment can still fail due to device policy or consent. If it fails, choose another method explicitly. TPM remains available via `/cert create tpm CREATE`.
+
 Windows Hello needs compatible enrollment and policy. TPM keys require a provisioned TPM. Windows may request user authorization. Rustik checks the stored key’s provider and export policy and requires positive evidence of isolation for `vbs`. Use `/cert show 1` to inspect the actual provider, algorithm, protection and export permissions. Missing information is reported as unknown. Provider type alone cannot attest to a particular Hello key’s hardware backing.
+
+If an earlier version returned `0x80090027` or `NCryptCreatePersistedKey` returned `0x80090010` while creating a Hello key, update to 0.1.9 or later and retry `/cert create hello CREATE`. Rustik scopes each Passport key name to your Windows account and, in the isolated package, the app’s security identifier. Neither identifier is added to the certificate subject.
+
+Rustik 0.1.12 builds a 365-day client certificate, asks the selected KSP to sign it with `NCryptSignHash` and verifies the signature before adding it to `CurrentUser\My`. Rustik reopens the stored key and checks its identity, public key and protection settings. The certificate permits digital signatures and client authentication. Rustik leaves trusted roots unchanged.
+
+For Hello, Rustik reopens the finalized key before signing. If the TPM rejects the RSA PKCS#1 signature with `0x80280082`, Rustik rebuilds the certificate for RSA-PSS and retries once with the same non-exportable key. Windows may prompt again. If either user consent is denied or the retry fails, enrollment stops. The error identifies the failing Windows operation.
 
 Register the public certificate fingerprint with your IRC network according to its instructions. To select it in the registry, set `Sasl` to `EXTERNAL` and `ClientCertThumbprint` to a fingerprint from `/cert show`. The JSON equivalent is below. Replace the placeholder with the actual value.
 
@@ -216,24 +231,51 @@ The first directory lookup copies [servers.json](servers.json) to `~/.rustik/ser
 
 ## Terminal controls
 
+Use the wheel over chat or the nicklist to scroll that pane by three rows. Drag with the left button or swipe to move the text with your finger. The gesture stays in the pane where it began. Click or tap **Older** and **Newer** above the input line to move eight rows at a time in chat. These buttons appear at 34 columns or wider. Scrolling back keeps your place as messages arrive. Return to the bottom to follow live chat.
+
+In **Windows Terminal**, hold [Shift while dragging](https://learn.microsoft.com/en-us/windows/terminal/selection) to highlight text during live chat. For a stable view, press **F3**, then drag normally. Copy with **Ctrl+Shift+C**. Press **F3** or **Esc** to resume scrolling and see new messages. Rustik continues to receive messages and answer PINGs while the view is paused.
+
+Use **Ctrl+Shift+V** to paste at the draft cursor. Windows Terminal handles the [clipboard shortcuts](https://learn.microsoft.com/en-us/windows/terminal/customize-settings/actions). Bracketed pastes turn line breaks and tabs into spaces so you can review the draft before pressing Enter. A draft can contain up to 8192 UTF-8 bytes. Export passwords must remain on one line.
+
+Touch depends on the terminal forwarding gestures as pointer events. [Windows Terminal handles finger swipes internally](https://github.com/microsoft/terminal/issues/19039). On a Surface, enable the [Windows virtual touchpad](https://support.microsoft.com/en-us/windows/hardware/input-devices/enable-and-disable-the-virtual-touchpad-in-windows) under **Settings → Personalization → Taskbar → System tray icons**. Open it from the taskbar and use the pointer to click **Older** or **Newer** or to drag the text.
+
+Joined channels show a live nicklist on the left. Rustik sorts by each user's highest rank in the server's PREFIX order, then by nickname using the network's case mapping. Operators and voiced users appear above regular members. Your own nickname is highlighted. In terminals narrower than 24 columns, the list gives way to chat.
+
+Rustik follows the [Modern IRC CTCP specification](https://modern.ircdocs.horse/ctcp.html) and handles the empty actions and omitted closing delimiters described in [draft-oakley-irc-ctcp-02](https://datatracker.ietf.org/doc/html/draft-oakley-irc-ctcp-02). It sends a closing delimiter on every frame. `PING` echoes its payload exactly, `VERSION` returns the Rustik version, `TIME` returns UTC, and `CLIENTINFO` lists the supported commands. `ACTION` is displayed as an emote.
+
+Incoming `FINGER` and `USERINFO` requests both receive the fixed text `Private`. These reply payloads include no real name, account, host, client version or idle time.
+
+Automatic replies go privately to the sender, including for queries in joined channels. Rustik limits these replies to six per connection in ten seconds. Ignored senders, self echoes, notices and unknown commands receive no automatic reply. DCC requests never open connections or transfer files. The server's own IRC PING and PONG are independent of CTCP.
+
+The pinned topic wraps to as many as three lines above chat. An ellipsis indicates a longer topic. The active tab shows the channel modes. Automatic topic, channel metadata, membership list and keepalive replies update the interface without adding chat rows or unread counts. Explicit `/names #lobby` and `/ping token` requests still show replies.
+
 | Input | Action |
 | --- | --- |
 | F2 or `/status` | Show the selected server’s live status. Esc or F2 returns to chat |
 | Tab / Shift+Tab | Switch conversations, keeping each draft |
+| Wheel or vertical drag | Scroll chat, the nicklist, F2 status or local certificate output |
+| Older / Newer | Move eight rows through chat |
+| Up / Down | Scroll the channel nicklist without moving chat history |
 | Page Up / Page Down | Move through the last 1,000 entries in this conversation |
 | Left / Right, Home / End | Move the cursor |
 | Ctrl+U / Ctrl+L | Clear the draft / redraw the screen |
-| Ctrl+C or `/quit bye` | Send QUIT and restore the terminal |
+| F3 | Pause for terminal selection. F3 or Esc resumes |
+| Ctrl+Q or `/quit bye` | Send QUIT and restore the terminal. Ctrl+C also quits on Linux |
 | `/go 0`, `/go #lobby` | Select the server log or a named conversation |
 | `/join #lobby`, `/part` | Join a channel or leave the current one |
 | `/query Ada`, `/msg Ada hello` | Open a conversation or send a direct message |
 | `/me waves`, `/rgb 59e4bf hello` | Send an action or an IRC hex-color message |
+| `/ctcp Ada PING` | Measure round-trip time to Ada. Add a custom token after PING if desired. |
+| `/ctcp Ada VERSION`, `/ctcp Ada TIME`, `/ctcp Ada CLIENTINFO` | Ask for client software, the time, or supported CTCP commands |
+| `/ctcp Ada FINGER`, `/ctcp Ada USERINFO` | Ask for user information. Rustik answers both with `Private`. |
+| `/ctcp #lab ACTION waves`, `/ctcpreply Ada PING hello` | Send an action to a specific target or a private CTCP reply |
 | `/find A*`, `/features` | Search current nicknames or inspect server features |
 | `/ignore Ada`, `/ignore *!*@*.example.org` | Hide matching messages, notices, tag messages and invitations |
 | `/ignore`, `/unignore Ada` | List masks or remove a mask |
 | `/clear`, `/clear -all` | Clear current or all conversation logs and unread counts |
 | `/alias hi /msg $1 Hello $2`, `/hi Ada 🌍` | Define and run a shortcut |
 | `/alias`, `/alias hi`, `/unalias hi` | List, inspect or remove aliases |
+| `/services`, `/ns HELP CERT` | List the current service targets or ask NickServ about certificates |
 | `/op Ada Bob`, `/deop #lobby Ada` | Grant or remove channel operator status |
 | `/voice Ada`, `/devoice Ada` | Grant or remove voice |
 | `/ban`, `/ban Ada`, `/unban *!*@host` | Request the ban list, set a ban or remove a ban |
@@ -252,11 +294,29 @@ The first directory lookup copies [servers.json](servers.json) to `~/.rustik/ser
 
 The **status window** shows the connection state, network, endpoint, transport and TLS key exchange, nickname, SASL mechanism and result, and current account. Server software, user and channel counts, capabilities and the message of the day (MOTD) appear as the server reports them. SASL success describes the login exchange. The account field updates separately when you log out.
 
+Direct messages and notices from SaslServ go to the server log (`/go 0`) without opening a query. F2 also shows the latest 16 SaslServ messages for this connection. The SASL result comes from the protocol exchange independently of that text.
+
 Use ↑/↓, Page Up/Page Down and Home/End to scroll. F2 preserves your current draft. The window uses the selected connection’s cached replies, so opening it sends nothing to the server. Use `/motd` in chat to request an update or `/go 0` to review the server log. Each connection retains up to 256 MOTD lines or 64 KiB until refreshed or disconnected.
+
+**PONGs sent** counts successful writes in response to server PINGs. After a disconnect, F2 retains that count and the reason until the next connection attempt. Rustik also displays failures above chat and records them in the server log and the active conversation. When the server sends no explanation, Rustik reports the observed closure, timeout or transport error.
 
 Aliases and ignores last for the current session across reconnects. Alias templates accept `$1` through `$9`, `$*` for all arguments and `$` for a dollar sign. Without placeholders the arguments are appended. Moderation shortcuts accept an optional leading channel and multiple targets. A bare nickname in a ban becomes `nick!*@*`. Use `/raw CONNECT` for the IRC operator command.
 
 Type a message and press Enter. Start with `//` to send a literal slash. Standard commands such as `/whois Ada`, `/mode #lobby +o Ada` and `/topic #lobby Summer meetup` work directly. Use `/raw COMMAND arguments` for explicit IRC syntax. Queries such as `/whois Ada`, `/whowas Ada` and `/list` stream replies to the requesting conversation. WHOIS times out after 30 seconds. Use `/go 0` for unassociated replies and server extensions. Times are UTC.
+
+## Network services
+
+Use `/services` to check the destinations for the current connection. On Libera.Chat, `/ns HELP CERT` and `/nickserv HELP CERT` both send `PRIVMSG NickServ :HELP CERT`. Invoking a shortcut without arguments sends `HELP`. Other pairs are `/cs` and `/chanserv`, `/ms` and `/memoserv`, `/os` and `/operserv`, `/hs` and `/hostserv`, and `/bs` and `/botserv`. Service availability depends on the network. Use `/raw NS HELP` to test a server’s own NS command.
+
+To customize the targets, inspect the saved mappings with `/config ServiceAliases` first. The following command replaces the complete map. Restart Rustik to apply it.
+
+```text
+/set ServiceAliases {"ExampleNet":{"ns":"Accounts","os":null},"ircs://irc.example.org:6697":{"cs":"Channels@services.example.org"}}
+```
+
+Each mapping applies to both spellings of a shortcut. Use one nickname or a network-supported `nick@server` target. A JSON `null` disables the pair. A URL rule takes precedence over a network rule for the same service. Names come from the local server list. Direct URLs and startup profiles inherit network rules only when the endpoint uniquely matches a directory entry. `/unset ServiceAliases` restores the defaults on restart.
+
+Prefer SASL for automatic authentication. Rustik never sends a NickServ password automatically. It masks recognized credential commands such as IDENTIFY, REGISTER, REGAIN and SET PASSWORD in the input line, local history and echoed messages to service targets. It refuses those requests on plaintext connections or with multiple recipients. Service commands must fit in one IRC line. Unrecognized service-specific syntax, arbitrary server replies and terminal capture can still expose sensitive data. Never put a password in an alias.
 
 ## Encoding and compatibility
 

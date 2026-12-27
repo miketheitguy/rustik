@@ -6,7 +6,7 @@
          xmlns:uap18="http://schemas.microsoft.com/appx/manifest/uap/windows10/18"
          IgnorableNamespaces="uap uap5 uap10 uap18">
   <Identity Name="Rustik.Client" Publisher="CN=Rustik Development"
-            Version="0.1.2.0" ProcessorArchitecture="x64" />
+            Version="0.1.16.0" ProcessorArchitecture="x64" />
   <Properties>
     <DisplayName>rustik</DisplayName>
     <PublisherDisplayName>Rustik Development</PublisherDisplayName>

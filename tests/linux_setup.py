@@ -1,0 +1,54 @@
+"""Check Linux first launch and the confined client in a disposable profile."""
+import json
+import os
+from pathlib import Path
+import pty
+import subprocess
+import sys
+import tempfile
+import termios
+
+from terminal import expect_screen, type_line
+
+
+def run(binary, home):
+    config = home / "config/rustik/config.json"
+    env = dict(HOME=str(home), XDG_CONFIG_HOME=str(home / "config"),
+               TERM="xterm-256color", LANG="C.UTF-8", PATH=os.defpath)
+    master, slave = pty.openpty()
+    try:
+        termios.tcsetwinsize(slave, (24, 100))
+        with subprocess.Popen([binary], stdin=slave, stdout=slave, stderr=slave, env=env) as proc:
+            try:
+                expect_screen(master, b"irc.libera.chat")
+                type_line(master, "127.0.0.1")
+                expect_screen(master, b"TLS port")
+                type_line(master, "1")
+                expect_screen(master, b"Nickname")
+                type_line(master, "Étoile")
+                expect_screen(master, b"offline")
+                assert config.stat().st_mode & 0o777 == 0o600
+                assert config.parent.stat().st_mode & 0o777 == 0o700
+                assert json.loads(config.read_text()) == dict(Server="127.0.0.1", Port=1, Nick="Étoile")
+                status = Path(f"/proc/{proc.pid}/status").read_text()
+                fields = dict(row.split(":", 1) for row in status.splitlines() if ":" in row)
+                for name in ("CapEff", "CapInh", "CapPrm", "CapAmb"):
+                    assert int(fields[name], 16) == 0, name
+                assert int(fields["NoNewPrivs"]) == 1 and int(fields["Seccomp"]) == 2
+                type_line(master, "/set RealName 東京")
+                expect_screen(master, b"restart")
+                assert json.loads(config.read_text())["RealName"] == "東京"
+                type_line(master, "/quit")
+                assert proc.wait(timeout=5) == 0
+            finally:
+                if proc.poll() is None:
+                    proc.kill()
+    finally:
+        os.close(master)
+        os.close(slave)
+
+
+if __name__ == "__main__":
+    with tempfile.TemporaryDirectory() as folder:
+        run(sys.argv[1], Path(folder))
+    print("PASS Linux UTF-8 setup, private profile, confined editing and capability sets")

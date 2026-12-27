@@ -1,7 +1,7 @@
 [package]
 name = "rustik"
 default-run = "rustik"
-version = "0.1.2"
+version = "0.1.16"
 edition = "2024"
 description = "A Windows and Linux IRC client for truecolor terminals"
 publish = false
@@ -26,9 +26,10 @@ panic = "unwind"
 
 [features]
 hardened = []
-msix = ["dep:windows"]
+msix = ["windows/Storage_Search", "windows/Win32_Security_Isolation", "windows/Win32_System_Registry"]
 
 [dependencies]
+time = "0.3"
 aws-lc-rs = { version = "1", default-features = false }
 anyhow = "1"
 base64 = "0.22"
@@ -53,9 +54,12 @@ pkcs8 = { version = "0.10.2", features = ["pkcs5"] }
 [target.'cfg(windows)'.dependencies]
 yasna = { version = "0.6", features = ["std"] }
 pkcs8 = { version = "0.10.2", features = ["encryption", "std"] }
-windows-sys = { version = "0.101", features = ["Win32_Foundation", "Win32_Security_Cryptography"] }
+windows-sys = { version = "0.101", features = ["Win32_Foundation", "Win32_Security_Authorization"] }
 ipconfig = "0.3.5"
-windows = { version = "0.62.2", optional = true, features = ["Storage_Search", "Win32_Security", "Win32_Foundation"] }
+windows = { version = "0.62.2", features = [
+    "Win32_Security_Cryptography", "Win32_Foundation", "Security_Credentials", "Win32_System_WinRT",
+    "Win32_System_Com", "Win32_UI_Shell", "Win32_Storage_FileSystem", "Storage_Streams",
+] }
 crossterm_winapi = "0.9"
 rustls-cng = "0.8"
 winreg = { version = "0.56", features = ["transactions"] }
@@ -66,7 +70,6 @@ futures-util = "0.3"
 
 [target.'cfg(target_os = "linux")'.dependencies]
 rcgen = { version = "0.14.12", default-features = false, features = ["aws_lc_rs", "pem", "zeroize"] }
-time = "0.3"
 cryptoki = "0.12.1"
 webpki = { package = "rustls-webpki", version = "0.103", features = ["aws-lc-rs"] }
 landlock = "0.4.8"

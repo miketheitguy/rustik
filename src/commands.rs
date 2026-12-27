@@ -3,27 +3,115 @@ mod moderation;
 
 use crate::{
     chat::Chat,
+    services,
     wire::{Message, chat_lines, validate},
 };
 use anyhow::{Context, Result, ensure};
 
-const HELP: &str = "Join with /join #room   ·   Chat with /msg nick text or /query nick
-/me action   /rgb RRGGBB text   /notice target text   /part [#room] [reason]   /quit [reason]
-/topic [#room] [text]   /mode #room +o nick   /kick #room nick [reason]
-/whois nick   /names   /list   /away [reason]   /nick newname
-/go name or number   /close   /find mask   /features   /raw COMMAND args   //literal slash
-/connections   /switch number   /dropserver (offline)
-/status or F2   server details, SASL and MOTD   Esc returns to chat
-/connect [network | URL | host [port]]   /disconnect [reason]   /reconnect   /clear [-all]
-/theme [name | path | reload | validate name | export name [copy]]
-/config [setting]   /set setting value   /unset setting   (saved profile)
-/cert   certificate commands for this platform
-/servers [filter]   /servers show name   /servers add name URL   /servers remove name
-/ignore [nick or mask]   /unignore mask   /alias [name /command $1 $*]   /unalias name
-/op /deop /voice /devoice [#room] nick...   /ban /unban [#room] [nick or mask...]
-/except /unexcept /invex /uninvex [#room] [masks...]   /masks   /creator [!room]
-Use /raw HELP for server help or /raw CONNECT for the operator command.
-Tab switches buffers   Shift+Tab goes back   PgUp/PgDn scroll   Ctrl+C quits";
+// Keep each example on its own scrollback row, even with a 24-cell message area.
+const HELP: &str = "\x02Connections\x02
+/connect
+/connect network
+/connect URL
+/connect host [port]
+/disconnect [reason]
+/reconnect
+/connections
+/switch number
+/dropserver  (offline)
+/status  (SASL and MOTD)
+/features
+/quit [reason]
+\x02Server list\x02
+/servers [filter]
+/servers show name
+/servers add name URL
+/servers remove name
+\x02People and channels\x02
+/names
+/list
+/whois nick
+/away [reason]
+/nick newname
+\x02Buffers\x02
+/go name
+/go number
+/close
+/find mask
+/clear [-all]
+\x02Ignores and aliases\x02
+/ignore [nick or mask]
+/unignore mask
+/alias [name]
+/alias name /cmd $1 $*
+/unalias name
+\x02Network services\x02
+/services
+/ns HELP   /nickserv
+/cs HELP   /chanserv
+/ms HELP   /memoserv
+/os HELP   /operserv
+/hs HELP   /hostserv
+/bs HELP   /botserv
+\x02Channel moderation\x02
+/mode #room +o nick
+/kick #room nick [why]
+/op [#room] nick...
+/deop [#room] nick...
+/voice [#room] nick...
+/devoice [#room] nick...
+/ban [#room] [mask...]
+/unban [#room] mask...
+/except [#room] [masks]
+/unexcept [#room] masks
+/invex [#room] [masks]
+/uninvex [#room] masks
+/masks [#room]
+/creator [!room]
+\x02Saved profile\x02
+/config [setting]
+/set setting value
+/unset setting
+/cert  (certificates)
+/cert setup
+/cert later
+/cert use
+\x02Themes\x02
+/theme [name]
+/theme path
+/theme reload
+/theme validate name
+/theme export name [new]
+\x02Server commands\x02
+/help topic
+/raw HELP
+/raw CONNECT  (operator)
+/raw COMMAND args
+\x02Chat\x02
+/join #room
+/part [#room] [reason]
+/topic [#room] [text]
+/msg nick text
+/query nick
+/me action
+/ctcp nick command
+/ctcpreply nick command
+/rgb RRGGBB text
+/notice target text
+//literal slash
+\x02Controls\x02
+Wheel/drag Scroll pane
+Tab        Next buffer
+Shift+Tab  Prev buffer
+↑/↓        Scroll nicks
+F2         Server status
+F3         Select text
+Shift+drag Highlight
+Ctrl+Shift+C Copy
+Ctrl+Shift+V Paste
+Esc        Leave status
+Ctrl+Q     Quit
+PgUp/PgDn  More commands";
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum Action {
@@ -62,12 +150,60 @@ fn trailing(cmd: &str, args: &str, middle: usize) -> String {
 }
 
 impl Chat {
+    // Inspect the expanded command for aliases but never render the expansion.
+    // Raw input, direct messages and text in an open query follow the same
+    // service rules as /ns and the other shortcuts.
+    pub(crate) fn sensitive_input(&self, line: &str) -> bool {
+        let Some(command) = line.strip_prefix('/') else {
+            return self.services.matches(&self.features, &self.current().name)
+                && services::sensitive(line);
+        };
+        let (name, args) = split(command);
+        let name = name.to_ascii_uppercase();
+        if self.aliases.contains_key(&name) {
+            return self
+                .expand(line)
+                .is_ok_and(|expanded| self.sensitive_input(&zeroize::Zeroizing::new(expanded)));
+        }
+        if name == "SAY" || name == "ME" || name == "RGB" {
+            let args = if name == "RGB" { split(args).1 } else { args };
+            return self.services.matches(&self.features, &self.current().name)
+                && services::sensitive(args);
+        }
+        if name == "ALIAS" {
+            return self.sensitive_command(split(args).1.trim_start_matches('/'));
+        }
+        self.sensitive_command(command)
+    }
+
+    fn sensitive_command(&self, command: &str) -> bool {
+        let (name, args) = split(command);
+        let (name, args) = if name.eq_ignore_ascii_case("RAW") || name.eq_ignore_ascii_case("QUOTE")
+        {
+            split(if args.starts_with('@') {
+                split(args).1
+            } else {
+                args
+            })
+        } else {
+            (name, args)
+        };
+        let (target, body) = split(args);
+        match name.to_ascii_uppercase().as_str() {
+            "MSG" | "PRIVMSG" | "NOTICE" | "SQUERY" => {
+                self.services.matches(&self.features, target) && services::sensitive(body)
+            }
+            "PASS" | "OPER" | "AUTHENTICATE" => !args.is_empty(),
+            _ => services::index(name).is_some() && services::sensitive(args),
+        }
+    }
+
     pub fn dispatch(&mut self, line: &str) -> Result<Action> {
         ensure!(
             !line.contains(['\r', '\n', '\0']),
             "Only one IRC line is allowed"
         );
-        let line = self.expand(line)?;
+        let line = zeroize::Zeroizing::new(self.expand(line)?);
         if let Some(command) = line.strip_prefix('/') {
             let (name, args) = split(command);
             match name.to_ascii_uppercase().as_str() {
@@ -142,9 +278,26 @@ impl Chat {
 
     fn say(&mut self, cmd: &str, target: &str, text: &str, action: bool) -> Result<Vec<String>> {
         ensure!(
-            !target.is_empty() && !text.is_empty(),
+            !target.is_empty() && (action || !text.is_empty()),
             "Specify a target and message"
         );
+        ensure!(
+            !action || !text.contains('\x01'),
+            "Action contains a CTCP delimiter"
+        );
+        let service = self.services.matches(&self.features, target);
+        let secret = service && services::sensitive(text);
+        if secret {
+            self.services.check_credentials(target)?;
+        }
+        // Splitting a service request can turn the tail of a password into
+        // a second, unrecognizable command and leak it into scrollback.
+        if service {
+            ensure!(
+                cmd.len() + target.len() + text.len() + 3 + if action { 9 } else { 0 } <= 510,
+                "Service commands must fit one IRC message"
+            );
+        }
         let limit = self.features.target_limit(cmd);
         ensure!(limit > 0, "Server disabled {cmd}");
         let targets = target.split(',').collect::<Vec<_>>();
@@ -161,7 +314,11 @@ impl Chat {
         if !self.login.enabled.contains("echo-message") {
             for line in &lines {
                 let sent = Message::parse(line).context("Missing message text")?;
-                let body = sent.arg(1);
+                let body = if secret {
+                    services::REDACTED
+                } else {
+                    sent.arg(1)
+                };
                 for name in sent.arg(0).split(',') {
                     let i = self.open(self.features.target(name))?;
                     let (sender, text) = if action {
@@ -242,7 +399,33 @@ impl Chat {
         };
         let cmd = cmd.to_ascii_uppercase();
         let (first, rest) = split(args);
+        if let Some(service) = services::index(&cmd) {
+            ensure!(self.login.ready, "Waiting for registration");
+            let target = self
+                .services
+                .target(service)
+                .context("Service shortcut disabled. Use /services")?
+                .to_owned();
+            ensure!(
+                !self.features.channel(&target),
+                "Service target is a channel"
+            );
+            return self.say(
+                "PRIVMSG",
+                &target,
+                if args.is_empty() { "HELP" } else { args },
+                false,
+            );
+        }
         let output = match cmd.as_str() {
+            "SERVICES" => {
+                ensure!(args.is_empty(), "Use /services or /config ServiceAliases");
+                for row in self.services.list() {
+                    self.info(row);
+                }
+                self.info("Edit with /set ServiceAliases · use SASL for automatic login");
+                return Ok(vec![]);
+            }
             "STATUS" => {
                 ensure!(args.is_empty(), "Use /status without arguments");
                 self.status.open = true;
@@ -354,6 +537,27 @@ impl Chat {
                 return Ok(vec![]);
             }
             "RAW" | "QUOTE" => args.to_string(),
+            "CTCP" | "CTCPREPLY" => {
+                if args.is_empty() {
+                    self.info(
+                        "/ctcp nick PING [token] · VERSION · TIME · CLIENTINFO · FINGER · USERINFO",
+                    );
+                    self.info("/ctcp #room ACTION text · /ctcpreply nick command [text]");
+                    return Ok(vec![]);
+                }
+                ensure!(self.login.ready, "Waiting for registration");
+                let (verb, params) = rest.split_once(' ').unwrap_or((rest, ""));
+                ensure!(
+                    !first.contains(',')
+                        && !rest.contains('\x01')
+                        && !first.chars().any(char::is_control),
+                    "Use one CTCP target and one message"
+                );
+                if cmd == "CTCP" && verb.eq_ignore_ascii_case("ACTION") {
+                    return self.say("PRIVMSG", first, params, true);
+                }
+                return self.send_ctcp(first, verb, params, cmd == "CTCPREPLY");
+            }
             "SAY" | "ME" | "MSG" | "NOTICE" | "PRIVMSG" | "RGB" => {
                 ensure!(self.login.ready, "Waiting for registration");
                 if matches!(cmd.as_str(), "SAY" | "ME" | "RGB") {
@@ -363,6 +567,10 @@ impl Chat {
                         "Join the channel first"
                     );
                     if cmd == "RGB" {
+                        ensure!(
+                            !self.services.matches(&self.features, &current),
+                            "Send service commands without color formatting"
+                        );
                         let rgb = first.trim_start_matches('#');
                         ensure!(
                             rgb.len() == 6
@@ -425,6 +633,7 @@ impl Chat {
         };
         validate(&output)?;
         let message = Message::parse(&output).context("Invalid command")?;
+        self.services.check_raw(&self.features, &message)?;
         if output.starts_with('@') || message.command == "TAGMSG" {
             ensure!(
                 self.login.enabled.contains("message-tags"),

@@ -41,6 +41,14 @@ impl From<Export> for Dialog {
 }
 
 impl Dialog {
+    pub(super) fn scroll(&mut self, rows: isize) {
+        if matches!(self.state, State::Output(_)) {
+            self.offset = usize::from(self.offset)
+                .saturating_add_signed(rows)
+                .min(self.last.into()) as u16;
+        }
+    }
+
     pub(super) fn closed(&mut self, event: Event) -> bool {
         if let Event::Paste(mut paste) = event {
             if let State::Password { input, error, .. } = &mut self.state {
@@ -170,7 +178,8 @@ impl Dialog {
                     body,
                 );
                 f.render_widget(
-                    Paragraph::new(" Local export · ↑ ↓ PgUp PgDn · Esc to dismiss").style(style),
+                    Paragraph::new(" Local export · F3 copy · ↑ ↓ PgUp PgDn · Esc to dismiss")
+                        .style(style),
                     footer,
                 );
                 if body.width < 64 {

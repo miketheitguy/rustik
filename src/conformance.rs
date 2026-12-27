@@ -541,7 +541,17 @@ fn all_indexed_numeric_examples_survive_framing_and_dispatch() {
                 "324" => assert_eq!(lab.modes[&'l'], "10"),
                 "325" => assert_eq!(c.current().creator.as_deref(), Some("Ada")),
                 "332" => assert_eq!(lab.topic, "Café 🌐"),
+                "329" | "331" | "333" | "346" | "347" | "348" | "349" | "367" | "368" => {
+                    assert!(
+                        c.buffers.iter().all(|b| b.log.is_empty() && b.unread == 0),
+                        "{row}"
+                    );
+                }
                 "353" => assert_eq!(lab.users["Ada"], "@"),
+                "366" => {
+                    assert!(lab.users.contains_key("me"));
+                    assert!(c.buffers.iter().all(|b| b.log.is_empty()));
+                }
                 "381" => assert!(c.user_modes.contains('o')),
                 "442" => assert!(!lab.joined),
                 "900" => assert_eq!(c.login.account.as_deref(), Some("account")),

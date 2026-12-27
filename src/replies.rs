@@ -20,6 +20,8 @@ const QUERIES: &[Spec] = &[
     ("WHOWAS", &[314, 312], &[369]),
     ("WHO", &[352, 354], &[315]),
     ("NAMES", &[353], &[366]),
+    ("TOPIC", &[], &[331, 332]),
+    ("PING", &[], &[]),
     ("LIST", &[321, 322], &[323]),
     ("MOTD", &[375, 372], &[376, 422]),
     (
@@ -78,7 +80,7 @@ impl Request {
             return member(subject).then_some(!matches!(cmd, "WHOIS" | "WHOWAS"));
         }
         let matched = match cmd {
-            "WHOIS" | "WHOWAS" => member(subject),
+            "WHOIS" | "WHOWAS" | "TOPIC" | "MODE" => member(subject),
             "WHO" if n == 352 && f.channel(&self.target) => member(subject),
             "INVITE" if n == 341 => member(subject),
             "WHO" if n == 315 => {
@@ -101,17 +103,35 @@ impl Request {
 impl Chat {
     pub fn track_query(&mut self, m: &Message<'_>, now: Instant) {
         let cmd = m.command.as_str();
-        if cmd == "MODE"
-            && let Some(i) = self.index(m.arg(0)).filter(|&i| i != 0)
-        {
+        if cmd == "TOPIC" && m.params.len() != 1 {
+            return;
+        }
+        if cmd == "MODE" {
+            let target = m.arg(0);
+            if m.params.len() == 1 && self.features.channel(target) {
+                self.remember_query(&("MODE", &[], &[324]), target, now);
+            }
+            if m.params.len() == 2 && m.arg(1) == "O" && target.starts_with('!') {
+                self.remember_query(&("MODE", &[], &[325]), target, now);
+            }
             for (mode, _, value) in self
                 .features
                 .changes(m.arg(1), m.params.get(2..).unwrap_or_default())
             {
                 if self.features.list_mode(mode) && value.is_empty() {
-                    self.buffers[i].masks.begin(mode);
+                    if let Some(i) = self.index(target).filter(|&i| i != 0) {
+                        self.buffers[i].masks.begin(mode);
+                    }
+                    let spec: &'static Spec = match mode {
+                        'b' => &("MODE", &[367], &[368]),
+                        x if x == self.features.exception(true) => &("MODE", &[346], &[347]),
+                        x if x == self.features.exception(false) => &("MODE", &[348], &[349]),
+                        _ => continue,
+                    };
+                    self.remember_query(spec, target, now);
                 }
             }
+            return;
         }
         let Some(spec) = QUERIES.iter().find(|s| s.0 == cmd) else {
             return;
@@ -121,6 +141,10 @@ impl Chat {
         } else {
             m.arg(0)
         };
+        self.remember_query(spec, target, now);
+    }
+
+    fn remember_query(&mut self, spec: &'static Spec, target: &str, now: Instant) {
         let destination = self.current().name.clone();
         // Without labeled responses, matching requests complete in FIFO order.
         if self.replies.0.len() >= 64 {
@@ -148,6 +172,18 @@ impl Chat {
     }
 
     pub fn reply_destination(&mut self, m: &Message<'_>) -> Option<usize> {
+        if m.command == "PONG" {
+            // Only interactive commands enter the query queue. Keepalive
+            // probes go directly to the socket and have no matching request.
+            let token = *m.params.last()?;
+            let pos = self
+                .replies
+                .0
+                .iter()
+                .position(|q| q.spec.0 == "PING" && q.target == token)?;
+            let request = self.replies.0.remove(pos);
+            return Some(self.index(&request.destination).unwrap_or(0));
+        }
         let numeric = m.command.parse::<u16>().ok()?;
         let (pos, done) = self.replies.0.iter().enumerate().find_map(|(pos, q)| {
             q.matches(&self.features, m, numeric)

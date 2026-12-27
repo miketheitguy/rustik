@@ -8,6 +8,7 @@ const RESERVED: &[&str] = &[
     "UNSET",
     "CONNECT",
     "SERVERS",
+    "SERVICES",
     "STATUS",
     "THEME",
     "DISCONNECT",
@@ -83,13 +84,21 @@ impl Chat {
                         .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-')),
                 "Invalid alias name"
             );
-            ensure!(!RESERVED.contains(&key.as_str()), "Reserved command /{key}");
+            ensure!(
+                !RESERVED.contains(&key.as_str()) && crate::services::index(&key).is_none(),
+                "Reserved command /{key}"
+            );
             let body = body.strip_prefix('/').unwrap_or(body);
             ensure!(
                 !body.is_empty() && !body.starts_with([' ', '/']),
                 "Use /alias name /command args"
             );
-            self.aliases.insert(key.clone(), format!("/{body}"));
+            let template = format!("/{body}");
+            ensure!(
+                !self.sensitive_input(&template),
+                "Do not store service credentials in aliases"
+            );
+            self.aliases.insert(key.clone(), template);
             self.info(format!("Defined /{key}"));
         }
         Ok(())

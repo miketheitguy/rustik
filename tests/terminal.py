@@ -49,6 +49,8 @@ def type_line(terminal, line):
 
 
 def exchange(listener, terminal, context, version, group):
+    startup = expect_screen(terminal, b"rustik")
+    assert b"\x1b[?1002h" in startup and b"\x1b[?1006h" in startup, startup[:350]
     exercise = version == "TLSv1.3" and not group and context.verify_mode == ssl.CERT_NONE
     for stage in (["disconnect", "reconnect", "url", "chat"] if exercise else ["chat"]):
         server, _ = listener.accept()
@@ -61,7 +63,7 @@ def exchange(listener, terminal, context, version, group):
             irc_session(secured, terminal, stage)
             print(version, group or "default group", secured.cipher()[0], stage)
         if stage in ("disconnect", "url"):
-            expect_screen(terminal, b"offline")
+            expect_screen(terminal, b"TestDisconnect" if stage == "url" else b"offline")
             port = listener.getsockname()[1]
             if stage == "disconnect":
                 # Exercise the installed files and live switching while offline.
@@ -151,11 +153,13 @@ def irc_session(server, terminal, stage):
         send(":s 004 Tester irc.lab.test TestIRCd-1 i o")
         send(":s 005 Tester NETWORK=Lab PREFIX=(ov)@+ UTF8ONLY :are supported")
         send(":Tester!a@localhost JOIN :#lab")
+        send(":s 332 Tester #lab :WelcomeToLab")
+        send(":s 333 Tester #lab TopicSetter 1700000000")
         send(":s 353 Tester = #lab :Tester @Ada")
         send(":s 366 Tester #lab :end")
         if stage != "chat":
             # Ratatui skips cells that match the previous frame.
-            marker = {"disconnect": "111111", "reconnect": "222222", "url": "333333"}[stage]
+            marker = {"disconnect": "~~~~~~", "reconnect": "^^^^^^", "url": "%%%%%%"}[stage]
             send(f":Ada!u@h PRIVMSG #lab :{marker}")
             expect_screen(terminal, marker.encode())
             if stage == "disconnect":
@@ -181,7 +185,7 @@ def irc_session(server, terminal, stage):
                 enter("/reconnect")
                 expect("QUIT :Reconnecting")
             else:
-                send("ERROR :closing")
+                send("ERROR :TestDisconnect")
             return
         send("@time=2026-01-01T12:34:56Z :Ada!u@h PRIVMSG #lab :\x1b]0;bad\x07\x04123456你好")
         screen = expect_screen(terminal, "你好".encode())
@@ -190,10 +194,17 @@ def irc_session(server, terminal, stage):
             terminal.write("\x0c")
         else:
             os.write(terminal, b"\x0c")
-        screen += expect_screen(terminal, "你好".encode())
+        redraw = expect_screen(terminal, "你好".encode())
+        screen += redraw
         assert b"38;2;18;52;86" in screen, screen[-800:]
         assert b"\x1b]0;bad" not in screen
         assert b"12:34" in screen
+        assert b"Nicks" in screen and b"Ada" in screen
+        assert b"TOPIC" in screen and b"WelcomeToLab" in screen
+        assert b"TopicSetter" not in screen
+        # Check the channel frame only. The earlier connection log can
+        # contain the Landlock warning about namespace restrictions.
+        assert b"names" not in redraw, redraw[-1000:]
         server.sendall(b":Ada!u@h PRIVMSG #lab :legacy-caf\xe9\r\n")
         warning = expect_screen(terminal, b"UTF-8")
         assert b"legacy-caf" not in warning
@@ -206,6 +217,11 @@ def irc_session(server, terminal, stage):
         status = expect_screen(terminal, b"TestLabMOTD")
         assert b"Succeeded" in status and b"LabAccount" in status, status[-1000:]
         assert b"TestIRCd-1" in status
+        assert b"PONGs sent" in status
+        if server.context.verify_mode == ssl.CERT_REQUIRED:
+            assert b"/cert setup" not in status
+        else:
+            assert b"/cert setup" in status, status[-1400:]
         send("PING :during-status")
         expect("PONG :during-status")
         enter("")
@@ -217,18 +233,75 @@ def irc_session(server, terminal, stage):
             else:
                 os.write(terminal, text.encode())
 
-        keys("café\x1bOQ")
+        # F3 releases the host's mouse while the server remains live.
+        keys("\x1bOR")
+        native = expect_screen(terminal, b"Select text")
+        assert b"\x1b[?1002l" in native and b"\x1b[?1006l" in native
+        send(":Ada PRIVMSG #lab :SelectionBacklog")
+        send("PING :selection")
+        expect("PONG :selection")
+        keys("\x03\x1bOR")
+        resumed = expect_screen(terminal, b"SelectionBacklog")
+        assert b"\x1b[?1002h" in resumed and b"\x1b[?1006h" in resumed
+        # Neither embedded Enter nor commands are dispatched on paste.
+        keys("\x1b[200~paste 🌐\r\n/quit\t界\x1b[201~")
+        expect_screen(terminal, "界".encode())
+        send("PING :pasted")
+        expect("PONG :pasted")
+        enter("")
+        expect("PRIVMSG #lab :paste 🌐 /quit 界")
+
+        # SGR wheel and touch-as-button motion. Preserve the unsent draft
+        # and respond to keepalives even while reading older messages.
+        for index in range(24):
+            send(f":Ada PRIVMSG #lab :scrollLine{index:02}")
+        send(":Ada PRIVMSG #lab :ZZZZZZ")
+        expect_screen(terminal, b"ZZZZZZ")
+        keys("café")
+        keys("\x1b[<64;45;10M")
+        expect_screen(terminal, b"Scrollback")
+        send("PING :scrolling")
+        expect("PONG :scrolling")
+        keys("\x1b[<65;45;10M")
+        expect_screen(terminal, b"ZZZZZZ")
+        keys("\x1b[<0;45;10M\x1b[<32;45;14M\x1b[<0;45;14m")
+        expect_screen(terminal, b"Scrollback")
+        keys("\x1b[<0;45;14M\x1b[<32;45;10M\x1b[<0;45;10m")
+        expect_screen(terminal, b"ZZZZZZ")
+        # Taps on the two paging controls.
+        keys("\x1b[<0;5;23M\x1b[<0;5;23m")
+        expect_screen(terminal, b"Scrollback")
+        keys("\x1b[<0;15;23M\x1b[<0;15;23m")
+        expect_screen(terminal, b"ZZZZZZ")
+        keys("\x1bOQ")
         expect_screen(terminal, b"TestLabMOTD")
         keys("\x1bOQ")
         enter(" 🌍")
         expect("PRIVMSG #lab :café 🌍")
+        if server.context.verify_mode != ssl.CERT_REQUIRED:
+            enter("/cert later")
+            expect_screen(terminal, b"dismissed")
+            send("PING :after-dismissal")
+            expect("PONG :after-dismissal")
+        enter("/ns HELP CERT")
+        expect("PRIVMSG NickServ :HELP CERT")
+        keys("/nickserv IDENTIFY Tester dummy-secret")
+        masked = expect_screen(terminal, "••".encode())
+        keys("\r")
+        expect("PRIVMSG NickServ :IDENTIFY Tester dummy-secret")
+        enter("/query NickServ")
+        keys("\x0c")
+        masked += expect_screen(terminal, b"credentials")
+        assert b"dummy-secret" not in masked
+        enter("/go #lab")
         enter("/me waves")
         expect("PRIVMSG #lab :\x01ACTION waves\x01")
         enter("/rgb 09aaff 你好")
         expect("PRIVMSG #lab :\x0409aaff你好\x0f")
         enter("/quit bye")
         expect("QUIT :bye")
-        expect_screen(terminal, b"\x1b[?1049l")
+        shutdown = expect_screen(terminal, b"\x1b[?1049l")
+        assert b"\x1b[?1006l" in shutdown and b"\x1b[?1002l" in shutdown, shutdown[-350:]
 
 
 def windows_test(args, exercise):

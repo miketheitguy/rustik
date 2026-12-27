@@ -1,8 +1,10 @@
+mod ctcp;
 mod status;
 use crate::{features::Features, login::Login, wire::Message};
 use anyhow::{Result, ensure};
 use std::{
     collections::{BTreeMap, VecDeque},
+    sync::OnceLock,
     time::{SystemTime, UNIX_EPOCH},
 };
 
@@ -34,26 +36,44 @@ pub struct Buffer {
     pub masks: crate::masks::Masks,
     pub joined: bool,
     pub users: BTreeMap<String, String>,
+    nick_order: OnceLock<Vec<String>>,
     pub modes: BTreeMap<char, String>,
     pub log: VecDeque<Entry>,
     pub unread: usize,
+    /// Whole messages and additional wrapped rows below the viewport.
     pub scroll: usize,
+    pub clipped_rows: usize,
+    pub nick_scroll: usize,
     pub draft: String,
+    join_names: bool,
     pending: Option<Names>,
     log_bytes: usize,
 }
 
 impl Buffer {
+    // Redrawing chat and editing a draft must not re-sort large channels.
+    pub fn nicklist(&self, features: &Features) -> &[String] {
+        self.nick_order.get_or_init(|| {
+            let mut names: Vec<_> = self.users.keys().cloned().collect();
+            names.sort_by_cached_key(|name| features.nick_sort_key(name, &self.users[name]));
+            names
+        })
+    }
+
     pub fn clear_history(&mut self) {
         self.log.clear();
         self.log_bytes = 0;
         self.scroll = 0;
+        self.clipped_rows = 0;
         self.unread = 0;
     }
 
     fn leave(&mut self) {
         self.joined = false;
         self.users.clear();
+        self.nick_order.take();
+        self.nick_scroll = 0;
+        self.join_names = false;
         self.modes.clear();
         self.topic.clear();
         self.creator = None;
@@ -69,11 +89,15 @@ impl Buffer {
             masks: Default::default(),
             joined: false,
             users: BTreeMap::new(),
+            nick_order: OnceLock::new(),
             modes: BTreeMap::new(),
             log: VecDeque::new(),
             unread: 0,
             scroll: 0,
+            clipped_rows: 0,
+            nick_scroll: 0,
             draft: String::new(),
+            join_names: false,
             pending: None,
             log_bytes: 0,
         }
@@ -94,6 +118,7 @@ impl Buffer {
     fn apply(&mut self, f: &Features, change: &Change) -> bool {
         let nick = match change {
             Change::Join(nick) => {
+                self.nick_order.take();
                 self.users.entry(nick.clone()).or_default();
                 return true;
             }
@@ -106,6 +131,7 @@ impl Buffer {
         } else {
             return false;
         };
+        self.nick_order.take();
         if let Change::Prefix(_, symbol, plus) = change {
             if let Some(symbols) = self.users.get_mut(&key) {
                 symbols.retain(|c| c != *symbol);
@@ -144,8 +170,12 @@ impl Buffer {
             sender: sender.into(),
             body,
         });
-        if self.scroll > 0 {
-            self.scroll = self.scroll.saturating_add(1).min(self.log.len() - 1);
+        if self.scroll > 0 || self.clipped_rows > 0 {
+            self.scroll += 1;
+            if self.scroll >= self.log.len() {
+                self.scroll = self.log.len() - 1;
+                self.clipped_rows = 0;
+            }
         }
     }
 
@@ -170,6 +200,7 @@ impl Buffer {
 }
 
 pub struct Chat {
+    pub services: crate::services::Routes,
     pub status: status::ServerStatus,
     pub nick: String,
     pub login: Login,
@@ -180,12 +211,14 @@ pub struct Chat {
     pub away: bool,
     pub aliases: BTreeMap<String, String>,
     pub ignores: Vec<String>,
+    ctcp: ctcp::State,
     pub(crate) replies: crate::replies::Replies,
 }
 
 impl Chat {
     pub fn new(nick: &str, login: Login) -> Self {
         Self {
+            services: Default::default(),
             status: Default::default(),
             nick: nick.into(),
             login,
@@ -196,11 +229,13 @@ impl Chat {
             away: false,
             aliases: BTreeMap::new(),
             ignores: Vec::new(),
+            ctcp: Default::default(),
             replies: Default::default(),
         }
     }
     pub fn reset_connection(&mut self) {
         self.status.disconnected();
+        self.ctcp = Default::default();
         self.login = Login::default();
         self.replies = Default::default();
         self.features = Features::default();
@@ -242,6 +277,10 @@ impl Chat {
     }
 
     pub fn open(&mut self, target: &str) -> Result<usize> {
+        // Direct replies, local echoes and /query all use the status window.
+        if crate::services::is_saslserv(target) {
+            return Ok(0);
+        }
         if let Some(i) = self.index(target) {
             return Ok(i);
         }
@@ -303,10 +342,25 @@ impl Chat {
         Ok(())
     }
 
-    fn incoming(&mut self, m: &Message<'_>, time: Option<&str>) -> Result<()> {
+    fn incoming(&mut self, m: &Message<'_>, time: Option<&str>) -> Result<Option<String>> {
         let target = self.features.target(m.arg(0));
         let nick = m.nick();
-        let body = m.arg(1);
+        let body = if self.services.matches(&self.features, target)
+            && crate::services::sensitive(m.arg(1))
+        {
+            crate::services::REDACTED
+        } else {
+            m.arg(1)
+        };
+        let action = match ctcp::parse(body) {
+            Some(frame)
+                if m.command == "PRIVMSG" && frame.command.eq_ignore_ascii_case("ACTION") =>
+            {
+                Some(frame.params)
+            }
+            Some(frame) => return Ok(self.receive_ctcp(m, frame, time)),
+            None => None,
+        };
         let name = if self.features.same(target, &self.nick) {
             if m.source.contains('!') || (m.command == "PRIVMSG" && !nick.contains('.')) {
                 nick
@@ -319,18 +373,27 @@ impl Chat {
             ""
         };
         let i = self.open(name)?;
-        let (sender, text) = if let Some(action) = body.strip_prefix("\x01ACTION ") {
+        let (sender, text) = if let Some(action) = action {
             (
                 "*".into(),
-                format!("{nick} {}", action.trim_end_matches('\x01')),
+                if action.is_empty() {
+                    nick.to_owned()
+                } else {
+                    format!("{nick} {action}")
+                },
             )
         } else if m.command == "NOTICE" {
             (format!("-{nick}-"), body.into())
         } else {
             (nick.to_owned(), body.into())
         };
+        // Service text is informational. Only IRC numerics establish SASL state.
+        if i == 0 && nick.eq_ignore_ascii_case("SaslServ") && !self.features.same(nick, &self.nick)
+        {
+            self.status.record_saslserv(&text);
+        }
         self.log(i, &sender, text, time);
-        Ok(())
+        Ok(None)
     }
 
     pub fn receive(&mut self, m: &Message<'_>) -> Result<Vec<String>> {
@@ -362,14 +425,25 @@ impl Chat {
             self.status.sasl_failed = self.login.sasl_pending();
         })?;
         self.status.observe(m);
-        let destination = self.reply_destination(m);
         let nick = m.nick();
         let first = m.arg(0);
         let second = m.arg(1);
         let time = m.tags.get("time").map(String::as_str);
+        // A manual /names can already be queued when the JOIN snapshot
+        // finishes. Its request must survive the automatic end marker.
+        let join_end = m.command == "366"
+            && self
+                .index(second)
+                .is_some_and(|i| std::mem::take(&mut self.buffers[i].join_names));
+        let destination = if join_end {
+            None
+        } else {
+            self.reply_destination(m)
+        };
         match m.command.as_str() {
             "PRIVMSG" | "NOTICE" | "INVITE" if self.ignored(m) => return Ok(out),
             "PING" | "AUTHENTICATE" | "PASS" | "OPER" | "TAGMSG" => return Ok(out),
+            "PONG" if destination.is_none() => return Ok(out),
             "ACCOUNT" | "AWAY" | "CHGHOST" | "SETNAME" if !nick.is_empty() => {
                 if self.features.same(nick, &self.nick) {
                     match m.command.as_str() {
@@ -405,7 +479,12 @@ impl Chat {
                 return Ok(out);
             }
             "001" if !first.is_empty() => self.nick = first.into(),
-            "005" if m.params.len() >= 3 => self.features.update(&m.params[1..m.params.len() - 1]),
+            "005" if m.params.len() >= 3 => {
+                self.features.update(&m.params[1..m.params.len() - 1]);
+                for b in &mut self.buffers {
+                    b.nick_order.take();
+                }
+            }
             "305" => self.away = false,
             "381" if !self.user_modes.contains('o') => self.user_modes.push('o'),
             "442" if let Some(i) = self.index(second).filter(|&i| i != 0) => {
@@ -413,7 +492,7 @@ impl Chat {
             }
             "306" => self.away = true,
             "PRIVMSG" | "NOTICE" => {
-                self.incoming(m, time)?;
+                out.extend(self.incoming(m, time)?);
                 return Ok(out);
             }
             "NICK" | "QUIT" => {
@@ -434,6 +513,7 @@ impl Chat {
                         b.change(&self.features, Change::Join(who.into()))?;
                         if own {
                             b.joined = true;
+                            b.join_names = true;
                             if target.starts_with('!')
                                 && !target.contains(' ')
                                 && target.len() <= 503
@@ -486,6 +566,7 @@ impl Chat {
                     return Ok(out);
                 };
                 let b = &mut self.buffers[i];
+                b.nick_order.take();
                 let pending = b.pending.get_or_insert_with(Names::default);
                 for name in m.arg(offset + 1).split_ascii_whitespace() {
                     let (symbols, user) = self.features.user(name);
@@ -503,32 +584,68 @@ impl Chat {
                 if let Some(i) = self.index(second)
                     && let Some(snapshot) = self.buffers[i].pending.take() =>
             {
+                self.buffers[i].nick_order.take();
                 self.buffers[i].users = snapshot.rows;
                 for change in snapshot.changes {
                     self.buffers[i].apply(&self.features, &change);
                 }
+                let Some(requester) = destination else {
+                    return Ok(out);
+                };
                 let names = self.buffers[i]
                     .users
                     .iter()
                     .map(|(n, p)| format!("{p}{n}"))
                     .collect::<Vec<_>>();
                 for chunk in names.chunks(24) {
-                    self.log(i, "names", chunk.join(" "), time);
+                    self.log(requester, "names", chunk.join(" "), time);
                 }
                 return Ok(out);
             }
+            "366" if join_end => return Ok(out),
             "325" | "329" | "333" | "346" | "347" | "348" | "349" | "367" | "368"
-                if let Some(i) = self.index(second).filter(|&i| i != 0) =>
+                if self.features.channel(second)
+                    || self.index(second).is_some_and(|i| i != 0)
+                    || destination.is_some() =>
             {
-                let b = &mut self.buffers[i];
-                if m.command == "325" && second.starts_with('!') && !m.arg(2).is_empty() {
-                    b.creator = Some(m.arg(2).into());
+                if let Some(i) = self.index(second).filter(|&i| i != 0) {
+                    let b = &mut self.buffers[i];
+                    if m.command == "325" && second.starts_with('!') && !m.arg(2).is_empty() {
+                        b.creator = Some(m.arg(2).into());
+                    }
+                    b.masks.receive(&self.features, m);
                 }
-                b.masks.receive(&self.features, m);
-                self.log(i, "channel", m.to_string(), time);
+                if let Some(requester) = destination {
+                    let label = match m.command.as_str() {
+                        "325" => "Creator",
+                        "346" => "Invite exception",
+                        "347" => "End of invite exceptions",
+                        "348" => "Ban exception",
+                        "349" => "End of ban exceptions",
+                        "367" => "Ban",
+                        "368" => "End of bans",
+                        _ => return Ok(out),
+                    };
+                    let value = if matches!(m.command.as_str(), "325" | "346" | "348" | "367") {
+                        m.arg(2)
+                    } else {
+                        ""
+                    };
+                    self.log(
+                        requester,
+                        "·",
+                        format!("{second}  {label} {value}").trim_end().into(),
+                        time,
+                    );
+                }
                 return Ok(out);
             }
-            "TOPIC" | "332" | "331" => {
+            "TOPIC" | "332" | "331"
+                if m.command == "TOPIC"
+                    || self.features.channel(second)
+                    || self.index(second).is_some_and(|i| i != 0)
+                    || destination.is_some() =>
+            {
                 let (target, topic) = if m.command == "TOPIC" {
                     (first, second)
                 } else if m.command == "331" {
@@ -536,12 +653,22 @@ impl Chat {
                 } else {
                     (second, m.arg(2))
                 };
-                let Some(i) = self.index(target).filter(|&i| i != 0) else {
-                    self.log(destination.unwrap_or(0), "topic", m.to_string(), time);
-                    return Ok(out);
-                };
-                self.buffers[i].topic = topic.into();
-                self.log(i, "topic", topic.into(), time);
+                let channel = self
+                    .index(target)
+                    .filter(|&i| i != 0 && self.buffers[i].joined);
+                if let Some(i) = channel {
+                    self.buffers[i].topic = topic.into();
+                }
+                if let Some(requester) = destination
+                    && Some(requester) != channel
+                {
+                    let text = if topic.is_empty() {
+                        "No topic set"
+                    } else {
+                        topic
+                    };
+                    self.log(requester, "·", format!("{target}  {text}"), time);
+                }
                 return Ok(out);
             }
             "MODE" | "324" | "221" => {
@@ -563,7 +690,7 @@ impl Chat {
                             self.user_modes.push(c);
                         }
                     }
-                } else if let Some(i) = self.index(target) {
+                } else if let Some(i) = self.index(target).filter(|&i| i != 0) {
                     let anonymous = self.buffers[i].modes.contains_key(&'a');
                     if start == 1 {
                         self.buffers[i].modes.clear();
@@ -573,7 +700,11 @@ impl Chat {
                         flags,
                         m.params.get(start + 2..).unwrap_or_default(),
                     )?;
-                    self.log(i, "mode", format!("{nick} {}", m.params.join(" ")), time);
+                    if start == 0 {
+                        self.log(i, "mode", format!("{nick} {}", m.params.join(" ")), time);
+                    } else if let Some(requester) = destination {
+                        self.log(requester, "·", format!("{target}  Modes {flags}"), time);
+                    }
                     if !anonymous
                         && target.starts_with(['&', '!'])
                         && self.buffers[i].joined
@@ -615,6 +746,85 @@ mod tests {
     use super::*;
     fn feed(chat: &mut Chat, s: &str) {
         chat.receive(&Message::parse(s).unwrap()).unwrap();
+    }
+
+    #[test]
+    fn channel_metadata_updates_state_without_chat_or_unread_entries() {
+        let mut c = Chat::new("me", Login::default());
+        feed(&mut c, ":me JOIN #room");
+        c.current_mut().clear_history();
+        c.select(0);
+        for line in [
+            ":s 332 me #room :First topic",
+            ":s 333 me #room Ada 1700000000",
+            ":s 329 me #room 1700000000",
+            ":s 367 me #room *!*@blocked op 1700000000",
+            ":s 368 me #room :end bans",
+            ":Ada TOPIC #room :New topic",
+        ] {
+            feed(&mut c, line);
+        }
+        assert_eq!(c.buffers[1].topic, "New topic");
+        assert_eq!(c.buffers[1].masks.lines(), ["+b *!*@blocked"]);
+        feed(&mut c, ":s 331 me #room :no topic");
+        assert!(c.buffers[1].topic.is_empty());
+        assert!(c.buffers.iter().all(|b| b.log.is_empty() && b.unread == 0));
+        c.track_query(
+            &Message::parse("MODE #room +b").unwrap(),
+            std::time::Instant::now(),
+        );
+        feed(&mut c, ":s 367 me #room *!*@blocked op 1700000000");
+        assert!(c.current().log.back().unwrap().body.contains("*!*@blocked"));
+        assert!(c.buffers[1].log.is_empty());
+    }
+    #[test]
+    fn keepalives_are_quiet_and_manual_pings_return_to_the_requester() {
+        let mut c = Chat::new("me", Login::default());
+        feed(&mut c, ":me JOIN #room");
+        assert_eq!(
+            c.receive(&Message::parse("PING :token").unwrap()).unwrap(),
+            ["PONG :token"]
+        );
+        c.track_query(
+            &Message::parse("PING :my token").unwrap(),
+            std::time::Instant::now(),
+        );
+        feed(&mut c, ":s PONG s :rustik-60");
+        assert!(c.buffers[0].log.is_empty());
+        assert_eq!(c.buffers[0].unread, 0);
+        assert_eq!(c.current().log.len(), 1);
+        feed(&mut c, ":s PONG s :my token");
+        assert!(c.current().log.back().unwrap().body.contains("my token"));
+        feed(&mut c, ":s PONG s :my token");
+        assert_eq!(c.current().log.len(), 2);
+        assert!(c.buffers[0].log.is_empty());
+    }
+
+    #[test]
+    fn join_names_are_quiet_but_explicit_names_still_print() {
+        let mut c = Chat::new("me", Login::default());
+        feed(&mut c, ":me JOIN #room");
+        feed(&mut c, ":s 353 me = #room :me @Ada");
+        c.select(0);
+        c.track_query(
+            &Message::parse("NAMES #room").unwrap(),
+            std::time::Instant::now(),
+        );
+        feed(&mut c, ":s 353 me = #room :+Bob");
+        feed(&mut c, ":s 366 me #room :end");
+        assert_eq!(c.buffers[1].users.len(), 3);
+        assert_eq!(c.buffers[1].log.len(), 1);
+        assert_eq!(c.buffers[1].unread, 0);
+        assert!(c.current().log.is_empty());
+        feed(&mut c, ":s 353 me = #room :me @Ada +Bob");
+        feed(&mut c, ":s 366 me #room :end");
+        assert_eq!(c.current().log.back().unwrap().sender, "names");
+        assert!(c.current().log.back().unwrap().body.contains("@Ada"));
+        feed(&mut c, ":me PART #room");
+        feed(&mut c, ":me JOIN #room");
+        feed(&mut c, ":s 366 me #room :end");
+        assert!(c.buffers[1].log.iter().all(|e| e.sender != "names"));
+        assert_eq!(c.buffers[0].log.len(), 1);
     }
     #[test]
     fn all_numerics_tolerate_missing_and_extra_fields() {
@@ -679,6 +889,43 @@ mod tests {
         feed(&mut c, ":op KICK #test nIck :bye");
         assert!(!c.current().joined);
     }
+    #[test]
+    fn saslserv_direct_messages_and_echoes_use_status_without_changing_focus() {
+        let mut c = Chat::new("me", Login::default());
+        feed(&mut c, ":s 001 me :welcome");
+        feed(&mut c, ":me JOIN #room");
+        feed(
+            &mut c,
+            "@time=2025-06-02T01:02:03Z :SaslServ!svc@host NOTICE me :Logged in",
+        );
+        let notice = c.buffers[0].log.back().unwrap();
+        assert_eq!(notice.sender, "-SaslServ-");
+        assert_eq!(notice.body, "Logged in");
+        assert_eq!(notice.time, "01:02");
+        feed(&mut c, ":sAsLsErV!svc@host PRIVMSG me :Welcome");
+        assert_eq!(c.buffers[0].log.back().unwrap().body, "Welcome");
+        c.input("/msg SaslServ HELP").unwrap();
+        assert_eq!(c.buffers[0].log.back().unwrap().body, "HELP");
+        feed(
+            &mut c,
+            ":me!u@h PRIVMSG SaslServ@services.example :IDENTIFY secret",
+        );
+        assert_eq!(
+            c.buffers[0].log.back().unwrap().body,
+            crate::services::REDACTED
+        );
+        assert_eq!(c.buffers.len(), 2);
+        assert_eq!(c.current().name, "#room");
+        feed(
+            &mut c,
+            ":SaslServ!svc@host NOTICE #room :Channel announcement",
+        );
+        assert_eq!(c.current().log.back().unwrap().body, "Channel announcement");
+        assert_eq!(c.status.saslserv, ["Logged in", "Welcome"]);
+        feed(&mut c, ":SaslServ2!u@h PRIVMSG me :hi");
+        assert_eq!(c.buffers[2].name, "SaslServ2");
+    }
+
     #[test]
     fn private_messages_do_not_steal_focus_or_answer_notices() {
         let mut c = Chat::new("me", Login::default());

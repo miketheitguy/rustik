@@ -114,7 +114,7 @@ pub struct Directory {
     networks: BTreeMap<String, Vec<String>>,
 }
 
-fn valid_name(name: &str) -> Result<()> {
+pub(crate) fn valid_name(name: &str) -> Result<()> {
     ensure!(
         !name.is_empty()
             && !name.contains(char::is_whitespace)
@@ -163,7 +163,7 @@ impl Directory {
             .filter_map(|url| Endpoint::parse(url).ok().map(|e| e.port))
     }
 
-    fn key(&self, name: &str) -> Option<&str> {
+    pub(crate) fn key(&self, name: &str) -> Option<&str> {
         let query = name.to_lowercase();
         self.networks
             .keys()
@@ -180,6 +180,20 @@ impl Directory {
         self.key(name)
             .map(|key| Endpoint::parse(&self.networks[key][0]))
             .transpose()
+    }
+
+    // Resolve direct connections from local data only. An ambiguous address
+    // cannot select a network's service destinations.
+    pub fn network_for(&self, host: &str, port: u16, tls: bool) -> Option<&str> {
+        let mut matching = self.networks.iter().filter(|(_, urls)| {
+            urls.iter().any(|url| {
+                Endpoint::parse(url).is_ok_and(|e| {
+                    e.tls == tls && e.port == port && e.host.eq_ignore_ascii_case(host)
+                })
+            })
+        });
+        let (name, _) = matching.next()?;
+        matching.next().is_none().then_some(name.as_str())
     }
 
     fn save(&self) -> Result<()> {
@@ -316,6 +330,11 @@ mod tests {
                 .as_nanos()
         ));
         let directory = Directory::load(&path).unwrap();
+        assert_eq!(
+            directory.network_for("IRC.Libera.chat", 6697, true),
+            Some("Libera.Chat")
+        );
+        assert_eq!(directory.network_for("irc.libera.chat", 6697, false), None);
         for name in ["Libera.Chat", "libera", "LIBERA.CHAT"] {
             assert_eq!(
                 directory.lookup(name).unwrap(),

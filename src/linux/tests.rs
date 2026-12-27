@@ -79,7 +79,7 @@ fn strict_policy() -> Result<()> {
         assert!(status?.success());
         return Ok(());
     }
-    let profile = test_profile(
+    let mut profile = test_profile(
         r#"{"Nick":"test","Server":"localhost","Sasl":"PLAIN","SaslAccount":"test","LinuxSandbox":{"ExtraPorts":[7001]}}"#,
     );
     let root = crate::config::data_dir()?;
@@ -88,7 +88,51 @@ fn strict_policy() -> Result<()> {
     let abi = kernel::landlock_abi()?;
     if env::var("RUSTIK_TEST_SANDBOX_CHILD")? == "landlock" {
         fs::DirBuilder::new().mode(0o700).create(&root)?;
-        protect_files(&profile, &root, ABI::from(abi))?;
+        fs::DirBuilder::new()
+            .mode(0o700)
+            .create(root.join("themes"))?;
+        let certs = root.with_file_name("certificates");
+        fs::DirBuilder::new().mode(0o700).create(&certs)?;
+        let allowed = certs.join("selected.pem");
+        let other = certs.join("other.pem");
+        fs::write(&allowed, "fixture")?;
+        fs::write(&other, "unrelated")?;
+        profile.linux.cert_dir = Some(certs.clone());
+        profile.linux.managed_keys.push(allowed.clone());
+        profile.linux.ports.insert(7001);
+        let listener = TcpListener::bind("127.0.0.1:0")?;
+        profile.linux.ports.insert(listener.local_addr()?.port());
+        client_policy(&profile, &root, abi)?;
+        let denied = io::ErrorKind::PermissionDenied;
+        assert_eq!(fs::read_dir(&root).unwrap_err().kind(), denied);
+        fs::read_dir(root.join("themes")).context("Enumerating themes")?;
+        assert_eq!(fs::read_dir(&certs).unwrap_err().kind(), denied);
+        assert_eq!(
+            fs::read(&allowed).context("Reading a catalogued key")?,
+            b"fixture"
+        );
+        assert_eq!(fs::read(&other).unwrap_err().kind(), denied);
+        assert_eq!(fs::remove_file(&other).unwrap_err().kind(), denied);
+        let new = certs.join("new");
+        fs::create_dir(&new).context("Creating an identity directory")?;
+        // Match certificate enrollment. File::create_new also requests read access.
+        fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .mode(0o400)
+            .open(new.join("key.pem"))
+            .context("Creating a write-only private key")?
+            .write_all(b"fixture")?;
+        assert_eq!(fs::read(new.join("key.pem")).unwrap_err().kind(), denied);
+        TcpStream::connect(listener.local_addr()?).context("Connecting to an allowed port")?;
+        assert_eq!(
+            TcpStream::connect("127.0.0.1:1").unwrap_err().kind(),
+            denied
+        );
+        assert_eq!(TcpListener::bind("127.0.0.1:0").unwrap_err().kind(), denied);
+        if abi >= 10 {
+            kernel::check_udp_filter()?;
+        }
         assert_eq!(
             Command::new(executable)
                 .arg("--list")
@@ -103,7 +147,9 @@ fn strict_policy() -> Result<()> {
         );
         // With Landlock alone a harmless scalar prctl is still permitted.
         kernel::set(libc::PR_SET_DUMPABLE, 0)?;
-        println!("Landlock alone denied execution and unrelated reads");
+        println!(
+            "Client Landlock ABI {abi} · verified file, certificate, execution and network rights"
+        );
         return Ok(());
     }
     let (config, notices) = prepare(profile, &root, None)?;

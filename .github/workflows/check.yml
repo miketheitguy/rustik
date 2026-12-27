@@ -64,6 +64,7 @@ jobs:
           release="target/linux/$(rustc -vV | sed -n 's/^host: //p')/release"
           python3 tests/cfi.py "$release/examples/cfi_probe" enabled
           binary="$release/rustik"
+          python3 tests/linux_setup.py "$binary"
           python3 tests/terminal.py "$binary"
           sudo apt-get update
           sudo apt-get install -y softhsm2 opensc

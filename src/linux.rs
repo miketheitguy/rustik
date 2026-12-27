@@ -1,6 +1,8 @@
-//! Restrict the process before starting Tokio, DNS workers or terminal threads.
+//! Restrict the client before starting DNS workers or terminal threads.
+mod capabilities;
 mod filter;
 mod kernel;
+mod landlock_policy;
 pub use kernel::user_id;
 mod secret;
 #[cfg(test)]
@@ -12,15 +14,14 @@ use crate::{
 };
 use anyhow::{Context, Result, ensure};
 use landlock::{
-    ABI, Access, AccessFs as Fs, AccessNet as Net, CompatLevel, Compatible, NetPort, PathBeneath,
-    PathFd, RestrictSelfAttr, Ruleset, RulesetAttr, RulesetCreatedAttr, RulesetStatus, Scope,
+    ABI, AccessFs as Fs, AccessNet as Net, NetPort, PathBeneath, PathFd, RulesetCreatedAttr,
 };
 pub use secret::Password;
 use serde::Deserialize;
 use std::{
     collections::BTreeSet,
     fs,
-    os::unix::fs::{DirBuilderExt, MetadataExt},
+    os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt},
     path::Path,
 };
 
@@ -77,24 +78,43 @@ impl State {
     }
 }
 
-fn protect_files(options: &Config, root: &Path, abi: ABI) -> Result<()> {
-    let mut rules = Ruleset::default()
-        .set_compatibility(CompatLevel::HardRequirement)
-        .handle_access(Fs::from_all(abi))?;
-    if abi >= ABI::V4 {
-        rules = rules.handle_access(Net::from_all(abi))?;
-    }
-    if abi >= ABI::V6 {
-        rules = rules.scope(Scope::Signal | Scope::AbstractUnixSocket)?;
-    }
-    let mut rules = rules.create()?;
+pub fn drop_capabilities() -> Result<()> {
+    capabilities::restrict(None).context("Dropping inherited client capabilities")?;
+    Ok(())
+}
+
+// Check the same directory descriptor that Landlock receives. A symlink
+// substituted for an application directory must not expand the policy.
+fn directory(path: &Path, private: bool) -> Result<fs::File> {
+    let file = fs::OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_PATH | libc::O_DIRECTORY | libc::O_NOFOLLOW)
+        .open(path)
+        .with_context(|| format!("Opening sandbox directory {}", path.display()))?;
+    let meta = file.metadata()?;
+    let forbidden = if private { 0o077 } else { 0o022 };
+    ensure!(
+        meta.uid() == kernel::user_id() && meta.mode() & forbidden == 0,
+        "Unsafe sandbox directory {}",
+        path.display()
+    );
+    Ok(file)
+}
+
+fn client_policy(options: &Config, root: &Path, version: i32) -> Result<()> {
+    let abi = ABI::from(version);
+    let mut rules = landlock_policy::base(abi)?;
     // Theme exports and the temporary file for atomic server list replacement
     // use create_new. Existing files never need to be truncated in place.
-    let writable = Fs::ReadFile | Fs::ReadDir | Fs::WriteFile | Fs::MakeReg | Fs::RemoveFile;
-    rules = rules.add_rule(PathBeneath::new(PathFd::new(root)?, writable))?;
+    let writable = Fs::ReadFile | Fs::WriteFile | Fs::MakeReg | Fs::RemoveFile;
+    rules = rules.add_rule(PathBeneath::new(directory(root, false)?, writable))?;
+    rules = rules.add_rule(PathBeneath::new(
+        directory(&root.join("themes"), false)?,
+        Fs::ReadDir,
+    ))?;
     if let Some(dir) = &options.linux.token_store {
         rules = rules.add_rule(PathBeneath::new(
-            PathFd::new(dir)?,
+            directory(dir, true)?,
             Fs::ReadFile | Fs::ReadDir,
         ))?;
     }
@@ -102,7 +122,7 @@ fn protect_files(options: &Config, root: &Path, abi: ABI) -> Result<()> {
         // No directory enumeration, read, unlink, rename or truncate rights.
         // Newly generated keys are held in locked memory for same-session export.
         rules = rules.add_rule(PathBeneath::new(
-            PathFd::new(dir)?,
+            directory(dir, true)?,
             Fs::WriteFile | Fs::MakeDir | Fs::MakeReg,
         ))?;
     }
@@ -161,15 +181,7 @@ fn protect_files(options: &Config, root: &Path, abi: ABI) -> Result<()> {
             .add_rule(NetPort::new(0, Net::BindUdp))?
             .add_rule(NetPort::new(53, Net::ConnectSendUdp))?;
     }
-    if abi >= ABI::V8 {
-        rules = rules.all_threads(true)?;
-    }
-    let state = rules.restrict_self()?;
-    ensure!(
-        state.ruleset == RulesetStatus::FullyEnforced && state.no_new_privs,
-        "Incomplete Landlock rules"
-    );
-    Ok(())
+    landlock_policy::enforce(rules, version, false)
 }
 
 fn apply(label: &str, result: Result<()>, strict: bool, notices: &mut Vec<String>) -> Result<()> {
@@ -216,11 +228,7 @@ pub fn prepare(
         .mode(0o700)
         .recursive(true)
         .create(root)?;
-    let meta = root.symlink_metadata()?;
-    ensure!(
-        meta.is_dir() && meta.uid() == kernel::user_id() && meta.mode() & 0o022 == 0,
-        "Expected a private ~/.rustik directory"
-    );
+    directory(root, false)?;
     let themes = root.join("themes");
     if !themes.try_exists()? {
         fs::DirBuilder::new().mode(0o700).create(themes)?;
@@ -233,17 +241,17 @@ pub fn prepare(
         Err(e) => notices.push(format!("Server directory unavailable · {e}")),
     }
     ensure!(state.ports.len() <= 512, "Too many distinct server ports");
-    let version = kernel::landlock_abi().unwrap_or(0);
+    let version = match kernel::landlock_abi() {
+        Ok(version) => version,
+        Err(e) if matches!(e.raw_os_error(), Some(libc::ENOSYS | libc::EOPNOTSUPP)) => 0,
+        Err(e) => return Err(e).context("Checking Landlock support"),
+    };
     ensure!(
         !strict || version >= 6,
         "Strict mode requires Landlock ABI 6 or later (Linux 6.12+)"
     );
     if version > 0 {
-        protect_files(&options, root, ABI::from(version)).context("Applying Landlock policy")?;
-        if version >= 12 {
-            kernel::restrict_namespaces_and_capabilities(false)
-                .context("Restricting capabilities")?;
-        }
+        client_policy(&options, root, version).context("Applying client Landlock policy")?;
     }
     if version < 6 {
         notices.push(format!(

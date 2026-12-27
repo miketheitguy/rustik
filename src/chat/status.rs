@@ -1,13 +1,20 @@
 //! Server data belongs to one connection and is independent of scrollback.
 use crate::wire::Message;
+use std::collections::VecDeque;
 
 const MAX_MOTD_LINES: usize = 256;
 const MAX_MOTD_BYTES: usize = 64 * 1024;
+const MAX_SASLSERV_LINES: usize = 16;
 
 #[derive(Default)]
 pub struct ServerStatus {
     pub open: bool,
     pub sasl_failed: bool,
+    pub external_hint: bool,
+    setup_offered: bool,
+    pub saslserv: VecDeque<String>,
+    pub disconnect_reason: Option<String>,
+    pub pongs_sent: u64,
     pub server: String,
     origin: String,
     pub version: String,
@@ -23,10 +30,29 @@ pub struct ServerStatus {
 }
 
 impl ServerStatus {
+    pub fn offer_setup(&mut self, eligible: bool) -> bool {
+        if !eligible {
+            self.external_hint = false;
+        } else if !self.setup_offered {
+            self.setup_offered = true;
+            self.external_hint = true;
+            return true;
+        }
+        false
+    }
+
+    pub fn record_saslserv(&mut self, text: &str) {
+        if self.saslserv.len() == MAX_SASLSERV_LINES {
+            self.saslserv.pop_front();
+        }
+        self.saslserv.push_back(text.into());
+    }
+
     pub fn disconnected(&mut self) {
         *self = Self {
             open: self.open,
             sasl_failed: self.sasl_failed,
+            pongs_sent: self.pongs_sent,
             ..Self::default()
         };
     }

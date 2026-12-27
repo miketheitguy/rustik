@@ -1,14 +1,17 @@
 //! Linux-only ident worker. No configuration, passwords, IRC parser or terminal.
 #[cfg(target_os = "linux")]
+#[path = "../linux/capabilities.rs"]
+mod capabilities;
+#[cfg(target_os = "linux")]
 #[path = "../linux/filter.rs"]
 mod filter;
-#[cfg(target_os = "linux")]
-#[path = "../linux/ident_caps.rs"]
-mod ident_caps;
 #[cfg(target_os = "linux")]
 #[allow(dead_code)]
 #[path = "../linux/kernel.rs"]
 mod kernel;
+#[cfg(target_os = "linux")]
+#[path = "../linux/landlock_policy.rs"]
+mod landlock_policy;
 #[cfg(target_os = "linux")]
 #[path = "../ident/protocol.rs"]
 mod protocol;
@@ -30,7 +33,7 @@ fn main() -> anyhow::Result<()> {
     ensure!(std::env::args_os().len() == 1, "No command-line options");
     let port = std::env::var("RUSTIK_IDENT_PORT")?.parse::<u16>()?;
     ensure!(port == 113 || port >= 1024, "Invalid ident port");
-    let allow_bind = ident_caps::restrict(port)?;
+    let allow_bind = capabilities::restrict(Some(port))?;
     let auto = std::env::var("RUSTIK_IDENT_AUTO").as_deref() == Ok("1");
     ensure!(!auto || port == 113, "Automatic ident requires TCP 113");
     let ports: GatewayPorts = serde_json::from_str(&std::env::var("RUSTIK_IDENT_GATEWAY_PORTS")?)?;
@@ -57,21 +60,13 @@ fn sandbox(
 ) -> anyhow::Result<()> {
     use anyhow::ensure;
     use landlock::{
-        ABI, Access, AccessFs as Fs, AccessNet as Net, CompatLevel, Compatible, NetPort,
-        PathBeneath, PathFd, RestrictSelfAttr, Ruleset, RulesetAttr, RulesetCreatedAttr,
-        RulesetStatus, Scope,
+        ABI, AccessFs as Fs, AccessNet as Net, NetPort, PathBeneath, PathFd, RulesetCreatedAttr,
     };
     // Preserve the raw version because landlock 0.4 caps its enum at ABI 10.
     let version = kernel::landlock_abi()?;
     let abi = ABI::from(version);
     ensure!(abi >= ABI::V6, "Ident needs Landlock ABI 6");
-    let mut rules = Ruleset::default()
-        .set_compatibility(CompatLevel::HardRequirement)
-        .handle_access(Fs::from_all(abi))?
-        .handle_access(Net::from_all(abi))?
-        .scope(Scope::Signal | Scope::AbstractUnixSocket)?
-        .create()?
-        .add_rule(NetPort::new(port, Net::BindTcp))?;
+    let mut rules = landlock_policy::base(abi)?.add_rule(NetPort::new(port, Net::BindTcp))?;
     if auto {
         for &gateway_port in ports.as_ref() {
             rules = rules.add_rule(NetPort::new(gateway_port, Net::ConnectTcp))?;
@@ -96,17 +91,7 @@ fn sandbox(
             }
         }
     }
-    if abi >= ABI::V8 {
-        rules = rules.all_threads(true)?;
-    }
-    let state = rules.restrict_self()?;
-    ensure!(
-        state.ruleset == RulesetStatus::FullyEnforced && state.no_new_privs,
-        "Incomplete helper sandbox"
-    );
-    if version >= 12 {
-        kernel::restrict_namespaces_and_capabilities(allow_bind && port == 113)?;
-    }
+    landlock_policy::enforce(rules, version, allow_bind && port == 113)?;
     filter::install(true, None)
 }
 
@@ -157,7 +142,7 @@ fn helper_policy() -> anyhow::Result<()> {
     }
     let port = if auto { 113 } else { 9113 };
     kernel::set(libc::PR_SET_NO_NEW_PRIVS, 1)?;
-    let bind = ident_caps::restrict(port)?;
+    let bind = capabilities::restrict(Some(port))?;
     assert!(!bind || auto);
     let ports = protocol::GatewayPorts::try_from(ports).map_err(anyhow::Error::msg)?;
     sandbox(port, auto, &ports, bind)?;

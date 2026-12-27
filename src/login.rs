@@ -168,6 +168,15 @@ impl Login {
         }
     }
 
+    pub fn offers_external(&self) -> bool {
+        self.ready
+            && !self.ls_continues
+            && self
+                .offered
+                .get("sasl")
+                .is_some_and(|list| list.split(',').any(|s| s.eq_ignore_ascii_case("EXTERNAL")))
+    }
+
     fn finish(&mut self) -> Vec<String> {
         if self.ready || self.ended {
             return vec![];
@@ -178,7 +187,7 @@ impl Login {
 
     pub fn receive(&mut self, m: &Message<'_>) -> Result<Vec<String>> {
         match m.command.as_str() {
-            "PING" if !m.arg(0).is_empty() => {
+            "PING" if !m.params.is_empty() => {
                 let token = m.arg(0);
                 // A full-size PING without a trailing colon has room for one extra byte.
                 let colon = if token.len() == 505 && !token.starts_with(':') && !token.contains(' ')
@@ -379,6 +388,30 @@ mod tests {
     fn receive(login: &mut Login, line: &str) -> Result<Vec<String>> {
         login.receive(&Message::parse(line).unwrap())
     }
+    #[test]
+    fn external_requires_a_complete_explicit_advertisement_and_welcome() -> Result<()> {
+        let mut login = Login::default();
+        receive(&mut login, "CAP * LS * :sasl=PLAIN,EXTERNAL")?;
+        assert!(!login.offers_external());
+        receive(&mut login, "CAP * LS :server-time")?;
+        assert!(!login.offers_external());
+        receive(&mut login, ":s 001 n :hello")?;
+        assert!(login.offers_external());
+        receive(&mut login, "CAP n DEL :sasl")?;
+        assert!(!login.offers_external());
+        for cap in ["sasl", "sasl=PLAIN,EXTERNAL-PLUS", "sasl=PLAIN"] {
+            receive(&mut login, &format!("CAP n NEW :{cap}"))?;
+            assert!(!login.offers_external());
+        }
+        receive(&mut login, "CAP n NEW :sasl=external,PLAIN")?;
+        assert!(login.offers_external());
+        receive(&mut login, "CAP n LS * :sasl=EXTERNAL")?;
+        assert!(!login.offers_external());
+        receive(&mut login, "CAP n LS :other")?;
+        assert!(login.offers_external());
+        Ok(())
+    }
+
     #[test]
     fn legacy_server_and_ping_during_login() {
         let mut l = Login::default();

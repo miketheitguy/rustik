@@ -56,6 +56,10 @@ def export_dialog(term, identity, restored):
 def windows_store(binary, home, profile):
     def exercise(term):
         expect_screen(term, b"offline")
+        type_line(term, "/cert setup")
+        expect_screen(term, b"Recommended")
+        type_line(term, "/cert use")
+        expect_screen(term, b"pending")
         type_line(term, "/cert providers")
         expect_screen(term, b"User\\My")
         type_line(term, "/cert create Lab CREATE")
@@ -65,22 +69,42 @@ def windows_store(binary, home, profile):
             provider = os.environ["RUSTIK_TEST_CERT_PROVIDER"]
             assert re.fullmatch("rustik-test-[0-9a-f]{32}", name)
             assert provider in ("software", "vbs ML-DSA-87", "software exportable")
+            type_line(term, "/clear")
+            expect_screen(term, b"\x1b[?25h")
             type_line(term, f"/cert create {provider} cn={name} CREATE")
+            expect_screen(term, b"NickServ")
+            term.write("\x0c")
             data = expect_screen(term, b"Created ")
             while b"\x1b[?25h" not in data.split(b"Created ")[-1]:
                 data.extend(term.output.get(timeout=5))
-            row = re.sub(rb"\x1b\[[0-9;?]*[Hmh]", b"", data.split(b"Created ")[-1])
-            number = re.search(rb"(\d+)\D*$", row)
+            row = re.sub(rb"\x1b\[[0-9;?]*[ -/]*[@-~]", b"", data.split(b"Created ")[-1])
+            number = re.search(rb"show (\d+)", row)
+            assert b"NickServ" in row and b"/cert use" in row, row
+            assert json.loads((home / "config.json").read_text()) == profile
+            shown = re.search(rb"[0-9a-f]{128}", re.sub(rb"\s", b"", row.split(b"NickServ", 1)[-1].split(b"While", 1)[0]))
+            assert shown, row
             assert number, data[-500:]
+            # Clear the previous rows so ConPTY must emit the whole protection
+            # label even when characters coincide with the enrollment output.
+            type_line(term, "/clear")
+            expect_screen(term, b"\x1b[?25h")
             type_line(term, "/cert show " + number[1].decode())
             if provider.endswith("exportable"):
                 expect_screen(term, b"permitted")
                 export_dialog(term, number[1].decode(), b"SHA-512")
             else:
-                # ConPTY may reuse the existing 'r' cell from the previous frame.
-                result = expect_screen(term, b"non-expo")
+                result = expect_screen(term, b"non-exportable")
             if provider.startswith("vbs"):
                 assert b"protected" in result and b"ML-DSA-87" in result
+            type_line(term, "/cert use")
+            expect_screen(term, b"EXTERNAL")
+            saved = json.loads((home / "config.json").read_text())
+            assert saved["Sasl"] == "EXTERNAL"
+            assert saved["ClientCertThumbprint"] == shown[0].decode(), (saved["ClientCertThumbprint"], row)
+            type_line(term, "/cert use")
+            expect_screen(term, b"pending")
+            type_line(term, "/cert clear")
+            expect_screen(term, b"restart")
         type_line(term, "/quit")
 
     launch(binary, home, profile, exercise)
@@ -97,7 +121,7 @@ def managed(binary, home, profile):
         export_dialog(term, "Lab", b"show")
         type_line(term, "/cert list")
         expect_screen(term, b"PEM")
-        type_line(term, "/cert select Lab")
+        type_line(term, "/cert use")
         expect_screen(term, b"EXTERNAL")
         type_line(term, "/cert fingerprint")
         expect_screen(term, b"SHA-512")

@@ -68,6 +68,36 @@ def audit(stream, reader, terminal):
         ":Actual!a@h JOIN #lab", ":srv 353 Actual = #lab :Actual @Ada",
         ":srv 366 Actual #lab :End", ":Ada!a@h NOTICE Actual :test",
     ], [])
+    incoming("CTCP PING UTF-8 payload, case and missing delimiter", [
+        ":Ada!a@h PRIVMSG Actual :\x01pInG  café  東京 ",
+    ], ["NOTICE Ada :\x01PING  café  東京 \x01"])
+    incoming("CTCP channel query receives a private response", [
+        ":Ada!a@h PRIVMSG #lab :\x01CLIENTINFO\x01",
+    ], ["NOTICE Ada :\x01CLIENTINFO ACTION CLIENTINFO FINGER PING TIME USERINFO VERSION\x01"])
+    incoming("CTCP FINGER reveals no personal details", [
+        ":Ada!a@h PRIVMSG Actual :\x01fInGeR\x01",
+    ], ["NOTICE Ada :\x01FINGER Private\x01"])
+    incoming("CTCP USERINFO on a channel reveals no personal details", [
+        ":Ada!a@h PRIVMSG #lab :\x01USERINFO",
+    ], ["NOTICE Ada :\x01USERINFO Private\x01"])
+    incoming("CTCP reply loops, echoes, mixed frames and DCC suppressed", [
+        ":Ada!a@h NOTICE Actual :\x01PING hi\x01",
+        ":Actual!a@h PRIVMSG #lab :\x01VERSION\x01",
+        ":Ada!a@h PRIVMSG #lab :\x01ACTION \x01",
+        ":Ada!a@h PRIVMSG Actual :\x01VERSION\x01\x01PING hi\x01",
+        ":Ada!a@h PRIVMSG Actual :\x01DCC SEND test 1 1\x01",
+    ], [])
+    command("CTCP VERSION sent as a whole frame", "/ctcp Ada version", ["PRIVMSG Ada :\x01VERSION\x01"])
+    command("CTCP reply via NOTICE", "/ctcpreply Ada PING λ", ["NOTICE Ada :\x01PING λ\x01"])
+    command("CTCP rejects channel replies", "/ctcpreply #lab PING no", [])
+    command("CTCP ignore enabled", "/ignore Quiet", [])
+    incoming("No CTCP response to ignored sender", [
+        f":Quiet!a@h PRIVMSG Actual :\x01{verb}\x01" for verb in ("VERSION", "FINGER", "USERINFO")
+    ], [])
+    command("CTCP ignore removed", "/unignore Quiet", [])
+    incoming("CTCP burst limit across rotating senders", [
+        f":Nick{i}!a@h PRIVMSG Actual :\x01PING {i}\x01" for i in range(8)
+    ], [f"NOTICE Nick{i} :\x01PING {i}\x01" for i in range(2)])
     command("Assigned nickname selects joined channel", "hello", ["PRIVMSG #lab :hello"])
     command("Default MODES=3 via shortcut", "/op A B C D",
             ["MODE #lab +ooo A B C", "MODE #lab +o D"])

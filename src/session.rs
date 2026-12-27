@@ -48,6 +48,7 @@ enum State {
 pub struct Session {
     pub chat: Chat,
     pub themes: Themes,
+    setup: crate::cert::Setup,
     profile: Rc<Config>,
     target: Rc<Config>,
     state: State,
@@ -60,6 +61,15 @@ pub struct ConnectionInfo<'a> {
     pub port: u16,
     pub transport: &'a str,
     pub mechanism: Option<&'static str>,
+}
+
+fn offer_certificate(chat: &mut Chat, target: &Config) {
+    let eligible = target.tls
+        && !matches!(target.auth, Authentication::External { .. })
+        && chat.login.offers_external();
+    if chat.status.offer_setup(eligible) {
+        chat.log(0, "·", "SASL EXTERNAL available · /cert setup to create a key pair and certificate · /cert later to dismiss".into(), None);
+    }
 }
 
 impl Session {
@@ -99,6 +109,7 @@ impl Session {
         let (themes, notices) = Themes::open(root, &profile.theme)?;
         let mut session = Self {
             themes,
+            setup: Default::default(),
             chat: Chat::new(&profile.nick, Login::default()),
             target: profile.clone(),
             profile,
@@ -147,13 +158,16 @@ impl Session {
             return Ok(self.profile.clone());
         };
         let mut network = None;
+        let mut directory_name = None;
         let endpoint = if name.contains("://") {
             ensure!(port.is_none(), "Specify the port inside the URL");
             Endpoint::parse(&name)?
         } else if port.is_none()
-            && let Some(endpoint) = Directory::open()?.lookup(&name)?
+            && let directory = Directory::open()?
+            && let Some(endpoint) = directory.lookup(&name)?
         {
             network = Some(name.as_str());
+            directory_name = directory.key(&name).map(str::to_owned);
             endpoint
         } else {
             let host = name.trim_start_matches('[').trim_end_matches(']');
@@ -185,6 +199,7 @@ impl Session {
             same,
         );
         Rc::make_mut(&mut target).ident = ident;
+        Rc::make_mut(&mut target).network = directory_name;
         Ok(target)
     }
 
@@ -203,6 +218,8 @@ impl Session {
             self.profile.clone()
         } else {
             Rc::new(Config {
+                service_aliases: self.profile.service_aliases.clone(),
+                network: None,
                 #[cfg(target_os = "linux")]
                 linux: Default::default(),
                 ident: self.profile.ident.for_target(
@@ -234,7 +251,10 @@ impl Session {
     }
 
     fn start(&mut self) {
+        self.chat.services = self.target.service_aliases.resolve(&self.target);
         self.chat.status.sasl_failed = false;
+        self.chat.status.disconnect_reason = None;
+        self.chat.status.pongs_sent = 0;
         let config = self.target.clone();
         let client = self.ident.clone();
         self.chat.nick.clone_from(&config.nick);
@@ -289,8 +309,14 @@ impl Session {
 
     pub fn failed(&mut self, error: anyhow::Error) {
         self.offline();
-        self.chat
-            .info(format!("Disconnected · {error:#} · /reconnect to retry"));
+        let reason = style::clean(&format!("{error:#}"));
+        let message = format!("Disconnected · {reason} · /reconnect to retry");
+        self.chat.status.disconnect_reason = Some(reason);
+        if self.chat.active != 0 {
+            self.chat
+                .log(self.chat.active, "error", message.clone(), None);
+        }
+        self.chat.log(0, "error", message, None);
     }
 
     async fn close(&mut self, quit: String) {
@@ -305,18 +331,55 @@ impl Session {
         self.offline();
     }
 
+    fn settings_result(&mut self, result: Result<Vec<String>>) {
+        match result {
+            Ok(rows) => {
+                for row in rows {
+                    self.chat.info(style::clean(&row));
+                }
+            }
+            Err(e) => self.chat.info(style::clean(&format!("Settings · {e:#}"))),
+        }
+    }
+
+    #[cfg(windows)]
+    pub async fn poll_certificate(&mut self, editor: &mut crate::config::Editor) -> bool {
+        if let Some(result) = editor.poll_certificate(&mut self.setup).await {
+            self.settings_result(result);
+            return true;
+        }
+        false
+    }
+
+    #[cfg(windows)]
+    pub fn certificate_busy(&self) -> bool {
+        self.setup.busy()
+    }
+
     // Returns true only when the user asked to exit the terminal.
     pub async fn command(&mut self, line: &str, editor: &mut crate::config::Editor) -> bool {
         match self.chat.dispatch(line) {
             Err(error) => self.chat.info(error.to_string()),
-            Ok(Action::Settings(op, args)) => match editor.command(&op, &args, &mut self.themes) {
-                Ok(rows) => {
-                    for row in rows {
-                        self.chat.info(style::clean(&row));
+            Ok(Action::Settings(op, args)) => {
+                let result = if op == "CERT" {
+                    let result =
+                        editor.certificate(&args, &mut self.setup, &self.target, &mut self.themes);
+                    if result.is_ok()
+                        && args.split_whitespace().next().is_some_and(|word| {
+                            matches!(
+                                word.to_ascii_lowercase().as_str(),
+                                "setup" | "later" | "use" | "select" | "create"
+                            )
+                        })
+                    {
+                        self.chat.status.external_hint = false;
                     }
-                }
-                Err(e) => self.chat.info(style::clean(&format!("Settings · {e:#}"))),
-            },
+                    result
+                } else {
+                    editor.command(&op, &args, &mut self.themes)
+                };
+                self.settings_result(result);
+            }
             Ok(Action::Theme(args)) => match self.themes.command(&args) {
                 Ok(rows) => {
                     for row in rows {
@@ -339,6 +402,7 @@ impl Session {
             }
             Ok(Action::Disconnect(quit)) => {
                 self.close(quit).await;
+                self.chat.status.disconnect_reason = Some("Disconnected by request".into());
                 self.chat
                     .info("Disconnected · /connect or /reconnect to return");
             }
@@ -414,8 +478,11 @@ impl Session {
                 Ok(0)
             }
             State::Online(c) => {
-                let n = c.stream.read(buf).await?;
-                ensure!(n > 0, "IRC server closed the connection");
+                let n = c.stream.read(buf).await.context("Reading IRC connection")?;
+                ensure!(
+                    n > 0,
+                    "Server closed the connection without providing a reason"
+                );
                 c.last_received = Instant::now();
                 c.pinged = false;
                 Ok(n)
@@ -439,10 +506,18 @@ impl Session {
                 continue;
             };
             if m.command == "ERROR" {
-                bail!("IRC server error: {}", style::clean(m.arg(0)));
+                let reason = style::clean(&m.params.join(" "));
+                ensure!(
+                    !reason.trim().is_empty(),
+                    "Server sent ERROR without a reason"
+                );
+                bail!("Server error: {reason}");
             }
             let ready = self.chat.login.ready;
             let mut replies = self.chat.receive(&m)?;
+            if matches!(m.command.as_str(), "001" | "CAP") {
+                offer_certificate(&mut self.chat, &self.target);
+            }
             if !ready && self.chat.login.ready {
                 c.ident.take();
                 // 001 can precede 005. One channel per request works even
@@ -453,7 +528,12 @@ impl Session {
                     &self.chat.features,
                 ));
             }
-            send(&mut c.stream, replies).await?;
+            if m.command == "PING" && !replies.is_empty() {
+                send(&mut c.stream, replies).await.context("Sending PONG")?;
+                self.chat.status.pongs_sent = self.chat.status.pongs_sent.saturating_add(1);
+            } else {
+                send(&mut c.stream, replies).await?;
+            }
         }
         Ok(())
     }
@@ -467,7 +547,11 @@ impl Session {
             self.chat.login.ready || c.start.elapsed() < Duration::from_secs(120),
             "Registration timed out"
         );
-        ensure!(idle < Duration::from_secs(240), "IRC server timed out");
+        ensure!(
+            idle < Duration::from_secs(240),
+            "IRC timeout after {} seconds without server traffic",
+            idle.as_secs()
+        );
         if self.chat.login.ready && !c.pinged && idle > Duration::from_secs(120) {
             let ping = format!("PING :rustik-{}", c.start.elapsed().as_secs());
             send(&mut c.stream, vec![ping]).await?;
@@ -548,6 +632,63 @@ fn join_requests(
 mod tests {
     use super::*;
 
+    #[tokio::test]
+    async fn pongs_and_disconnect_details_survive_a_busy_channel() -> Result<()> {
+        let mut s = Session::new(
+            crate::config::test_profile(r#"{"Server":"localhost","Nick":"Tester"}"#),
+            Err(anyhow::anyhow!("test")),
+        )?;
+        let (client, mut server) = tokio::io::duplex(1024);
+        let now = Instant::now();
+        s.state = State::Online(Box::new(Connection {
+            ident: None,
+            ident_notice: String::new(),
+            stream: Box::new(client),
+            transport: "TLS".into(),
+            framer: Framer::default(),
+            start: now,
+            last_received: now,
+            pinged: false,
+        }));
+        s.receive(
+            b"PING :before registration\r\n:irc 001 Tester :welcome\r\n:Tester JOIN #lab\r\n",
+        )
+        .await?;
+        s.chat.status.open = true;
+        s.receive(b":irc PI").await?;
+        s.receive(b"NG :after registration\r\nPING :\r\n").await?;
+        let expected = b"PONG :before registration\r\nPONG :after registration\r\nPONG :\r\n";
+        let mut received = [0; 128];
+        timeout(
+            Duration::from_secs(1),
+            server.read_exact(&mut received[..expected.len()]),
+        )
+        .await??;
+        assert_eq!(&received[..expected.len()], expected);
+        let failure = s
+            .receive(b"ERROR :Closing Link: Ping timeout\r\n")
+            .await
+            .unwrap_err();
+        s.failed(failure);
+        assert!(s.chat.status.open && s.offline_now());
+        assert_eq!(s.chat.status.pongs_sent, 3);
+        assert!(
+            s.chat
+                .status
+                .disconnect_reason
+                .as_deref()
+                .unwrap()
+                .contains("Ping timeout")
+        );
+        for buffer in &s.chat.buffers {
+            assert!(buffer.log.back().unwrap().body.contains("Ping timeout"));
+        }
+        s.start();
+        assert_eq!(s.chat.status.pongs_sent, 0);
+        assert!(s.chat.status.disconnect_reason.is_none());
+        Ok(())
+    }
+
     #[test]
     fn reconnect_uses_assigned_safe_channel_name() {
         let f = crate::features::Features::default();
@@ -591,6 +732,52 @@ mod tests {
                 ["CAP LS 302", "NICK Tester", "USER rustik 0 * :rustik"]
             );
         }
+    }
+
+    #[tokio::test]
+    async fn setup_is_local_once_per_tls_login_and_dismissible() -> Result<()> {
+        let profile = crate::config::test_profile(r#"{"Server":"localhost","Nick":"Tester"}"#);
+        let mut s = Session::new(profile, Err(anyhow::anyhow!("test")))?;
+        let mut editor = crate::config::Editor::file(std::path::Path::new("test.json"), "{}")?;
+        let welcome = Message::parse(":s 001 Tester :welcome").unwrap();
+        let new = Message::parse("CAP Tester NEW :sasl=PLAIN,EXTERNAL").unwrap();
+        s.chat.receive(&welcome)?;
+        offer_certificate(&mut s.chat, &s.target);
+        assert!(!s.chat.status.external_hint);
+        s.chat.receive(&new)?;
+        let plain = s.for_endpoint(Endpoint::parse("irc://localhost")?);
+        offer_certificate(&mut s.chat, &plain);
+        assert!(!s.chat.status.external_hint);
+        let external = crate::config::test_profile(
+            r#"{"Server":"localhost","Nick":"Tester","Sasl":"EXTERNAL","ClientCertThumbprint":"abababababababababababababababababababababababababababababababab"}"#,
+        );
+        offer_certificate(&mut s.chat, &external);
+        assert!(!s.chat.status.external_hint);
+        offer_certificate(&mut s.chat, &s.target);
+        assert!(s.chat.status.external_hint);
+        assert!(!s.command("/cert later", &mut editor).await);
+        assert!(!s.chat.status.external_hint);
+        s.chat.receive(&new)?;
+        offer_certificate(&mut s.chat, &s.target);
+        assert!(!s.chat.status.external_hint);
+        assert_eq!(
+            s.chat.buffers[0]
+                .log
+                .iter()
+                .filter(|row| row.body.contains("key pair"))
+                .count(),
+            1
+        );
+        s.chat.reset_connection();
+        s.chat.receive(&new)?;
+        s.chat.receive(&welcome)?;
+        offer_certificate(&mut s.chat, &s.target);
+        assert!(s.chat.status.external_hint);
+        s.chat
+            .receive(&Message::parse("CAP Tester DEL :sasl").unwrap())?;
+        offer_certificate(&mut s.chat, &s.target);
+        assert!(!s.chat.status.external_hint);
+        Ok(())
     }
 
     #[tokio::test]

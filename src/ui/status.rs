@@ -21,6 +21,10 @@ pub(super) struct Window {
 }
 
 impl Window {
+    pub(super) fn scroll(&mut self, rows: isize) {
+        self.offset = self.offset.saturating_add_signed(rows).min(self.limit);
+    }
+
     pub(super) fn navigate(&mut self, key: KeyCode) {
         self.offset = match key {
             KeyCode::Up => self.offset.saturating_sub(1),
@@ -143,7 +147,7 @@ impl Window {
             String::new()
         };
         let hints = if width >= 72 {
-            "  Esc  Back    ↑↓  Scroll    PgUp/PgDn  Page    Home/End"
+            "  Esc  Back   F3 Copy   ↑↓ Scroll   PgUp/PgDn   Home/End"
         } else if width >= 40 {
             " Esc  Back   PgUp/PgDn"
         } else {
@@ -171,6 +175,7 @@ fn field(theme: &Theme, (label, value): (&str, &str), width: usize) -> Vec<Line<
     let color = match label {
         "SASL" if value.ends_with("· Failed") => theme.alert,
         "Transport" if value == "PLAINTEXT" => theme.alert,
+        "Reason" => theme.alert,
         "Network" | "Nickname" => theme.accent,
         _ => theme.ink,
     };
@@ -237,6 +242,9 @@ fn details(c: &Chat, theme: &Theme, info: &ConnectionInfo<'_>, width: usize) -> 
         });
     let transport = if active { info.transport } else { "—" };
     let mut rows = vec![Line::default()];
+    if let Some(reason) = &s.disconnect_reason {
+        rows.extend(field(theme, ("Reason", reason), width));
+    }
     let mut pair = |a: (&str, &str), b: (&str, &str)| {
         if width < 76 {
             rows.extend(field(theme, a, width));
@@ -267,6 +275,24 @@ fn details(c: &Chat, theme: &Theme, info: &ConnectionInfo<'_>, width: usize) -> 
             count(s.global_users)
         );
         pair(("Users", &users), ("Channels", &count(s.channels)));
+    }
+    rows.extend(field(
+        theme,
+        ("PONGs sent", &s.pongs_sent.to_string()),
+        width,
+    ));
+    if s.external_hint {
+        rows.extend(field(
+            theme,
+            (
+                "EXTERNAL",
+                "/cert setup to create a key pair and certificate",
+            ),
+            width,
+        ));
+    }
+    for text in &s.saslserv {
+        rows.extend(field(theme, ("SaslServ", text), width));
     }
     if !s.created.is_empty() {
         rows.push(Line::styled(
@@ -330,6 +356,35 @@ mod tests {
     }
 
     #[test]
+    fn saslserv_is_visible_in_status_without_changing_authentication() {
+        let mut c = login();
+        c.receive(&Message::parse(":SaslServ!svc@host NOTICE nick :Welcome Éva").unwrap())
+            .unwrap();
+        let view = screen(&mut Window::default(), &c, "TLS 1.3", 84);
+        assert!(
+            view.contains("SaslServ") && view.contains("Welcome Éva"),
+            "{view}"
+        );
+        assert_eq!(c.buffers.len(), 1);
+        assert!(c.login.account.is_none());
+        c.reset_connection();
+        assert!(c.status.saslserv.is_empty());
+    }
+
+    #[test]
+    fn disconnect_remains_visible_after_clearing_history() {
+        let mut c = login();
+        c.status.disconnect_reason = Some("Server error: Ping timeout".into());
+        c.status.pongs_sent = 7;
+        c.input("/clear -all").unwrap();
+        let view = screen(&mut Window::default(), &c, "offline", 84);
+        assert!(
+            view.contains("Ping timeout") && view.contains("PONGs sent") && view.contains('7'),
+            "{view}"
+        );
+    }
+
+    #[test]
     fn authentication_and_account_are_independent() {
         let mut window = Window::default();
         let mut c = login();
@@ -385,6 +440,12 @@ mod tests {
         assert!(screen(&mut window, &c, "PLAINTEXT", 40).contains("Message-39"));
         window.navigate(KeyCode::Home);
         assert!(screen(&mut window, &c, "PLAINTEXT", 100).contains("Message-0 "));
+        window.scroll(3);
+        assert_eq!(window.offset, 3);
+        window.scroll(1000);
+        assert_eq!(window.offset, window.limit);
+        window.scroll(-1000);
+        assert_eq!(window.offset, 0);
         c.receive(&Message::parse(":s 422 nick :missing").unwrap())
             .unwrap();
         let view = screen(&mut window, &c, "PLAINTEXT", 80);
