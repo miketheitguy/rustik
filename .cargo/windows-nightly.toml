@@ -11,7 +11,7 @@ rustflags = [
 [target.aarch64-pc-windows-msvc]
 rustflags = [
     "-Z", "stack-protector=all",
-    "-Z", "branch-protection=bti,pac-ret,b-key",
+    "-Z", "branch-protection=bti,pac-ret,leaf,b-key",
     "-Z", "src-hash-algorithm=sha256",
 ]
 

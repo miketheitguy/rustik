@@ -27,7 +27,23 @@ def check_image(path, arch):
     assert struct.unpack_from("<H", image, opt)[0] == 0x20B, "Expected PE32+"
     dll_flags, = struct.unpack_from("<H", image, opt+70)
     assert dll_flags & 0x4160 == 0x4160, "Expected high entropy, ASLR, NX and CFG"
-    for api in (b"CryptExportPublicKeyInfo", b"CryptEncodeObjectEx", b"BCryptHash",
+    # PE32+ load configuration (directory 10). A CFG header bit alone
+    # doesn't establish instrumentation or a populated indirect target table.
+    config, length = struct.unpack_from("<II", image, opt + 112 + 10*8)
+    assert length >= 148, "Missing load configuration"
+    for i in range(sections):
+        header = opt + size + 40*i
+        rva, length, raw = struct.unpack_from("<III", image, header + 12)
+        if rva <= config and config + 148 <= rva + length:
+            base = raw + config - rva
+            cookie, = struct.unpack_from("<Q", image, base + 88)
+            table, count, guard = struct.unpack_from("<QQI", image, base + 128)
+            assert cookie and table and count and guard & 0x500 == 0x500, "Missing security cookie or CFG table"
+            break
+    else:
+        raise AssertionError("Invalid load configuration address")
+    for api in (b"GetProcessMitigationPolicy", b"SetProcessMitigationPolicy", b"SetDefaultDllDirectories",
+                b"CryptExportPublicKeyInfo", b"CryptEncodeObjectEx", b"BCryptHash",
                 b"NCryptSignHash", b"CryptVerifyCertificateSignatureEx",
                 b"CertSetCertificateContextProperty", b"CryptAcquireCertificatePrivateKey"):
         assert api + b"\0" in image, f"Missing {api!r} in {path}"

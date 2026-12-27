@@ -362,6 +362,27 @@ mod tests {
     use tokio::net::TcpListener;
 
     #[test]
+    fn mutated_gateway_responses_remain_bounded_and_local() {
+        let router = "192.0.2.1:5351".parse().unwrap();
+        crate::mutations::exercise(b"http://192.0.2.1:5000/control", |data| {
+            if let Ok(url) = std::str::from_utf8(data)
+                && let Ok(ep) = endpoint(url, router, None)
+            {
+                assert_eq!(ep.server.ip(), router.ip());
+                assert!(!ep.path.contains(['\r', '\n']));
+            }
+        });
+        crate::mutations::exercise(b"4\r\n<r/>\r\n0\r\n\r\n", |data| {
+            if let Ok(body) = unchunk(data) {
+                assert!(body.len() <= data.len());
+                if let Ok(text) = std::str::from_utf8(&body) {
+                    let _ = xml(text);
+                }
+            }
+        });
+    }
+
+    #[test]
     fn reject_redirects_entities_and_malformed_chunks() -> Result<()> {
         let router = "192.0.2.1:5351".parse()?;
         let base = endpoint("http://192.0.2.1:1234/root.xml", router, None)?;

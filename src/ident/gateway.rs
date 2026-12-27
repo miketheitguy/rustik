@@ -398,6 +398,12 @@ mod tests {
         response[1] = 130;
         response[42..44].copy_from_slice(&55000u16.to_be_bytes());
         assert_eq!(check_pcp(&request, &response)?.0, 55000);
+        crate::mutations::exercise(&response, |data| {
+            if check_pcp(&request, data).is_ok() {
+                assert_eq!(data[24..42], request[24..42]);
+                assert_eq!(data[60..80], request[60..80]);
+            }
+        });
         for i in [1, 3, 24, 36, 40, 60, 79] {
             let mut wrong = response.clone();
             wrong[i] ^= 1;

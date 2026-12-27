@@ -1,0 +1,2 @@
+:s 005 nick CASEMAPPING=rfc1459 PREFIX=(ov)@+ CHANMODES=b,k,l,im :are supported
+:s MODE #test +ov alice bob

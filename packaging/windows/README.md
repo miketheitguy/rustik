@@ -16,6 +16,14 @@ The single release file is **`target/msix/rustik.msixbundle`**. Windows selects 
 
 Sign the **bundle** before installation. The component packages can remain unsigned. Microsoft’s [bundling guidance](https://learn.microsoft.com/en-us/windows/msix/packaging-tool/bundle-msix-packages) advises continuing to distribute updates as bundles once you publish one. Increment the manifest version for each release.
 
+### Process hardening
+
+The desktop and isolated clients set the same baseline before reading the profile. [Windows process policies](https://learn.microsoft.com/en-us/windows/win32/api/processthreadsapi/nf-processthreadsapi-setprocessmitigationpolicy) prohibit dynamic code without thread opt-out or remote downgrade, block remote and low-integrity images, prefer System32 and enable permanent strict handle checking. Startup stops with an operation-specific error if setup or verification fails. `/security` queries the effective policies.
+
+`SetDefaultDllDirectories(LOAD_LIBRARY_SEARCH_DEFAULT_DIRS)` drops the working directory and PATH from default DLL searches. Static imports have already loaded at this point. Keep the package dependency graph available for VCLibs. Test Windows Hello, certificate signing, terminal input and attachment review before tightening provider or DLL restrictions. Strict CFG, child-process restrictions and legacy extension blocking remain compatibility evaluations.
+
+ARM64 releases request BTI and B-key PAC-RET including leaf functions in Rust, the rebuilt standard library and Clang C code. Handwritten assembly has separate coverage. PE tests inspect CFG metadata, the security cookie and ARM64 instructions. These checks cannot prove hardware enforcement. Test the installed alias on real ARM64 hardware.
+
 ### Required capabilities
 
 Every installation includes all three [Windows capabilities](https://learn.microsoft.com/en-us/windows/apps/package-and-deploy/app-capability-declarations).
@@ -51,13 +59,14 @@ DCC offers supply no verifiable URL. Rustik omits the source and referrer to use
 Use an existing trusted **code-signing** identity whose subject matches the manifest publisher. The default publisher CN=Rustik Development is a placeholder. An IRC client certificate is a separate identity. The following example uses a thumbprint in the current user's personal store, supplied in `RUSTIK_SIGNING_THUMBPRINT`, from a Visual Studio developer shell. See [Microsoft SignTool guidance](https://learn.microsoft.com/en-us/windows/msix/package/sign-app-package-using-signtool).
 
 ```powershell
-$cert = Get-Item -LiteralPath "Cert:\CurrentUser\My\$env:RUSTIK_SIGNING_THUMBPRINT"
-./packaging/windows/build.ps1 -Publisher $cert.Subject
-$file = (Resolve-Path target/msix/rustik.msixbundle).Path
-signtool sign /fd SHA256 /sha1 $cert.Thumbprint $file
-if ($LASTEXITCODE) { throw 'Signing failed' }
-signtool verify /pa /v $file
-if ($LASTEXITCODE) { throw 'Signature validation failed' }
+./packaging/windows/build-signed.ps1 -TimestampUrl $env:RUSTIK_TIMESTAMP_URL
+```
+
+Supply the HTTPS RFC 3161 timestamp endpoint from your signing provider. The script checks certificate validity and chain trust, uses its subject for the publisher, signs with SHA-256 and verifies the signature and timestamp. Use only the verified file path printed on success under `target/msix-signed/`. This keeps the unsigned development bundle separate. A different publisher changes package identity. Plan profile migration when transitioning to a signed release.
+
+To install a verified bundle, set `$file` to the reported path on the test machine and run
+
+```powershell
 Add-AppxPackage -Path $file
 ./packaging/windows/test-installed.ps1
 ```

@@ -205,6 +205,19 @@ mod tests {
     use super::*;
     use crate::login::Login;
 
+    #[test]
+    fn mutated_ctcp_frames_cannot_smuggle_delimiters() {
+        crate::mutations::exercise(b"\x01PING example token\x01", |data| {
+            if let Ok(body) = std::str::from_utf8(data)
+                && let Some(frame) = parse(body)
+            {
+                for field in [frame.command, frame.params] {
+                    assert!(!field.contains(['\0', '\x01', '\r', '\n']));
+                }
+            }
+        });
+    }
+
     fn receive(chat: &mut Chat, line: &str) -> Vec<String> {
         chat.receive(&Message::parse(line).unwrap()).unwrap()
     }

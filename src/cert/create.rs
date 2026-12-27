@@ -196,6 +196,21 @@ impl Options {
 mod tests {
     use super::*;
     #[test]
+    fn mutated_subjects_keep_control_characters_out_of_attributes() {
+        crate::mutations::exercise("alg=P-384 cn=\"Éva A\" c=DE".as_bytes(), |data| {
+            if let Ok(args) = std::str::from_utf8(data)
+                && let Ok(opts) = Options::parse("software", args)
+            {
+                assert!(
+                    opts.subject
+                        .iter()
+                        .all(|(_, value)| !value.contains(char::is_control))
+                );
+            }
+        });
+    }
+
+    #[test]
     fn parses_subject_without_attribute_injection() -> Result<()> {
         let opts = Options::parse("software", r#"alg=P-384 cn="Éva A, O=literal" c=de"#)?;
         assert_eq!(opts.algorithm, Algorithm::P384);

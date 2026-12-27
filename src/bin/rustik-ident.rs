@@ -12,6 +12,9 @@ mod kernel;
 #[cfg(target_os = "linux")]
 #[path = "../linux/landlock_policy.rs"]
 mod landlock_policy;
+#[cfg(all(test, target_os = "linux"))]
+#[path = "../mutations.rs"]
+mod mutations;
 #[cfg(target_os = "linux")]
 #[path = "../ident/protocol.rs"]
 mod protocol;

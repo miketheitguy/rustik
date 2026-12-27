@@ -153,6 +153,11 @@ fn strict_policy() -> Result<()> {
         return Ok(());
     }
     let (config, notices) = prepare(profile, &root, None)?;
+    assert!(
+        security_report()
+            .iter()
+            .any(|row| row.contains("MDWE · on · executable mseal · on"))
+    );
     println!("{notices:?}");
     assert_eq!(config.linux.sasl.as_ref().unwrap().as_str(), "café");
     config.linux.check_port(7001)?;

@@ -1,6 +1,6 @@
 # Working on Rustik
 
-This file applies to the whole repository. It records project decisions and why they matter. It was checked against the 0.1.16 tree. When changing a decision, update the relevant section, tests and user documentation together. Keep this guide useful across machines. Leave out credentials, real profiles, personal paths and transient build logs.
+This file applies to the whole repository. It records project decisions and why they matter. It was checked against the 0.1.17 tree. When changing a decision, update the relevant section, tests and user documentation together. Keep this guide useful across machines. Leave out credentials, real profiles, personal paths and transient build logs.
 
 ## Product and scope
 
@@ -90,6 +90,13 @@ This file applies to the whole repository. It records project decisions and why 
 - **Happy Eyeballs v3** remains a [design and scheduler evaluation](docs/happy-eyeballs.md). `src/session.rs` still uses Tokio TCP connect or sequential per-address attempts with ident. Plan an IRC-specific scheduler with Mozilla's implementation as a timing reference. Omit HTTP, QUIC and related discovery. TCP success establishes reachability only. Preserve original-host TLS verification, one client signing flow, bounded racing, cancellation of losing ident registrations and exactly one IRC registration. Never retry user cancellation or a rejected certificate as a transport failure.
 - **DCC transfers remain disabled.** `src/attachment.rs` provides only the Windows save boundary. Future receivers must obtain consent and verify completion before `PendingDownload::finish`. Accept a validated leaf name only. Stage privately, reject reparse paths, reserve a new `Windows.Storage.DownloadsFolder` file with `FailIfExists` and clean up partial failures.
 - Use `IAttachmentExecute::Save` with the real local path and stable client GUID. Leave source and referrer unset because DCC supplies no verifiable URL. With Win32 access review the destination. For broker-only access review the staged file first and copy it over only the empty reservation. Never retry a rejected review or execute a download. Check Mark of the Web in tests. Windows policy controls marking and scanning, so do not promise SmartScreen enforcement.
+
+## Security checks introduced in 0.1.17
+
+- Keep `/security` local, reserved and usable offline. Windows reads current process policy through `src/windows_security.rs`. Linux records the results of sandbox installation before the terminal starts. Avoid opening new procfs paths or granting extra syscalls for status reporting.
+- Initialize Windows process protections before configuration or worker startup. Check the effective policy after setting it. Require ACG without opt-outs, strict handles, image load restrictions and restricted DLL search. Keep the same protections for desktop and MSIX. Test irreversible settings in a fresh process. ARM64 PAC-RET includes leaf functions.
+- Run `tools/security.py` on both hosts for RustSec, Miri, sanitizers and fuzz coverage. GitHub Actions is temporarily disabled at repository level by request. Keep checks runnable locally. Only restore Actions when requested.
+- `packaging/windows/build-signed.ps1` requires a trusted code-signing identity and timestamp service. Keep its output separate from the existing unsigned upgrade line. Never use an IRC identity or change machine trust to sign a build.
 
 ## Changes, tests and releases
 

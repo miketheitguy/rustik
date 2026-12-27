@@ -91,7 +91,9 @@ def windows_store(binary, home, profile):
             type_line(term, "/cert show " + number[1].decode())
             if provider.endswith("exportable"):
                 expect_screen(term, b"permitted")
-                export_dialog(term, number[1].decode(), b"SHA-512")
+                # ConPTY can reuse a digit from the previously visible PEM.
+                # Wait for the restored chat footer. Verify the digest below.
+                export_dialog(term, number[1].decode(), b"Older")
             else:
                 result = expect_screen(term, b"non-exportable")
             if provider.startswith("vbs"):

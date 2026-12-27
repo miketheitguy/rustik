@@ -54,7 +54,7 @@ fn main() {
     }
     let return_protection = match env::var("TARGET").as_deref() {
         Ok("x86_64-pc-windows-msvc") => ["-C", "link-arg=/CETCOMPAT"],
-        Ok("aarch64-pc-windows-msvc") => ["-Z", "branch-protection=bti,pac-ret,b-key"],
+        Ok("aarch64-pc-windows-msvc") => ["-Z", "branch-protection=bti,pac-ret,leaf,b-key"],
         _ => return,
     };
 

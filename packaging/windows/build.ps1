@@ -1,7 +1,8 @@
 # Build a single unsigned x64 + ARM64 MSIX bundle. Signing and installation are separate.
 [CmdletBinding()]
 param(
-    [string]$Publisher = 'CN=Rustik Development'
+    [string]$Publisher = 'CN=Rustik Development',
+    [string]$OutputDirectory = "$PSScriptRoot\..\..\target\msix"
 )
 
 Set-StrictMode -Version Latest
@@ -58,7 +59,7 @@ try {
         if ($LASTEXITCODE) { throw "MakeAppx failed to package $arch" }
     }
 
-    $output = "$root\target\msix"
+    $output = [IO.Path]::GetFullPath($OutputDirectory)
     $null = New-Item -ItemType Directory -Path $output -Force
     $bundle = Join-Path $output 'rustik.msixbundle'
     & $tools bundle /o /bv $version /d $packages /p $bundle

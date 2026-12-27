@@ -8,14 +8,14 @@ The [Windows MSIX bundle](packaging/windows/README.md) includes native x64 and A
 
 ## Start chatting
 
-On Windows, install Visual Studio C++ Build Tools, the Windows SDK and CMake. Build the x64 client and certificate helper from PowerShell with the pinned MSVC nightly and Rust sources.
+On Windows, install Visual Studio C++ Build Tools, the Windows SDK and CMake. Build the x64 client from PowerShell with the pinned MSVC nightly and Rust sources. Certificate management runs inside the client.
 
 ```powershell
 rustup toolchain install nightly-2026-10-01 --profile minimal --component rust-src
 ./packaging/windows/release.ps1
 ```
 
-For native Windows ARM64 binaries, install the MSVC ARM64 build tools and C++ Clang Compiler for Windows. Run `./packaging/windows/release.ps1 -Architecture arm64` to build the client and certificate helper in `target\release\arm64`. AWS-LC needs `clang-cl.exe` for ARM64. If Clang is installed separately, point `$env:CC_aarch64_pc_windows_msvc` at its absolute path. The desktop executables require the ARM64 Visual C++ runtime.
+For native Windows ARM64 binaries, install the MSVC ARM64 build tools and C++ Clang Compiler for Windows. Run `./packaging/windows/release.ps1 -Architecture arm64` to build the client in `target\release\arm64`. AWS-LC needs `clang-cl.exe` for ARM64. If Clang is installed separately, point `$env:CC_aarch64_pc_windows_msvc` at its absolute path. The desktop executable requires the ARM64 Visual C++ runtime.
 
 Windows release and MSIX scripts enable `-Z stack-protector=all` for target Rust code, including the rebuilt standard library. The build checks for stack protection and the required MSVC flags. A direct stable `cargo build --release` is a development build without the nightly stack protection.
 
@@ -321,6 +321,15 @@ Prefer SASL for automatic authentication. Rustik never sends a NickServ password
 ## Encoding and compatibility
 
 **UTF-8 is mandatory**, including before registration and on networks without `UTF8ONLY`. Rustik drops an invalid incoming line, displays a warning and resumes at the next line. A legacy server can work if it carries valid UTF-8. Long chat messages split at grapheme boundaries within IRC's byte limit. Use a font with glyphs for your languages.
+
+## Check process protections
+
+Type `/security` in any conversation, including while offline. It runs locally. Use F2 for TLS and login details.
+
+- Windows reports the current process policies for dynamic code, image loading, invalid handles, CFG and the architecture-specific shadow stack or pointer authentication policy. An unsupported query displays `unknown`. The DLL search setting records a successful startup call.
+- Linux reports the sandbox mode, Landlock ABI, seccomp installation, MDWE, executable mapping seals and startup thread hardware status. The client records these during sandbox setup so it needs no additional file or syscall permissions to answer the command.
+
+Hardware policy, compiler instrumentation and actual hardware enforcement are different checks. See the [Windows release guide](packaging/windows/README.md) and [local security checks](tests/README.md#security-checks).
 
 ## Resource and security limits
 

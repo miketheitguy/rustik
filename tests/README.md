@@ -148,6 +148,12 @@ Save the unmodified [Modern IRC HTML](https://modern.ircdocs.horse/) as `target/
 
 ### Security checks
 
+Run `python tools/security.py` on Windows x64 and `python3 tools/security.py` on Linux x86-64 from the repository root. These local checks work independently of GitHub Actions. Install `cargo-deny`, the pinned `nightly-2026-10-01` toolchain with `rust-src` and `miri`, and the normal platform build tools. Windows needs the MSVC ASan runtime on PATH. Linux needs `cargo-fuzz` and a C++ compiler.
+
+The runner checks the application and fuzz lockfiles against RustSec and source policy, runs parser mutations, and executes the wire tests under Miri. Windows additionally runs the AddressSanitizer suite. Linux runs 10,000 coverage-guided libFuzzer cases with AddressSanitizer against the actual wire and ISUPPORT parsers. The seeds are tracked. Generated corpus entries and crash files stay local. Reproduce a failure with `cargo +nightly-2026-10-01 fuzz run irc <artifact>` and add a minimized regression case.
+
+The Windows process-policy test applies irreversible settings in a disposable child. The opt-in temporary AppContainer tests also apply them before Passport preflight and Downloads review. Linux's strict sandbox test checks the status recorded for `/security`. Run `tests/terminal.py` against the release binary to exercise the local command while disconnected.
+
 Run `cargo deny --locked check advisories`, `cargo clippy --locked --all-targets -- -D warnings` and `cargo test --locked`. For Windows releases use an x64 Visual Studio developer shell with the Windows SDK and the pinned nightly with rust-src. The optional ASan test also needs the MSVC AddressSanitizer runtime on PATH.
 
 ```powershell

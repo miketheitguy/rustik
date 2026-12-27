@@ -289,6 +289,22 @@ fn prefer_tls(urls: &mut [String]) {
 mod tests {
     use super::*;
     #[test]
+    fn mutated_server_urls_keep_authority_and_channel_separate() {
+        crate::mutations::exercise(b"ircs://[2001:db8::1]:6697/%23caf%C3%A9", |data| {
+            if let Ok(url) = std::str::from_utf8(data)
+                && let Ok(parsed) = Endpoint::parse(url)
+            {
+                assert_ne!(parsed.port, 0);
+                assert!(!parsed.host.contains(['@', '/', '\0']));
+                if let Some(channel) = parsed.channel {
+                    assert!(!channel.contains(char::is_control));
+                    assert!(!channel.contains([' ', '/', ',', ':']));
+                }
+            }
+        });
+    }
+
+    #[test]
     fn urls_validate_authority_utf8_and_one_channel() {
         let e = Endpoint::parse("IRCS://[::1]:7001/%23caf%C3%A9").unwrap();
         assert_eq!(

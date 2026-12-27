@@ -809,6 +809,7 @@ mod tests {
     #[test]
     #[ignore = "run via tests/hello_appcontainer.py in an isolated process"]
     fn hello_appcontainer_preflight() -> Result<()> {
+        crate::windows_security::initialize()?;
         let app = token_sid(TokenAppContainerSid)?.context("Expected AppContainer token")?;
         ensure!(
             app.starts_with("S-1-15-2-"),

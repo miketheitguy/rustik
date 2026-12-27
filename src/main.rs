@@ -14,6 +14,8 @@ mod isolation;
 mod linux;
 mod login;
 mod masks;
+#[cfg(test)]
+mod mutations;
 mod replies;
 mod servers;
 mod services;
@@ -26,6 +28,8 @@ mod ui;
 mod vectors;
 #[cfg(windows)]
 mod windows_input;
+#[cfg(windows)]
+mod windows_security;
 mod wire;
 
 use anyhow::{Context, Result, ensure};
@@ -44,6 +48,8 @@ use wire::validate;
 use {crossterm::event::EventStream, futures_util::StreamExt};
 
 fn main() -> Result<()> {
+    #[cfg(windows)]
+    windows_security::initialize()?;
     #[cfg(target_os = "linux")]
     linux::drop_capabilities()?;
     let (options, editor) = config::load()?;

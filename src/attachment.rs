@@ -366,7 +366,8 @@ mod tests {
         incoming.writer().write_all(&bytes)?;
         let error = incoming
             .publish(destination, |path| {
-                assert_eq!(path, target);
+                // WinRT expands short (8.3) TEMP paths on some Windows hosts.
+                assert_eq!(path.canonicalize()?, target.canonicalize()?);
                 assert_eq!(fs::read(path)?, bytes);
                 anyhow::bail!("blocked")
             })
@@ -418,6 +419,7 @@ mod tests {
     #[tokio::test(flavor = "current_thread")]
     #[ignore = "creates and removes a unique test file in the actual Windows Downloads folder"]
     async fn native_downloads() -> Result<()> {
+        crate::windows_security::initialize()?;
         let root = TestDir::new()?;
         let mut nonce = [0; 16];
         getrandom::fill(&mut nonce).map_err(|_| anyhow::anyhow!("Cannot generate test ID"))?;
