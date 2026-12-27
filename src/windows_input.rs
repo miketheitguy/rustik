@@ -122,7 +122,15 @@ impl Input {
             VK_TAB => KeyCode::Tab,
             _ => return None,
         };
-        Some(Event::Key(KeyEvent::new(code, KeyModifiers::NONE)))
+        let modifiers = if matches!(code, KeyCode::Up | KeyCode::Down)
+            && k.control_key_state
+                .has_state(LEFT_CTRL_PRESSED | RIGHT_CTRL_PRESSED)
+        {
+            KeyModifiers::CONTROL
+        } else {
+            KeyModifiers::NONE
+        };
+        Some(Event::Key(KeyEvent::new(code, modifiers)))
     }
 }
 

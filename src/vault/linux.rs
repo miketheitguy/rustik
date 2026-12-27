@@ -160,7 +160,7 @@ pub fn draw(f: &mut ratatui::Frame<'_>) {
                 "•".repeat(p.pin.as_ref().map_or(0, LockedPin::count))
             ),
             State::Touch => {
-                "Touch the selected key when it flashes. Enrollment requires several touches."
+                "Touch the selected key when it flashes. A new credential may need a second touch."
                     .into()
             }
             State::Cancelled => "Cancelled. Waiting for device operation to finish…".into(),
@@ -253,15 +253,27 @@ impl Drop for Token {
     }
 }
 impl Device for Token {
-    fn register(&mut self, client: &[u8], user: &[u8; 32], exclude: &[u8]) -> Result<Vec<u8>> {
+    fn register(
+        &mut self,
+        client: &[u8],
+        user: &[u8; 32],
+        exclude: &[Vec<u8>],
+        input: &[u8; 32],
+    ) -> Result<Registration> {
         self.check()?;
-        let data = self.devices[self.index].register(self.pin.as_c_str(), client, user, exclude)?;
+        let data =
+            self.devices[self.index].register(self.pin.as_c_str(), client, user, exclude, input)?;
         self.check()?;
         Ok(data)
     }
-    fn assertion(&mut self, client: &[u8], cred: &Credential) -> Result<Assertion> {
+    fn assertion(
+        &mut self,
+        client: &[u8],
+        cred: &Credential,
+        input: &[u8; 32],
+    ) -> Result<Assertion> {
         self.check()?;
-        let data = self.devices[self.index].assertion(self.pin.as_c_str(), client, cred)?;
+        let data = self.devices[self.index].assertion(self.pin.as_c_str(), client, cred, input)?;
         self.check()?;
         Ok(data)
     }

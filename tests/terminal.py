@@ -254,6 +254,23 @@ def irc_session(server, terminal, stage):
         enter("")
         expect("PRIVMSG #lab :paste 🌐 /quit 界")
 
+        # Arrow recall is local to the buffer, editable, and restores the
+        # unsent UTF-8 draft with its cursor when we return to the newest line.
+        keys("\x1b[A")
+        enter("!")
+        expect("PRIVMSG #lab :paste 🌐 /quit 界!")
+        keys("界x\x1b[D\x1b[A\x1b[B")
+        enter("!")
+        expect("PRIVMSG #lab :界!x")
+        enter("/query Ada")
+        keys("\x1b[A")
+        enter("private")
+        expect("PRIVMSG Ada :private")
+        enter("/go #lab")
+        keys("\x1b[A\x1b[A")
+        enter("?")
+        expect("PRIVMSG #lab :界!x?")
+
         # SGR wheel and touch-as-button motion. Preserve the unsent draft
         # and respond to keepalives even while reading older messages.
         for index in range(24):
@@ -286,12 +303,27 @@ def irc_session(server, terminal, stage):
             expect_screen(terminal, b"dismissed")
             send("PING :after-dismissal")
             expect("PONG :after-dismissal")
+        # The nick pane at 24 rows fits 19 names. Ctrl+Down reveals the
+        # twentieth. Neither modified arrow should replace the draft.
+        users = " ".join(f"User{i:02}" for i in range(17))
+        send(f":s 353 Tester = #lab :@Ada Tester {users} ZZZTail")
+        send(":s 366 Tester #lab :end")
+        expect_screen(terminal, b"Ctrl+")
+        keys("still here\x1b[1;5B")
+        expect_screen(terminal, b"ZZZTail")
+        keys("\x1b[1;5A")
+        expect_screen(terminal, b"Ada")
+        enter("")
+        expect("PRIVMSG #lab :still here")
         enter("/ns HELP CERT")
         expect("PRIVMSG NickServ :HELP CERT")
         keys("/nickserv IDENTIFY Tester dummy-secret")
         masked = expect_screen(terminal, "••".encode())
         keys("\r")
         expect("PRIVMSG NickServ :IDENTIFY Tester dummy-secret")
+        keys("\x1b[A")
+        enter(" MORE")
+        expect("PRIVMSG NickServ :HELP CERT MORE")
         enter("/query NickServ")
         keys("\x0c")
         masked += expect_screen(terminal, b"credentials")

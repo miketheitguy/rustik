@@ -11,16 +11,31 @@ pub(super) trait Device {
     fn enrollment_report(&self) -> Option<&str> {
         None
     }
-    fn register(&mut self, client: &[u8], user: &[u8; 32], exclude: &[u8]) -> Result<Vec<u8>>;
-    fn assertion(&mut self, client: &[u8], credential: &Credential) -> Result<Assertion>;
+    fn register(
+        &mut self,
+        client: &[u8],
+        user: &[u8; 32],
+        exclude: &[Vec<u8>],
+        input: &[u8; 32],
+    ) -> Result<Registration>;
+    fn assertion(
+        &mut self,
+        client: &[u8],
+        credential: &Credential,
+        input: &[u8; 32],
+    ) -> Result<Assertion>;
 }
 
-#[derive(Serialize, Deserialize)]
+pub(super) struct Registration {
+    pub data: Vec<u8>,
+    pub prf: Option<Secret>,
+}
+
+#[derive(Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 pub(super) struct Credential {
     pub id: Vec<u8>,
     pub public: Vec<u8>,
-    pub input: [u8; 32],
 }
 pub(super) struct Assertion {
     pub id: Vec<u8>,
@@ -116,17 +131,26 @@ impl Credential {
         let cred = Self {
             id: data[55..55 + n].to_vec(),
             public,
-            input: random()?,
         };
         cred.key()?;
         Ok(cred)
     }
 
-    pub fn create(token: &mut impl Device, exclude: &[u8]) -> Result<Self> {
-        let data = token.register(&client_data("create")?, &random()?, exclude)?;
-        let cred = Self::parse(&data)?;
-        ensure!(cred.id != exclude, "Duplicate credential");
-        Ok(cred)
+    pub fn create(
+        token: &mut impl Device,
+        exclude: &[Vec<u8>],
+        input: &[u8; 32],
+    ) -> Result<(Self, Secret)> {
+        let registration = token.register(&client_data("create")?, &random()?, exclude, input)?;
+        let cred = Self::parse(&registration.data)?;
+        ensure!(!exclude.contains(&cred.id), "Duplicate credential");
+        let secret = match registration.prf {
+            Some(output) => checked_prf(output)?,
+            None => cred
+                .evaluate(token, input)
+                .context("PRF assertion after registration failed")?,
+        };
+        Ok((cred, secret))
     }
 
     pub fn key(&self) -> Result<VerifyingKey> {
@@ -138,10 +162,10 @@ impl Credential {
             .map_err(|_| anyhow::anyhow!("Invalid credential public key"))
     }
 
-    pub fn evaluate(&self, token: &mut impl Device) -> Result<Secret> {
+    pub fn evaluate(&self, token: &mut impl Device, input: &[u8; 32]) -> Result<Secret> {
         let key = self.key()?;
         let client = client_data("get")?;
-        let mut response = token.assertion(&client, self)?;
+        let mut response = token.assertion(&client, self, input)?;
         ensure!(response.id == self.id, "Unexpected FIDO credential");
         flags(&response.data, false)?;
         extensions(&response.data[37..], response.data[32])?;
@@ -150,12 +174,16 @@ impl Credential {
             .map_err(|_| anyhow::anyhow!("Invalid assertion signature format"))?;
         key.verify(&response.data, &sig)
             .map_err(|_| anyhow::anyhow!("FIDO assertion signature mismatch"))?;
-        ensure!(
-            response.prf.len() == 32 && response.prf.iter().any(|x| *x != 0),
-            "Expected one nonzero 32-byte FIDO PRF result"
-        );
-        Ok(response.prf)
+        checked_prf(response.prf)
     }
+}
+
+fn checked_prf(output: Secret) -> Result<Secret> {
+    ensure!(
+        output.len() == 32 && output.iter().any(|x| *x != 0),
+        "Expected one nonzero 32-byte FIDO PRF result"
+    );
+    Ok(output)
 }
 
 #[cfg(test)]

@@ -108,13 +108,14 @@ const HELP: &str = "\x02Connections\x02
 Wheel/drag Scroll pane
 Tab        Next buffer
 Shift+Tab  Prev buffer
-↑/↓        Scroll nicks
+↑/↓        Input history
+Ctrl+↑/↓   Scroll nicks
 F2         Server status
 F3         Select text
 Shift+drag Highlight
 Ctrl+Shift+C Copy
 Ctrl+Shift+V Paste
-Esc        Leave status
+Esc        Draft or back
 Ctrl+Q     Quit
 PgUp/PgDn  More commands";
 
@@ -155,6 +156,34 @@ fn trailing(cmd: &str, args: &str, middle: usize) -> String {
 }
 
 impl Chat {
+    // History retains the typed spelling only. Inspect the effective command
+    // even on failure, before dispatch can change the active conversation.
+    pub(crate) fn recallable(&self, line: &str) -> bool {
+        if !line.starts_with('/') {
+            return !self.sensitive_input(line);
+        }
+        let Ok(expanded) = self.expand(line) else {
+            return false;
+        };
+        let expanded = zeroize::Zeroizing::new(expanded);
+        if self.sensitive_input(&expanded) {
+            return false;
+        }
+        let Some(command) = expanded.strip_prefix('/') else {
+            return true;
+        };
+        let (name, args) = split(command);
+        let (first, rest) = split(args);
+        match name.to_ascii_uppercase().as_str() {
+            "CLEAR" | "RAW" | "QUOTE" | "ALIAS" | "SET" | "PASS" | "OPER" | "AUTHENTICATE"
+            | "SASL" | "WEBIRC" => false,
+            "JOIN" | "CONFIG" | "MODE" => rest.is_empty(),
+            "CONNECT" | "CONNECTCERT" | "SERVERS" => !args.contains('@'),
+            "CTCP" | "CTCPREPLY" if self.services.matches(&self.features, first) => false,
+            _ => !services::sensitive(command),
+        }
+    }
+
     // Inspect the expanded command for aliases but never render the expansion.
     // Raw input, direct messages and text in an open query follow the same
     // service rules as /ns and the other shortcuts.

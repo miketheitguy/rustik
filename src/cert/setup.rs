@@ -130,6 +130,7 @@ impl Catalog {
         setup: &mut Setup,
         target: &Config,
         action: crate::vault::Action,
+        choice: crate::vault::Choice,
     ) -> Result<Vec<String>> {
         ensure!(self.entries.len() < MAX, "Certificate limit reached");
         ensure!(
@@ -139,9 +140,17 @@ impl Catalog {
         let reservation = Arc::new(());
         self.enrolling = Arc::downgrade(&reservation);
         let (host, port, tls) = (target.server.clone(), target.port, target.tls);
+        let known = self
+            .entries
+            .iter()
+            .filter_map(|e| match &e.kind {
+                Kind::YubiKey(s) => Some(s.clone()),
+                _ => None,
+            })
+            .collect();
         setup.last = None;
         setup.job = Some(tokio::task::spawn_blocking(move || {
-            let (record, report) = crate::vault::enroll(action)?;
+            let (record, report) = crate::vault::enroll(action, choice, known)?;
             Ok(Completion::Created {
                 entry: Entry::yubikey(record),
                 report: report.map(String::into_boxed_str),
@@ -153,7 +162,7 @@ impl Catalog {
             })
         }));
         Ok(vec![
-            "YubiKey · approve enrollment and two verification touches · never send the PIN to IRC"
+            "YubiKey · approve the requested operations · a new credential may require a second touch · never send the PIN to IRC"
                 .into(),
         ])
     }
@@ -182,7 +191,10 @@ impl Catalog {
                 self.entries.push(entry);
                 let mut rows = self.created_rows(setup, &provider, (&host, port, tls), values);
                 if let Some(report) = report {
-                    rows.insert(0, format!("{report} · PRF verified twice"));
+                    rows.insert(0, report.into_string());
+                }
+                if provider=="YubiKey" {
+                    rows.insert(0, "Local key check passed · confirm recovery on your next unlock before retiring other login methods".into());
                 }
                 rows
             }

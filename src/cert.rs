@@ -26,6 +26,32 @@ pub(crate) mod windows;
 pub use token::Selection;
 
 const MAX: usize = 128;
+/// Expire on the twentieth UTC anniversary. Clamp leap day to the last
+/// day of February if the target year skips it (for example, 2100).
+pub(crate) fn expires(start: time::OffsetDateTime) -> Result<time::OffsetDateTime> {
+    let year = start
+        .year()
+        .checked_add(20)
+        .context("Invalid certificate lifetime")?;
+    let end = start
+        .replace_year(year)
+        .or_else(|_| start.replace_day(28)?.replace_year(year))?;
+    Ok(end)
+}
+
+#[test]
+fn twenty_calendar_years_include_leap_days() -> Result<()> {
+    use time::{Date, Month};
+    for (from, day) in [(2024, 29), (2080, 28)] {
+        let start = Date::from_calendar_date(from, Month::February, 29)?
+            .with_hms(17, 30, 15)?
+            .assume_utc();
+        let end = expires(start)?;
+        assert_eq!(end.to_calendar_date(), (from + 20, Month::February, day));
+        assert_eq!(end.time(), start.time());
+    }
+    Ok(())
+}
 type Values = Map<String, Value>;
 pub enum Edit {
     Info(Vec<String>),
@@ -399,8 +425,9 @@ impl Catalog {
             params.distinguished_name.push(ty, v.clone());
         }
         let now = time::OffsetDateTime::now_utc();
-        params.not_before = now - time::Duration::minutes(5);
-        params.not_after = now + time::Duration::days(365);
+        params.not_before =
+            (now - time::Duration::minutes(5)).max(time::OffsetDateTime::UNIX_EPOCH);
+        params.not_after = expires(params.not_before)?;
         params
             .extended_key_usages
             .push(ExtendedKeyUsagePurpose::ClientAuth);
@@ -536,6 +563,29 @@ impl Catalog {
         Ok(fields)
     }
 
+    fn yubikey_slot(&self, id: &str) -> Result<crate::vault::Selection> {
+        let index = id
+            .parse::<usize>()?
+            .checked_sub(1)
+            .context("Use /cert yubikey list")?;
+        let entry = self.entries.get(index).context("Unknown certificate")?;
+        let Kind::YubiKey(s) = &entry.kind else {
+            bail!("Choose a YubiKey identity")
+        };
+        Ok(s.clone())
+    }
+    fn yubikey_choice(&self, args: &[&str]) -> Result<crate::vault::Choice> {
+        use crate::vault::Choice;
+        match args {
+            ["CREATE"] => Ok(Choice::Auto),
+            ["new", "CREATE"] => Ok(Choice::New),
+            [arg, "CREATE"] if arg.starts_with("reuse=") => {
+                Ok(Choice::Reuse(self.yubikey_slot(&arg[6..])?))
+            }
+            _ => bail!("Use [new|reuse=<number>] CREATE after the algorithm or backup source"),
+        }
+    }
+
     pub fn command(
         &mut self,
         args: &str,
@@ -554,18 +604,16 @@ impl Catalog {
         let rows = match (op.as_str(), rest) {
             ("create", [name, args @ ..]) if name.eq_ignore_ascii_case("yubikey") => {
                 use crate::vault::{Algorithm, Action};
-                let alg = match args {
-                    ["CREATE"] | ["alg=P-384", "CREATE"] => Algorithm::P384,
-                    ["alg=ML-DSA-87", "CREATE"] => Algorithm::MlDsa87,
-                    _ => bail!("Use /cert create yubikey alg=P-384 CREATE or alg=ML-DSA-87 CREATE"),
+                let (alg,rest) = match args {
+                    ["alg=P-384",rest @ ..] => (Algorithm::P384,rest),
+                    ["alg=ML-DSA-87",rest @ ..] => (Algorithm::MlDsa87,rest),
+                    [arg,..] if arg.starts_with("alg=")=>bail!("Use alg=P-384 or alg=ML-DSA-87"),
+                    _=>(Algorithm::P384,args),
                 };
-                self.yubikey(setup, target, Action::Create(alg))?
+                self.yubikey(setup, target, Action::Create(alg),self.yubikey_choice(rest)?)?
             }
-            ("yubikey", ["add-backup", id, "CREATE"]) => {
-                let index = id.parse::<usize>()?.checked_sub(1).context("Use /cert list")?;
-                let entry = self.entries.get(index).context("Unknown certificate")?;
-                let Kind::YubiKey(s) = &entry.kind else { bail!("Choose a YubiKey identity") };
-                self.yubikey(setup, target, crate::vault::Action::Backup(s.clone()))?
+            ("yubikey", ["add-backup", id, rest @ ..]) => {
+                self.yubikey(setup, target, crate::vault::Action::Backup(self.yubikey_slot(id)?),self.yubikey_choice(rest)?)?
             }
             ("yubikey", ["list"] | ["status"]) => {
                 let mut rows = vec!["YubiKey slots · select one with /cert select <number>".into()];
@@ -577,6 +625,7 @@ impl Catalog {
                 "/connectcert ircs://host [ircs://host …] · share the selected certificate explicitly".into(),
                 "/cert yubikey lock · end the 5 second unlock window".into(),
                 "/cert create yubikey alg=P-384 CREATE · or alg=ML-DSA-87 (TLS 1.3 only)".into(),
+                "Reuse the only known credential automatically · add reuse=<number> or new before CREATE to choose a key".into(),
                 "/cert yubikey list · /cert yubikey add-backup <number> CREATE · use a different key".into(),
                 "USB FIDO2 PRF · PIN and touch · signs in memory · private key export disabled".into(),
                 #[cfg(target_os="linux")]

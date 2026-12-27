@@ -131,7 +131,7 @@ After a TLS login, Rustik offers `/cert setup` once if the server explicitly adv
 | `/cert show [id]` | Display protection information and the SHA-256 and SHA-512 fingerprints. Omit the ID for the saved selection. |
 | `/cert export [id]` | Prompt twice for a password and display an encrypted PKCS#8 key and its public leaf certificate locally. Omit the ID for the saved selection. |
 | `/cert create software CREATE` | Windows only. Create a signing identity in the current user’s Personal store. |
-| `/cert create`, then `/cert create Libera CREATE` | Linux only. Generate a one-year self-signed P-256 client certificate and unencrypted PEM key under a new name |
+| `/cert create`, then `/cert create Libera CREATE` | Linux only. Generate a 20-year self-signed P-256 client certificate and unencrypted PEM key under a new name |
 | `/cert select 1` | Save the identity and enable SASL EXTERNAL. Linux also accepts a unique name such as `/cert select Libera`. |
 | `/cert fingerprint [id]` | Display the SHA-512 fingerprint of the specified certificate or the saved selection |
 | `/cert clear` | Remove the startup EXTERNAL selection. Per-network assignments stay in place. |
@@ -174,11 +174,15 @@ A name pins the preferred TLS endpoint at assignment time. A direct URL to the s
 
 Use a USB security key with FIDO2, a configured PIN and HMAC-secret support. Windows uses the system WebAuthn dialog (API 6 or later). On Linux install your distribution's libfido2 runtime, allow your user access to the key's FIDO interface and attach the keys **before** starting Rustik. Linux displays a local PIN prompt and a touch reminder. Esc cancels. Never type a PIN in chat or a slash command.
 
-1. Run `/cert create yubikey alg=P-384 CREATE`. Approve enrollment and two fresh verifications so Rustik can check that the key unlocks the certificate before saving it. The optional `alg=ML-DSA-87` requires a compatible TLS 1.3 server. The one-year certificate uses `CN=rustik IRC client`.
+**Upgrading from 0.1.21 or earlier** — Version 2 encrypted files use a new PRF input. Rustik leaves older files untouched and cannot unlock them. Keep a working login method and the earlier client until you have registered and tested the replacement. Use `/cert clear` for the startup selection or `/cert unassign <network-or-URL>` for a network assignment, then restart and enroll again.
+
+1. Run `/cert create yubikey alg=P-384 CREATE`. The certificate uses `CN=rustik IRC client` and lasts 20 calendar years. The optional `alg=ML-DSA-87` requires a compatible TLS 1.3 server.
 2. Register the displayed public fingerprint according to your network's instructions. Use `/cert use` to select the new certificate for the saved TLS endpoint, then restart. Use `/cert yubikey list`, `/cert show 1` and `/cert select 1` to inspect or switch identities by catalogue number.
 3. To add another key, run `/cert yubikey add-backup 1 CREATE` with your own catalogue number. Unlock the original first and use a different device for enrollment. On Linux connect both devices before startup. The backup has its own encrypted file and the same certificate fingerprint. Select it and test it before relying on it.
 
-Windows enrollment requests both WebAuthn PRF and the FIDO2 `hmac-secret` extension. Rustik displays the returned attestation version, PRF flag and transport. A false or unavailable flag can still lead to successful enrollment. Windows must confirm USB on the registration and each assertion. The first signed assertion supplies the 32-byte secret used to encrypt the signing key. A second, fresh assertion must unlock it and recover the matching certificate before Rustik writes the encrypted file. Normal unlocks require one assertion. If enrollment fails, the local error identifies the stage. Never share your PIN or secret output.
+Each creation generates a fresh signing key and fingerprint. Rustik automatically reuses the only known FIDO2 credential. With several credentials, use `/cert yubikey list` and specify a certificate number, for example `/cert create yubikey reuse=1 CREATE`. Use `/cert create yubikey new CREATE` for a different hardware key. Backups also accept `new` or `reuse=<number>` before `CREATE`. Choose a separate physical device that does not already protect that certificate.
+
+A new credential takes one registration when both the platform and key return a PRF result during creation. Otherwise Rustik requests one signed assertion immediately after registration. Reuse takes one signed assertion. The OS and authenticator determine the number of PIN prompts and touches. Windows requires USB transport and reports the PRF flag for diagnostics. Rustik checks the encrypted key locally before saving. **Test the first independent unlock before giving up your previous login method.**
 
 Rustik displays the generic name **Rustik** on the authenticator and uses the fixed relying party `rustik.invalid`. Changing the IRC hostname never requires rewrapping. The server still needs a valid TLS certificate for its own name. To deliberately share the startup YubiKey identity, use `/connectcert ircs://irc.one.example ircs://irc.two.example`. Those servers can correlate your identity. This command refuses to override a different assignment and does not copy the original server password, custom CA, join list or authorization ID to other endpoints.
 
@@ -188,7 +192,7 @@ Concurrent signature requests share one prompt per pinned slot. Different slots 
 
 Keep the matching `yubikey-<SHA-256>.json` file under `~/.rustik` or MSIX LocalState. To move an identity, copy that exact file without reformatting, bring the corresponding hardware key, restart and verify the fingerprint before selection. Rustik pins the file hash and SHA-512 certificate fingerprint. The file contains public identity metadata and an encrypted seed. Losing all matching files or keys means losing access. Private-key export is disabled.
 
-Rustik verifies a fresh assertion and uses the [WebAuthn PRF](https://www.w3.org/TR/webauthn-3/#prf-extension) result to derive a wrapping key with HKDF-SHA-256. AES-256-GCM authenticates the seed and metadata. TLS signatures execute in software. A compromised client or operating system can access unlocked material. USB selection and verification flags do not establish hardware provenance. Rustik does not validate manufacturer attestation.
+Rustik computes the 32-byte input from the certificate's public key as `SHA-256("rustik.irc.external.v1\0" || DER(SubjectPublicKeyInfo))`, with a single NUL after the label. The input stays the same when the certificate is reissued with the same public key. Each encrypted file has a fresh random HKDF salt and GCM nonce. Rustik uses the [WebAuthn PRF](https://www.w3.org/TR/webauthn-3/#prf-extension) result to derive a wrapping key with HKDF-SHA-256. AES-256-GCM authenticates the seed and metadata. TLS signatures execute in software. A compromised client or operating system can access unlocked material. USB selection and verification flags do not establish hardware provenance. Rustik does not validate manufacturer attestation.
 
 The RustCrypto maintainers report no independent audit for the curve arithmetic in [p256](https://docs.rs/p256/0.14.0/p256/) and [p384](https://docs.rs/p384/0.14.0/p384/) or the [ML-DSA implementation](https://docs.rs/ml-dsa/0.1.3/ml_dsa/). See the [security validation procedure](tests/README.md#yubikey-verification) before relying on hardware interoperability.
 
@@ -215,7 +219,7 @@ Each URI requires `token` or `serial`, `object` or `id`, and the matching `type`
 
 ## Windows client certificates
 
-Rustik creates one-year self-signed client certificates directly in `CurrentUser\My`. Keys have signing usage and default to non-exportable. Creation leaves trusted roots and your selected identity unchanged. Type `/cert create` for syntax and finish the command with `CREATE` to confirm.
+Rustik creates 20-year self-signed client certificates directly in `CurrentUser\My`. Keys have signing usage and default to non-exportable. Creation leaves trusted roots and your selected identity unchanged. Type `/cert create` for syntax and finish the command with `CREATE` to confirm.
 
 | Command | Provider and policy |
 | --- | --- |
@@ -233,7 +237,7 @@ Windows Hello needs compatible enrollment and policy. TPM keys require a provisi
 
 If an earlier version returned `0x80090027` or `NCryptCreatePersistedKey` returned `0x80090010` while creating a Hello key, update to 0.1.9 or later and retry `/cert create hello CREATE`. Rustik scopes each Passport key name to your Windows account and, in the isolated package, the app’s security identifier. Neither identifier is added to the certificate subject.
 
-Rustik 0.1.12 builds a 365-day client certificate, asks the selected KSP to sign it with `NCryptSignHash` and verifies the signature before adding it to `CurrentUser\My`. Rustik reopens the stored key and checks its identity, public key and protection settings. The certificate permits digital signatures and client authentication. Rustik leaves trusted roots unchanged.
+Rustik builds a 20-year client certificate, asks the selected KSP to sign it with `NCryptSignHash` and verifies the signature before adding it to `CurrentUser\My`. Rustik reopens the stored key and checks its identity, public key and protection settings. The certificate permits digital signatures and client authentication. Rustik leaves trusted roots unchanged.
 
 For Hello, Rustik reopens the finalized key before signing. If the TPM rejects the RSA PKCS#1 signature with `0x80280082`, Rustik rebuilds the certificate for RSA-PSS and retries once with the same non-exportable key. Windows may prompt again. If either user consent is denied or the retry fails, enrollment stops. The error identifies the failing Windows operation.
 
@@ -299,7 +303,9 @@ The pinned topic wraps to as many as three lines above chat. An ellipsis indicat
 | Tab / Shift+Tab | Switch conversations, keeping each draft |
 | Wheel or vertical drag | Scroll chat, the nicklist, F2 status or local certificate output |
 | Older / Newer | Move eight rows through chat |
-| Up / Down | Scroll the channel nicklist without moving chat history |
+| Up / Down | Recall older or newer messages and commands from this conversation |
+| Esc while browsing input | Restore the unsent draft and cursor. Down past the newest line also restores them |
+| Ctrl+Up / Ctrl+Down | Scroll the channel nicklist one row at a time |
 | Page Up / Page Down | Move through the last 1,000 entries in this conversation |
 | Left / Right, Home / End | Move the cursor |
 | Ctrl+U / Ctrl+L | Clear the draft / redraw the screen |
@@ -316,7 +322,7 @@ The pinned topic wraps to as many as three lines above chat. An ellipsis indicat
 | `/find A*`, `/features` | Search current nicknames or inspect server features |
 | `/ignore Ada`, `/ignore *!*@*.example.org` | Hide matching messages, notices, tag messages and invitations |
 | `/ignore`, `/unignore Ada` | List masks or remove a mask |
-| `/clear`, `/clear -all` | Clear current or all conversation logs and unread counts |
+| `/clear`, `/clear -all` | Clear scrollback, input history and unread counts for this conversation or all conversations on this server |
 | `/alias hi /msg $1 Hello $2`, `/hi Ada 🌍` | Define and run a shortcut |
 | `/alias`, `/alias hi`, `/unalias hi` | List, inspect or remove aliases |
 | `/services`, `/ns HELP CERT` | List the current service targets or ask NickServ about certificates |
@@ -335,6 +341,10 @@ The pinned topic wraps to as many as three lines above chat. An ellipsis indicat
 | `/theme validate Dusk` | Check the saved theme and its contrast without applying it |
 | `/theme export Dusk [name]` | Save a copy of a loaded theme under a new name. The default copy is Dusk-copy |
 | `/help`, `/raw HELP` | Show local help or ask the server for help |
+
+**Input history** is separate for each server log, channel and private conversation. Press Up to recall a line, edit it if needed and press Enter to submit it. Down moves forward. Esc returns to the draft you had before browsing. Switching tabs preserves the draft in each conversation.
+
+Rustik keeps up to 100 lines or 32 KiB per conversation in memory until cleared or closed. It skips consecutive duplicates, recognized credential commands, keyed joins, raw commands, alias definitions and `/set` changes. Ordinary messages can still contain personal information. Use `/clear` to erase the current conversation’s input history and scrollback.
 
 The **status window** shows the connection state, network, endpoint, transport and TLS key exchange, nickname, SASL mechanism and result, and current account. Server software, user and channel counts, capabilities and the message of the day (MOTD) appear as the server reports them. SASL success describes the login exchange. The account field updates separately when you log out.
 

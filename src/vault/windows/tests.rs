@@ -2,38 +2,83 @@ use super::*;
 
 #[test]
 fn registration_requests_both_extensions() {
-    for exclude in [&[][..], &[1, 2, 3][..]] {
-        with_registration_options(exclude, |opts| {
-            assert_eq!(opts.dwVersion, 6);
-            assert!(opts.bEnablePrf.as_bool());
-            assert_eq!(
-                opts.dwUserVerificationRequirement,
-                WEBAUTHN_USER_VERIFICATION_REQUIREMENT_REQUIRED
-            );
-            assert_eq!(
-                opts.dwAuthenticatorAttachment,
-                WEBAUTHN_AUTHENTICATOR_ATTACHMENT_CROSS_PLATFORM
-            );
-            assert_eq!(
-                opts.CredentialList.cCredentials,
-                u32::from(!exclude.is_empty())
-            );
-            assert_eq!(opts.Extensions.cExtensions, 1);
-            assert!(!opts.Extensions.pExtensions.is_null());
-            // SAFETY: The callback runs while the descriptor, its static UTF-16
-            // identifier and the stack BOOL are live.
-            unsafe {
-                let ext = &*opts.Extensions.pExtensions;
+    for exclude in [vec![], vec![vec![1, 2, 3], vec![8]]] {
+        for api in [6, 7, 8, 9] {
+            let input = [9; 32];
+            with_registration_options(&exclude, api, &input, |full| {
+                let opts = &full.base;
+                assert_eq!(opts.dwVersion, if api >= 8 { 8 } else { 6 });
+                assert_eq!(full.prf_global_eval.is_null(), api < 8);
+                if api >= 8 {
+                    // SAFETY: the test callback runs with the options and salt in scope.
+                    let salt = unsafe { &*full.prf_global_eval };
+                    assert_eq!(salt.pbFirst, input.as_ptr().cast_mut());
+                    assert_eq!(salt.cbFirst, 32);
+                    assert_eq!(opts.dwFlags, 0);
+                }
+                assert!(opts.bEnablePrf.as_bool());
                 assert_eq!(
-                    ext.pwszExtensionIdentifier.to_string().unwrap(),
-                    "hmac-secret"
+                    opts.dwUserVerificationRequirement,
+                    WEBAUTHN_USER_VERIFICATION_REQUIREMENT_REQUIRED
                 );
-                assert_eq!(ext.cbExtension, 4);
-                assert!(!ext.pvExtension.is_null());
-                assert!((*ext.pvExtension.cast::<BOOL>()).as_bool());
-            }
-        });
+                assert_eq!(
+                    opts.dwAuthenticatorAttachment,
+                    WEBAUTHN_AUTHENTICATOR_ATTACHMENT_CROSS_PLATFORM
+                );
+                assert_eq!(opts.CredentialList.cCredentials, exclude.len() as u32);
+                assert_eq!(opts.Extensions.cExtensions, 1);
+                assert!(!opts.Extensions.pExtensions.is_null());
+                // SAFETY: The callback runs while the descriptor, its static UTF-16
+                // identifier and the stack BOOL are live.
+                unsafe {
+                    let ext = &*opts.Extensions.pExtensions;
+                    assert_eq!(
+                        ext.pwszExtensionIdentifier.to_string().unwrap(),
+                        "hmac-secret"
+                    );
+                    assert_eq!(ext.cbExtension, 4);
+                    assert!(!ext.pvExtension.is_null());
+                    assert!((*ext.pvExtension.cast::<BOOL>()).as_bool());
+                }
+            });
+        }
     }
+}
+
+#[test]
+fn registration_prf_requires_versioned_output() -> Result<()> {
+    let mut auth = [4; 37];
+    let mut secret = [6; 32];
+    let mut salt = WEBAUTHN_HMAC_SECRET_SALT {
+        cbFirst: 32,
+        pbFirst: secret.as_mut_ptr(),
+        ..Default::default()
+    };
+    let mut result = AttestationV7 {
+        base: WEBAUTHN_CREDENTIAL_ATTESTATION {
+            dwVersion: 7,
+            dwUsedTransport: WEBAUTHN_CTAP_TRANSPORT_USB,
+            pbAuthenticatorData: auth.as_mut_ptr(),
+            cbAuthenticatorData: 37,
+            ..Default::default()
+        },
+        hmac_secret: &raw mut salt,
+        ..Default::default()
+    };
+    let check = |att: &AttestationV7| {
+        // SAFETY: The test owns a complete v7 structure and all nested buffers.
+        unsafe { Token { report: None }.registration_data(std::ptr::from_ref(att).cast()) }
+    };
+    assert_eq!(check(&result)?.prf.unwrap().as_slice(), &secret);
+    result.base.dwVersion = 6;
+    assert!(check(&result)?.prf.is_none());
+    result.base.dwVersion = 7;
+    salt.cbFirst = 31;
+    result.hmac_secret = &raw mut salt;
+    assert!(check(&result).is_err());
+    result.hmac_secret = std::ptr::null_mut();
+    assert!(check(&result)?.prf.is_none());
+    Ok(())
 }
 
 #[test]

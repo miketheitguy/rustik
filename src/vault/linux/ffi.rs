@@ -15,9 +15,30 @@ const LIB: &str = "/usr/lib/x86_64-linux-gnu/libfido2.so.1";
 #[cfg(target_arch = "aarch64")]
 const LIB: &str = "/usr/lib/aarch64-linux-gnu/libfido2.so.1";
 
+// Optional libfido2 ABI for CTAP 2.2 hmac-secret-mc. Older installations
+// keep using a verified assertion immediately after makeCredential.
+struct MakePrf {
+    set_salt: unsafe extern "C" fn(Handle, Bytes, usize) -> c_int,
+    secret_ptr: unsafe extern "C" fn(Handle) -> Bytes,
+    secret_len: unsafe extern "C" fn(Handle) -> usize,
+}
+impl MakePrf {
+    fn load(lib: &libloading::Library) -> Option<Self> {
+        // SAFETY: Yubico fido.h signatures. Api owns the trusted system library
+        // for the entire lifetime of these private function pointers.
+        unsafe {
+            Some(Self {
+                set_salt: *lib.get(b"fido_cred_set_hmac_salt\0").ok()?,
+                secret_ptr: *lib.get(b"fido_cred_hmac_secret_ptr\0").ok()?,
+                secret_len: *lib.get(b"fido_cred_hmac_secret_len\0").ok()?,
+            })
+        }
+    }
+}
 macro_rules! api {
     ($($name:ident($($arg:ty),*) $(-> $result:ty)?;)+)=>{
         struct Api{
+            mc:Option<MakePrf>,
             _lib:libloading::Library,
             $($name:unsafe extern "C" fn($($arg),*) $(-> $result)?,)+
         }
@@ -28,7 +49,7 @@ macro_rules! api {
                 // all symbols are resolved before use, and the library outlives every handle.
                 unsafe {
                     let lib=libloading::Library::new(path)?;
-                    Ok(Self{$($name:*lib.get(concat!(stringify!($name),"\0").as_bytes())?,)+_lib:lib})
+                    Ok(Self{mc:MakePrf::load(&lib),$($name:*lib.get(concat!(stringify!($name),"\0").as_bytes())?,)+_lib:lib})
                 }
             }
         }
@@ -45,6 +66,11 @@ api! {
     fido_dev_set_timeout(Handle,c_int)->c_int;
     fido_dev_make_cred(Handle,Handle,Text)->c_int;
     fido_dev_get_assert(Handle,Handle,Text)->c_int;
+    fido_cbor_info_new()->Handle;
+    fido_cbor_info_free(*mut Handle);
+    fido_dev_get_cbor_info(Handle,Handle)->c_int;
+    fido_cbor_info_extensions_len(Handle)->usize;
+    fido_cbor_info_extensions_ptr(Handle)->*const Text;
     fido_cred_new()->Handle;
     fido_cred_free(*mut Handle);
     fido_cred_set_type(Handle,c_int)->c_int;
@@ -79,7 +105,7 @@ fn check(code: i32) -> Result<()> {
         0 => Ok(()),
         0x31 => bail!("Incorrect FIDO2 PIN · no automatic retry"),
         0x32 | 0x34 => bail!("FIDO2 PIN locked"),
-        0x19 => bail!("Use a different key for backup"),
+        0x19 => bail!("Key already enrolled. Use reuse=<id> or a different key"),
         _ => bail!("FIDO2 operation failed ({code})"),
     }
 }
@@ -150,13 +176,40 @@ pub(super) fn discover(paths: &[std::ffi::CString]) -> Result<Vec<Usb>> {
 }
 
 impl Usb {
+    fn creation_prf(&self) -> Result<Option<&MakePrf>> {
+        let a = &self.api;
+        let Some(mc) = &a.mc else { return Ok(None) };
+        // SAFETY: Owned device and matching libfido2 allocation. The extension
+        // array and its NUL-terminated strings live until info is freed.
+        unsafe {
+            let info = (a.fido_cbor_info_new)();
+            ensure!(!info.is_null(), "FIDO2 info allocation failed");
+            let _info = Request(info, a.fido_cbor_info_free);
+            check((a.fido_dev_get_cbor_info)(self.dev, info))?;
+            let len = (a.fido_cbor_info_extensions_len)(info);
+            let ptr = (a.fido_cbor_info_extensions_ptr)(info);
+            ensure!(
+                len <= 128 && (len == 0 || !ptr.is_null()),
+                "Invalid extension list"
+            );
+            for i in 0..len {
+                let name = *ptr.add(i);
+                ensure!(!name.is_null(), "Invalid extension");
+                if CStr::from_ptr(name) == c"hmac-secret-mc" {
+                    return Ok(Some(mc));
+                }
+            }
+            Ok(None)
+        }
+    }
     pub(super) fn register(
         &mut self,
         pin: &CStr,
         client: &[u8],
         user: &[u8; 32],
-        exclude: &[u8],
-    ) -> Result<Vec<u8>> {
+        exclude: &[Vec<u8>],
+        input: &[u8; 32],
+    ) -> Result<Registration> {
         let a = &self.api;
         let hash = Sha256::digest(client);
         // SAFETY: The request owns its buffers, all inputs remain live, pin and strings
@@ -181,16 +234,38 @@ impl Usb {
                 c"Rustik IRC client".as_ptr(),
                 null(),
             ))?;
-            check((a.fido_cred_set_extensions)(c, 1))?;
-            if !exclude.is_empty() {
-                check((a.fido_cred_exclude)(c, exclude.as_ptr(), exclude.len()))?;
+            let mc = self.creation_prf()?;
+            const HMAC_SECRET: c_int = 0x01;
+            const HMAC_SECRET_MC: c_int = 0x20;
+            let flags = if mc.is_some() {
+                HMAC_SECRET | HMAC_SECRET_MC
+            } else {
+                HMAC_SECRET
+            };
+            check((a.fido_cred_set_extensions)(c, flags))?;
+            let salt = ctap_salt(input);
+            if let Some(mc) = mc {
+                check((mc.set_salt)(c, salt.as_ptr(), salt.len()))?;
+            }
+            for id in exclude {
+                check((a.fido_cred_exclude)(c, id.as_ptr(), id.len()))?;
             }
             check((a.fido_dev_make_cred)(self.dev, c, pin.as_ptr()))?;
-            copy(
+            let data = copy(
                 (a.fido_cred_authdata_raw_ptr)(c),
                 (a.fido_cred_authdata_raw_len)(c),
                 MAX_AUTH,
-            )
+            )?;
+            let prf = if let Some(mc) = mc {
+                Some(Zeroizing::new(copy(
+                    (mc.secret_ptr)(c),
+                    (mc.secret_len)(c),
+                    32,
+                )?))
+            } else {
+                None
+            };
+            Ok(Registration { data, prf })
         }
     }
     pub(super) fn assertion(
@@ -198,10 +273,11 @@ impl Usb {
         pin: &CStr,
         client: &[u8],
         cred: &Credential,
+        input: &[u8; 32],
     ) -> Result<Assertion> {
         let a = &self.api;
         let hash = Sha256::digest(client);
-        let salt = ctap_salt(&cred.input);
+        let salt = ctap_salt(input);
         // SAFETY: All input slices and strings are live throughout. Only index zero
         // of exactly one statement is read, before the assertion destructor runs.
         unsafe {

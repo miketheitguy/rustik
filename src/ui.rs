@@ -240,8 +240,14 @@ impl Terminal {
                 #[cfg(not(windows))]
                 KeyCode::Char('c') => return Some("/quit".into()),
                 KeyCode::Char('q') => return Some("/quit".into()),
+                KeyCode::Up | KeyCode::Down
+                    if !c.status.open && c.current().joined && !self.view.nicks.is_empty() =>
+                {
+                    let rows = if key.code == KeyCode::Up { -1 } else { 1 };
+                    nicklist::scroll(c.current_mut(), self.view.nicks.height, rows);
+                }
                 KeyCode::Char('u') if !c.status.open => {
-                    c.current_mut().draft.clear();
+                    c.current_mut().clear_draft();
                     self.cursor = 0;
                 }
                 KeyCode::Char('l') => {
@@ -277,7 +283,7 @@ impl Terminal {
         match key.code {
             KeyCode::Enter => {
                 self.cursor = 0;
-                let line = std::mem::take(&mut c.current_mut().draft);
+                let line = c.take_input();
                 if !line.is_empty() {
                     return Some(line);
                 }
@@ -292,12 +298,11 @@ impl Terminal {
                 let rows = if key.code == KeyCode::PageUp { -8 } else { 8 };
                 history::scroll(c.current_mut(), self.view.history, theme, rows);
             }
-            KeyCode::Up | KeyCode::Down if c.current().joined => {
-                if !self.view.nicks.is_empty() {
-                    let rows = if key.code == KeyCode::Up { -1 } else { 1 };
-                    nicklist::scroll(c.current_mut(), self.view.nicks.height, rows);
-                }
+            KeyCode::Up | KeyCode::Down if key.modifiers.is_empty() => {
+                c.current_mut()
+                    .browse_input(&mut self.cursor, key.code == KeyCode::Up);
             }
+            KeyCode::Esc => c.current_mut().restore_input(&mut self.cursor),
             code => edit(&mut c.current_mut().draft, &mut self.cursor, code),
         }
         None
@@ -543,9 +548,9 @@ fn render(
     } else if c.status.external_hint {
         " /cert setup · SASL EXTERNAL   /cert later   PgUp history   F2 status"
     } else if b.joined && b.users.len() > nick_rows {
-        " F3 copy   ↑/↓ nicks   PgUp history   Tab switch   F2 status   /help"
+        " ↑/↓ input history   Ctrl+↑/↓ nicks   PgUp chat   F2 status   F3 copy"
     } else {
-        " F2 status   F3 copy   Tab switch   PgUp history   /help   Ctrl+Q quit"
+        " ↑/↓ input history   F2 status   F3 copy   Tab switch   PgUp chat   /help"
     };
     let (older, newer, help) = if help.width >= 34 {
         let [older, newer, hints] =

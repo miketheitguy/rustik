@@ -24,6 +24,10 @@ struct Fake {
     stale: bool,
     secret: u8,
     previous: Vec<u8>,
+    registrations: usize,
+    assertions: usize,
+    on_create: bool,
+    malformed: Option<Vec<u8>>,
 }
 impl Fake {
     fn new(id: u8) -> Self {
@@ -34,7 +38,20 @@ impl Fake {
             stale: false,
             secret: id,
             previous: vec![],
+            registrations: 0,
+            assertions: 0,
+            on_create: false,
+            malformed: None,
         }
+    }
+    fn prf(&self, input: &[u8; 32]) -> Secret {
+        Zeroizing::new(self.malformed.clone().unwrap_or_else(|| {
+            Sha256::new()
+                .chain_update([self.secret; 32])
+                .chain_update(ctap_salt(input))
+                .finalize()
+                .to_vec()
+        }))
     }
     fn key(&self) -> SigningKey {
         SigningKey::from_slice(&[self.id; 32]).unwrap()
@@ -47,8 +64,15 @@ impl Fake {
 }
 
 impl Device for Fake {
-    fn register(&mut self, _: &[u8], _: &[u8; 32], exclude: &[u8]) -> Result<Vec<u8>> {
-        ensure!(exclude != [self.id], "excluded");
+    fn register(
+        &mut self,
+        _: &[u8],
+        _: &[u8; 32],
+        exclude: &[Vec<u8>],
+        input: &[u8; 32],
+    ) -> Result<auth::Registration> {
+        self.registrations += 1;
+        ensure!(!exclude.contains(&vec![self.id]), "excluded");
         let mut data = self.data(0x45);
         data.extend([0; 16]);
         data.extend([0, 1, self.id]);
@@ -61,9 +85,13 @@ impl Device for Fake {
             ((-3).into(), Value::Bytes(p.as_bytes()[33..].to_vec())),
         ]);
         ciborium::into_writer(&cose, &mut data)?;
-        Ok(data)
+        Ok(auth::Registration {
+            data,
+            prf: self.on_create.then(|| self.prf(input)),
+        })
     }
-    fn assertion(&mut self, client: &[u8], c: &Credential) -> Result<Assertion> {
+    fn assertion(&mut self, client: &[u8], _: &Credential, input: &[u8; 32]) -> Result<Assertion> {
+        self.assertions += 1;
         let data = self.data(self.flags);
         let mut msg = data.clone();
         if !self.stale {
@@ -75,13 +103,7 @@ impl Device for Fake {
             id: vec![if self.wrong_id { 0 } else { self.id }],
             data,
             signature: sig.to_der().as_bytes().to_vec(),
-            prf: Zeroizing::new(
-                Sha256::new()
-                    .chain_update([self.secret; 32])
-                    .chain_update(ctap_salt(&c.input))
-                    .finalize()
-                    .to_vec(),
-            ),
+            prf: self.prf(input),
         })
     }
 }
@@ -90,85 +112,97 @@ fn fixture(alg: Algorithm) -> Result<(Envelope, Fake)> {
     let seed = Zeroizing::new(vec![7; alg.length()]);
     let cert = Material::from_seed(alg, &seed)?.certificate()?;
     let mut token = Fake::new(1);
-    let envelope = Envelope::wrap(alg, cert, seed, &mut token, &[])?;
+    let envelope = Envelope::wrap(alg, cert, seed, &mut token, Target::Fresh(vec![]))?;
     Ok((envelope, token))
 }
 
 #[test]
-fn enrollment_requires_two_fresh_verified_results_before_saving() -> Result<()> {
-    struct Probe {
-        token: Fake,
-        calls: usize,
-        fail_on: usize,
-        output: Vec<u8>,
-    }
-    impl Device for Probe {
-        fn enrollment_report(&self) -> Option<&str> {
-            Some("WebAuthn attestation v5 · PRF flag false · transport USB")
-        }
-        fn register(&mut self, client: &[u8], user: &[u8; 32], exclude: &[u8]) -> Result<Vec<u8>> {
-            self.token.register(client, user, exclude)
-        }
-        fn assertion(&mut self, client: &[u8], credential: &Credential) -> Result<Assertion> {
-            assert_ne!(client, self.token.previous);
-            self.calls += 1;
-            let mut response = self.token.assertion(client, credential)?;
-            if self.calls == self.fail_on {
-                response.prf = Zeroizing::new(self.output.clone());
-            }
-            Ok(response)
-        }
-    }
+fn spki_inputs_and_shared_credential() -> Result<()> {
+    use rcgen::PublicKeyData;
+    let (first, mut token) = fixture(Algorithm::P384)?;
+    assert_eq!((token.registrations, token.assertions), (1, 1));
+    let original = Material::from_seed(Algorithm::P384, &[7; 48])?;
+    let expected = Sha256::new()
+        .chain_update(b"rustik.irc.external.v1\0")
+        .chain_update(original.subject_public_key_info())
+        .finalize();
+    let input = prf_input(&first.header.cert)?;
+    assert_eq!(input[..], expected[..]);
+    let renewed = rcgen::CertificateParams::default().self_signed(&original)?;
+    assert_eq!(prf_input(renewed.der())?, input);
+    let seed = Zeroizing::new(vec![8; 48]);
+    let cert = Material::from_seed(Algorithm::P384, &seed)?.certificate()?;
+    let second = Envelope::wrap(
+        Algorithm::P384,
+        cert,
+        seed,
+        &mut token,
+        Target::Reuse(first.header.credential.clone()),
+    )?;
+    assert_eq!((token.registrations, token.assertions), (1, 2));
+    assert_ne!(input, prf_input(&second.header.cert)?);
+    assert_ne!(first.header.salt, second.header.salt);
+    assert_ne!(first.header.nonce, second.header.nonce);
+    assert_eq!(*first.decrypt(&mut token)?, [7; 48]);
+    assert_eq!(*second.decrypt(&mut token)?, [8; 48]);
+    let mut json = serde_json::to_value(first)?;
+    assert!(json["header"]["credential"].get("input").is_none());
+    json["header"]["credential"]["input"] = serde_json::json!([1, 2, 3]);
+    assert!(serde_json::from_value::<Envelope>(json).is_err());
+    Ok(())
+}
+#[test]
+fn registration_prf_and_first_independent_unlock() -> Result<()> {
+    let mut token = Fake::new(1);
+    token.on_create = true;
+    let alg = Algorithm::P384;
+    let cert = Material::from_seed(alg, &[7; 48])?.certificate()?;
+    let e = Envelope::wrap(
+        alg,
+        cert,
+        Zeroizing::new(vec![7; 48]),
+        &mut token,
+        Target::Fresh(vec![]),
+    )?;
+    assert_eq!((token.registrations, token.assertions), (1, 0));
+    e.unlock(&mut token)?;
+    assert_eq!(token.assertions, 1);
+    token.secret = 2;
+    assert!(e.unlock(&mut token).is_err());
+    Ok(())
+}
+#[test]
+fn invalid_prf_or_mismatched_seed_never_saved() -> Result<()> {
     let root = std::env::temp_dir().join(format!("rustik-check-{}", digest(&random::<32>()?)));
     fs::create_dir(&root)?;
-    let algorithm = Algorithm::P384;
-    let seed = Zeroizing::new(vec![7; algorithm.length()]);
-    let cert = Material::from_seed(algorithm, &seed)?.certificate()?;
-    let mut probe = Probe {
-        token: Fake::new(1),
-        calls: 0,
-        fail_on: 0,
-        output: vec![],
-    };
-    for (attempt, output) in [
-        (1, vec![]),
-        (1, vec![0; 32]),
-        (1, vec![7; 31]),
-        (2, vec![0; 32]),
-        (2, vec![7; 33]),
-        (2, vec![7; 32]),
-    ] {
-        probe.fail_on = attempt;
-        probe.calls = 0;
-        probe.output = output;
-        let failure = wrap_and_save(
-            &root,
-            algorithm,
-            cert.clone(),
-            seed.clone(),
-            &mut probe,
-            &[],
-        )
-        .err()
-        .context("An invalid assertion saved a key")?;
-        assert_eq!(probe.calls, attempt);
-        let message = format!("{failure:#}");
-        assert!(message.contains("PRF flag false"));
-        assert!(message.contains(if attempt == 1 {
-            "First PRF"
-        } else {
-            "Second PRF"
-        }));
-        assert!(fs::read_dir(&root)?.next().is_none());
+    let alg = Algorithm::P384;
+    let cert = Material::from_seed(alg, &[7; 48])?.certificate()?;
+    for on_create in [true, false] {
+        let mut token = Fake::new(1);
+        token.on_create = on_create;
+        for malformed in [
+            Some(vec![]),
+            Some(vec![0; 32]),
+            Some(vec![7; 31]),
+            Some(vec![7; 33]),
+            None,
+        ] {
+            let byte = if malformed.is_none() { 8 } else { 7 };
+            token.malformed = malformed;
+            assert!(
+                wrap_and_save(
+                    &root,
+                    alg,
+                    cert.clone(),
+                    Zeroizing::new(vec![byte; 48]),
+                    &mut token,
+                    Target::Fresh(vec![])
+                )
+                .is_err()
+            );
+            assert!(fs::read_dir(&root)?.next().is_none());
+        }
     }
-    probe.calls = 0;
-    probe.fail_on = 0;
-    let (record, report) = wrap_and_save(&root, algorithm, cert, seed, &mut probe, &[])?;
-    assert_eq!(report.as_deref(), probe.enrollment_report());
-    assert_eq!(probe.calls, 2);
-    assert_eq!(fs::read_dir(&root)?.count(), 1);
-    record.selection.load(&root)?.unlock(&mut probe)?;
-    assert_eq!(probe.calls, 3);
     fs::remove_dir_all(root)?;
     Ok(())
 }
@@ -223,7 +257,7 @@ fn tamper_and_wrong_certificate() -> Result<()> {
             .bind(&e.header)
             .is_err()
     );
-    e.header.version = 2;
+    e.header.version = 1;
     assert!(e.decrypt(&mut token).is_err());
     Ok(())
 }
@@ -260,7 +294,7 @@ fn backup_and_pinned_storage() -> Result<()> {
         e.header.cert.clone(),
         e.decrypt(&mut t)?,
         &mut backup,
-        &e.header.credential.id,
+        Target::Fresh(vec![e.header.credential.id.clone()]),
     )?;
     assert_ne!(e.ciphertext, dup.ciphertext);
     assert!(dup.unlock(&mut t).is_err());
@@ -274,6 +308,46 @@ fn backup_and_pinned_storage() -> Result<()> {
     let data = fs::read(&path)?;
     assert!(!data.windows(48).any(|w| w == [7; 48]));
     let loaded = rec.selection.load(&dir)?;
+    let choices = [rec.selection.clone(), second.selection.clone()];
+    assert!(choose(&dir, &choices, Choice::Auto, None).is_err());
+    assert!(matches!(
+        choose(&dir, &choices[..1], Choice::Auto, None)?,
+        Target::Reuse(_)
+    ));
+    assert!(matches!(choose(&dir,&choices,Choice::New,None)?,Target::Fresh(ids) if ids.len()==2));
+    assert!(
+        choose(
+            &dir,
+            &choices,
+            Choice::Reuse(rec.selection.clone()),
+            Some(&loaded.header)
+        )
+        .is_err()
+    );
+    assert!(
+        matches!(choose(&dir,&choices,Choice::Reuse(second.selection.clone()),None)?,Target::Reuse(c) if c.id==[2])
+    );
+    assert!(
+        choose(
+            &dir,
+            &choices,
+            Choice::Reuse(second.selection.clone()),
+            Some(&loaded.header)
+        )
+        .is_err()
+    );
+    assert!(
+        matches!(choose(&dir,&choices,Choice::Auto,Some(&loaded.header))?,Target::Fresh(ids) if ids.len()==2)
+    );
+    let mut old = serde_json::to_value(&loaded)?;
+    old["header"]["version"] = 1.into();
+    old["header"]["credential"]["input"] = serde_json::to_value([0u8; 32])?;
+    let old_data = serde_json::to_vec(&old)?;
+    let old_slot = digest(&old_data);
+    let old_path = dir.join(format!("yubikey-{old_slot}.json"));
+    fs::write(&old_path, &old_data)?;
+    assert!(read(&dir, &old_slot).is_err());
+    assert_eq!(fs::read(&old_path)?, old_data);
     assert!(save(&dir, loaded).is_err());
     assert_eq!(scan(&dir, 10)?.len(), 2);
     fs::write(&path, b"{}")?;

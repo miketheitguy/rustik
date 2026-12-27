@@ -78,6 +78,8 @@ def yubikey_commands(term):
         ("/cert yubikey", b"add-backup"),
         ("/cert assignments", b"certificate"),
         ("/cert create yubikey alg=BAD CREATE", b"alg=P-384"),
+        ("/cert create yubikey new reuse=1 CREATE", b"reuse="),
+        ("/cert create yubikey reuse=0 CREATE", b"list"),
         ("/connectcert ircs://example.invalid", b"YubiKey"),
     ]:
         type_line(term, "/clear")
@@ -173,6 +175,11 @@ def managed(binary, home, profile):
     saved = json.loads((home / "config.json").read_text())
     directory = home / "certificates" / "Lab"
     cert = directory / "certificate.pem"
+    validity = subprocess.check_output(
+        ["openssl", "x509", "-in", cert, "-noout", "-dates"], text=True
+    ).splitlines()
+    start, end = [ssl.cert_time_to_seconds(line.split("=", 1)[1]) for line in validity]
+    assert end - start in (7304 * 86400, 7305 * 86400), validity
     der = ssl.PEM_cert_to_DER_cert(cert.read_text())
     if os.name != "nt":
         assert (directory / "private-key.pem").stat().st_mode & 0o777 == 0o400

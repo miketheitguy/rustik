@@ -8,6 +8,28 @@ use ::windows::{
 #[cfg(test)]
 mod tests;
 
+// windows 0.62 ends at make-options v7 and attestation v6. The next
+// webauthn.h revisions append these fields after pointer-aligned prefixes.
+#[repr(C)]
+struct MakeOptionsV8 {
+    base: WEBAUTHN_AUTHENTICATOR_MAKE_CREDENTIAL_OPTIONS,
+    prf_global_eval: *mut WEBAUTHN_HMAC_SECRET_SALT,
+    hint_count: u32,
+    hints: *mut ::windows::core::PCWSTR,
+    third_party_payment: BOOL,
+}
+#[repr(C)]
+#[derive(Default)]
+struct AttestationV7 {
+    base: WEBAUTHN_CREDENTIAL_ATTESTATION,
+    hmac_secret: *mut WEBAUTHN_HMAC_SECRET_SALT,
+    third_party_payment: BOOL,
+}
+const _: () = {
+    assert!(WEBAUTHN_AUTHENTICATOR_MAKE_CREDENTIAL_OPTIONS_CURRENT_VERSION == 7);
+    assert!(WEBAUTHN_CREDENTIAL_ATTESTATION_CURRENT_VERSION == 6);
+};
+
 pub(super) struct Token {
     report: Option<String>,
 }
@@ -25,7 +47,7 @@ impl Token {
     unsafe fn registration_data(
         &mut self,
         p: *const WEBAUTHN_CREDENTIAL_ATTESTATION,
-    ) -> Result<Vec<u8>> {
+    ) -> Result<Registration> {
         ensure!(!p.is_null(), "Missing WebAuthn attestation");
         // SAFETY: The version is in the common prefix. Never borrow the full
         // current structure from a result that may only contain an older prefix.
@@ -54,10 +76,22 @@ impl Token {
             transport == Some(WEBAUTHN_CTAP_TRANSPORT_USB),
             "Windows must confirm USB for enrollment"
         );
-        // The registration flag is diagnostic. Only subsequent verified
-        // assertions can establish usable, reproducible PRF output.
-        // SAFETY: The v1 fields refer to a live Windows-owned buffer.
-        unsafe { copy((*p).pbAuthenticatorData, (*p).cbAuthenticatorData, MAX_AUTH) }
+        // SAFETY: v7 adds the PRF pointer. The caller keeps all Windows
+        // buffers live until both the authData and optional output are copied.
+        unsafe {
+            let data = copy((*p).pbAuthenticatorData, (*p).cbAuthenticatorData, MAX_AUTH)?;
+            let secret = if version >= 7 {
+                (*p.cast::<AttestationV7>()).hmac_secret
+            } else {
+                std::ptr::null_mut()
+            };
+            let prf = if secret.is_null() {
+                None
+            } else {
+                Some(prf_bytes(secret)?)
+            };
+            Ok(Registration { data, prf })
+        }
     }
 }
 
@@ -75,20 +109,34 @@ fn transport_name(value: u32) -> String {
 
 // Keep the Win32 BOOL and extension descriptor alive through the synchronous call.
 fn with_registration_options<T>(
-    exclude: &[u8],
-    call: impl FnOnce(&WEBAUTHN_AUTHENTICATOR_MAKE_CREDENTIAL_OPTIONS) -> T,
+    exclude: &[Vec<u8>],
+    api: u32,
+    input: &[u8; 32],
+    call: impl FnOnce(&MakeOptionsV8) -> T,
 ) -> T {
-    let mut excluded = credential(exclude);
+    let mut excluded: Vec<_> = exclude.iter().map(|id| credential(id)).collect();
+    let mut salt = WEBAUTHN_HMAC_SECRET_SALT {
+        cbFirst: 32,
+        pbFirst: input.as_ptr().cast_mut(),
+        ..Default::default()
+    };
     let mut enabled = BOOL::from(true);
     let mut extension = WEBAUTHN_EXTENSION {
         pwszExtensionIdentifier: WEBAUTHN_EXTENSIONS_IDENTIFIER_HMAC_SECRET,
         cbExtension: size_of::<BOOL>() as u32,
         pvExtension: (&raw mut enabled).cast(),
     };
-    call(&WEBAUTHN_AUTHENTICATOR_MAKE_CREDENTIAL_OPTIONS {
-        dwVersion: WEBAUTHN_AUTHENTICATOR_MAKE_CREDENTIAL_OPTIONS_VERSION_6,
+    let base = WEBAUTHN_AUTHENTICATOR_MAKE_CREDENTIAL_OPTIONS {
+        dwVersion: if api >= 8 { 8 } else { 6 },
         dwTimeoutMilliseconds: 60000,
-        CredentialList: list(&mut excluded),
+        CredentialList: if excluded.is_empty() {
+            Default::default()
+        } else {
+            WEBAUTHN_CREDENTIALS {
+                cCredentials: excluded.len() as u32,
+                pCredentials: excluded.as_mut_ptr(),
+            }
+        },
         Extensions: WEBAUTHN_EXTENSIONS {
             cExtensions: 1,
             pExtensions: &raw mut extension,
@@ -98,6 +146,17 @@ fn with_registration_options<T>(
         dwAttestationConveyancePreference: WEBAUTHN_ATTESTATION_CONVEYANCE_PREFERENCE_NONE,
         bEnablePrf: true.into(),
         ..Default::default()
+    };
+    call(&MakeOptionsV8 {
+        base,
+        prf_global_eval: if api >= 8 {
+            &raw mut salt
+        } else {
+            std::ptr::null_mut()
+        },
+        hint_count: 0,
+        hints: std::ptr::null_mut(),
+        third_party_payment: BOOL::default(),
     })
 }
 fn client_data(data: &[u8]) -> WEBAUTHN_CLIENT_DATA {
@@ -141,7 +200,13 @@ impl Device for Token {
         self.report.as_deref()
     }
 
-    fn register(&mut self, client: &[u8], user: &[u8; 32], exclude: &[u8]) -> Result<Vec<u8>> {
+    fn register(
+        &mut self,
+        client: &[u8],
+        user: &[u8; 32],
+        exclude: &[Vec<u8>],
+        input: &[u8; 32],
+    ) -> Result<Registration> {
         self.report = None;
         let rp = WEBAUTHN_RP_ENTITY_INFORMATION {
             dwVersion: 1,
@@ -166,7 +231,9 @@ impl Device for Token {
             cCredentialParameters: 1,
             pCredentialParameters: &mut es,
         };
-        let p = with_registration_options(exclude, |opts| {
+        // SAFETY: WebAuthNGetApiVersionNumber has no arguments or ownership transfer.
+        let api = unsafe { WebAuthNGetApiVersionNumber() };
+        let p = with_registration_options(exclude, api, input, |opts| {
             // SAFETY: All descriptors and nested input buffers live for this synchronous call.
             unsafe {
                 WebAuthNAuthenticatorMakeCredential(
@@ -175,7 +242,7 @@ impl Device for Token {
                     &user,
                     &params,
                     &client_data(client),
-                    Some(opts),
+                    Some(std::ptr::from_ref(opts).cast()),
                 )
             }
         })
@@ -187,11 +254,16 @@ impl Device for Token {
         unsafe { WebAuthNFreeCredentialAttestation(Some(p)) };
         result
     }
-    fn assertion(&mut self, client: &[u8], cred: &Credential) -> Result<Assertion> {
+    fn assertion(
+        &mut self,
+        client: &[u8],
+        cred: &Credential,
+        input: &[u8; 32],
+    ) -> Result<Assertion> {
         let mut allowed = credential(&cred.id);
         let mut salt = WEBAUTHN_HMAC_SECRET_SALT {
             cbFirst: 32,
-            pbFirst: cred.input.as_ptr().cast_mut(),
+            pbFirst: input.as_ptr().cast_mut(),
             ..Default::default()
         };
         let mut values = WEBAUTHN_HMAC_SECRET_SALT_VALUES {
@@ -247,17 +319,25 @@ unsafe fn assertion_data(p: *const WEBAUTHN_ASSERTION) -> Result<Assertion> {
             !s.is_null(),
             "WebAuthn assertion v{version} returned no PRF output"
         );
-        ensure!(
-            (*s).cbFirst == 32 && !(*s).pbFirst.is_null() && (*s).cbSecond == 0,
-            "WebAuthn assertion v{version} requires one 32-byte PRF result · returned lengths {} and {}",
-            (*s).cbFirst,
-            (*s).cbSecond
-        );
         Ok(Assertion {
             id: copy((*p).Credential.pbId, (*p).Credential.cbId, 1023)?,
             data: copy((*p).pbAuthenticatorData, (*p).cbAuthenticatorData, MAX_AUTH)?,
             signature: copy((*p).pbSignature, (*p).cbSignature, 72)?,
-            prf: Zeroizing::new(copy((*s).pbFirst, 32, 32)?),
+            prf: prf_bytes(s)?,
         })
+    }
+}
+
+// SAFETY: The caller owns a live WebAuthn response containing this non-null output.
+unsafe fn prf_bytes(s: *const WEBAUTHN_HMAC_SECRET_SALT) -> Result<Secret> {
+    // SAFETY: s and its nested buffer are retained by the calling WebAuthn adapter.
+    unsafe {
+        ensure!(
+            (*s).cbFirst == 32 && !(*s).pbFirst.is_null() && (*s).cbSecond == 0,
+            "Expected one 32-byte WebAuthn PRF result · lengths {} and {}",
+            (*s).cbFirst,
+            (*s).cbSecond
+        );
+        Ok(Zeroizing::new(copy((*s).pbFirst, 32, 32)?))
     }
 }

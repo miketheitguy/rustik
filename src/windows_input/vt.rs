@@ -136,6 +136,14 @@ impl Decoder {
 }
 
 fn navigation(seq: &str) -> Option<Event> {
+    if matches!(seq, "1;5A" | "1;5B") {
+        let code = if seq.ends_with('A') {
+            KeyCode::Up
+        } else {
+            KeyCode::Down
+        };
+        return Some(Event::Key(KeyEvent::new(code, KeyModifiers::CONTROL)));
+    }
     Some(key(match seq {
         "A" => KeyCode::Up,
         "B" => KeyCode::Down,
@@ -212,6 +220,15 @@ mod tests {
     #[test]
     fn arrows_mouse_selection_and_standalone_escape() {
         let mut d = Decoder::default();
+        assert_eq!(
+            feed(&mut d, "\x1b[A\x1b[B\x1b[1;5A\x1b[1;5B"),
+            [
+                key(KeyCode::Up),
+                key(KeyCode::Down),
+                Event::Key(KeyEvent::new(KeyCode::Up, KeyModifiers::CONTROL)),
+                Event::Key(KeyEvent::new(KeyCode::Down, KeyModifiers::CONTROL)),
+            ]
+        );
         assert_eq!(
             feed(&mut d, "\x1bOR\x1b[13~\x1b[Z\x1b[D\x1b[5~"),
             [

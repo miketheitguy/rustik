@@ -1,4 +1,4 @@
-//! Portable FIDO2-wrapped client certificates. One immutable file per unlock credential.
+//! Portable FIDO2-wrapped client certificates. One immutable file per certificate and credential pair.
 //! The saved profile pins both the certificate and the exact envelope before any prompt.
 mod auth;
 mod grace;
@@ -30,7 +30,25 @@ use zeroize::Zeroizing;
 
 type Secret = Zeroizing<Vec<u8>>;
 const LIMIT: usize = 64 * 1024;
-const DOMAIN: &[u8] = b"rustik.invalid\0IRC EXTERNAL\0FIDO2 PRF\0AES-256-GCM\0v1";
+const DOMAIN: &[u8] = b"rustik.invalid\0IRC EXTERNAL\0FIDO2 PRF\0AES-256-GCM\0v2";
+const VERSION: u8 = 2;
+fn prf_input(cert: &[u8]) -> Result<[u8; 32]> {
+    use tokio_rustls::rustls::{pki_types::CertificateDer, server::ParsedCertificate};
+    let der = CertificateDer::from(cert);
+    let spki = ParsedCertificate::try_from(&der)
+        .context("Invalid certificate for PRF")?
+        .subject_public_key_info();
+    Ok(Sha256::new()
+        .chain_update(b"rustik.irc.external.v1\0")
+        .chain_update(spki.as_ref())
+        .finalize()
+        .into())
+}
+
+enum Target {
+    Fresh(Vec<Vec<u8>>),
+    Reuse(Credential),
+}
 static OP: Mutex<()> = Mutex::new(());
 
 fn random<const N: usize>() -> Result<[u8; N]> {
@@ -71,21 +89,26 @@ impl Envelope {
         cert: Vec<u8>,
         mut seed: Secret,
         token: &mut impl Device,
-        exclude: &[u8],
+        target: Target,
     ) -> Result<Self> {
-        let credential = Credential::create(token, exclude)?;
+        let input = prf_input(&cert)?;
+        let (credential, prf) = match target {
+            Target::Fresh(exclude) => Credential::create(token, &exclude, &input)?,
+            Target::Reuse(credential) => {
+                let prf = credential
+                    .evaluate(token, &input)
+                    .context("Shared credential verification failed")?;
+                (credential, prf)
+            }
+        };
         let header = Header {
-            version: 1,
+            version: VERSION,
             algorithm,
             cert,
             credential,
             salt: random()?,
             nonce: random()?,
         };
-        let prf = header
-            .credential
-            .evaluate(token)
-            .context("First PRF assertion failed")?;
         let cipher = header.cipher(prf)?;
         let tag = cipher
             .encrypt_in_place_detached(
@@ -97,27 +120,32 @@ impl Envelope {
         let mut ciphertext = std::mem::take(&mut *seed);
         ciphertext.extend_from_slice(&tag);
         let envelope = Self { header, ciphertext };
-        // A fresh verified assertion must reproduce the PRF and recover this very certificate.
-        envelope
-            .unlock(token)
-            .context("Second PRF assertion or certificate recovery failed")?;
+        // Check the AEAD round trip and key binding locally. Never cache this
+        // grant. The first independent unlock verifies hardware reproducibility.
+        let recovered = envelope.open_with(&cipher)?;
+        Material::from_seed(algorithm, &recovered)?.bind(&envelope.header)?;
         Ok(envelope)
     }
 
     fn validate(&self) -> Result<()> {
         ensure!(
-            self.header.version == 1
+            self.header.version == VERSION
                 && (1..=12288).contains(&self.header.cert.len())
                 && self.ciphertext.len() == self.header.algorithm.length() + 16,
             "Invalid identity or unsupported version"
         );
         self.header.credential.key()?;
+        prf_input(&self.header.cert)?;
         Ok(())
     }
     fn decrypt(&self, token: &mut impl Device) -> Result<Secret> {
         self.validate()?;
         let h = &self.header;
-        let cipher = h.cipher(h.credential.evaluate(token)?)?;
+        let cipher = h.cipher(h.credential.evaluate(token, &prf_input(&h.cert)?)?)?;
+        self.open_with(&cipher)
+    }
+    fn open_with(&self, cipher: &Aes256Gcm) -> Result<Secret> {
+        let h = &self.header;
         let (ct, tag) = self.ciphertext.split_at(h.algorithm.length());
         let mut seed = Zeroizing::new(ct.to_vec());
         cipher
@@ -130,6 +158,7 @@ impl Envelope {
             .map_err(|_| anyhow::anyhow!("Identity authentication failed"))?;
         Ok(seed)
     }
+    #[cfg(test)]
     fn unlock(&self, token: &mut impl Device) -> Result<Unlocked> {
         Material::from_seed(self.header.algorithm, &self.decrypt(token)?)?.bind(&self.header)
     }
@@ -183,8 +212,14 @@ pub struct Record {
     pub label: String,
 }
 fn record(slot: String, header: Header) -> Record {
+    let credential = digest(&header.credential.id);
     Record {
-        label: format!("{:?} · slot {}", header.algorithm, &slot[..12]),
+        label: format!(
+            "{:?} · credential {} · slot {}",
+            header.algorithm,
+            &credential[..12],
+            &slot[..12]
+        ),
         selection: Selection {
             grace: Default::default(),
             slot,
@@ -241,7 +276,8 @@ fn read(root: &Path, slot: &str) -> Result<Envelope> {
         data.len() <= LIMIT && digest(&data) == slot,
         "YubiKey file changed"
     );
-    let envelope: Envelope = serde_json::from_slice(&data)?;
+    let envelope: Envelope = serde_json::from_slice(&data)
+        .context("Invalid or obsolete YubiKey file · version 2 required · use /cert clear or /cert unassign before re-enrollment")?;
     envelope.validate()?;
     Ok(envelope)
 }
@@ -291,6 +327,66 @@ pub enum Action {
     Create(Algorithm),
     Backup(Selection),
 }
+pub enum Choice {
+    Auto,
+    New,
+    Reuse(Selection),
+}
+
+// Reuse by credential ID, never by manufacturer, model or USB path. Different
+// certificates on a device each carry a copy of its public credential metadata.
+fn choose(
+    root: &Path,
+    known: &[Selection],
+    choice: Choice,
+    source: Option<&Header>,
+) -> Result<Target> {
+    let mut credentials = std::collections::BTreeMap::new();
+    let mut used = std::collections::BTreeSet::new();
+    if let Some(h) = source {
+        used.insert(h.credential.id.clone());
+        credentials.insert(h.credential.id.clone(), h.credential.clone());
+    }
+    for slot in known {
+        let h = slot.load(root)?.header;
+        let credential = h.credential;
+        if source.is_some_and(|s| s.cert == h.cert) {
+            used.insert(credential.id.clone());
+        }
+        if let Some(previous) = credentials.insert(credential.id.clone(), credential.clone()) {
+            ensure!(
+                previous == credential,
+                "Conflicting FIDO public keys for the same credential"
+            );
+        }
+    }
+    match choice {
+        Choice::Reuse(selected) => {
+            let credential = selected.load(root)?.header.credential;
+            ensure!(
+                !used.contains(&credential.id),
+                "That credential already protects this certificate · use a different hardware key"
+            );
+            ensure!(
+                credentials.get(&credential.id) == Some(&credential),
+                "Unknown YubiKey credential"
+            );
+            return Ok(Target::Reuse(credential));
+        }
+        Choice::Auto => {
+            let mut eligible = credentials.values().filter(|c| !used.contains(&c.id));
+            if let Some(one) = eligible.next() {
+                ensure!(
+                    eligible.next().is_none(),
+                    "Multiple YubiKey credentials · use reuse=<number> or new before CREATE"
+                );
+                return Ok(Target::Reuse(one.clone()));
+            }
+        }
+        Choice::New => {}
+    }
+    Ok(Target::Fresh(credentials.into_keys().collect()))
+}
 fn reserve() -> Result<std::sync::MutexGuard<'static, ()>> {
     OP.try_lock()
         .map_err(|_| anyhow::anyhow!("YubiKey operation busy"))
@@ -301,9 +397,9 @@ fn wrap_and_save(
     cert: Vec<u8>,
     seed: Secret,
     token: &mut impl Device,
-    exclude: &[u8],
+    target: Target,
 ) -> Result<(Record, Option<String>)> {
-    let result = Envelope::wrap(algorithm, cert, seed, token, exclude)
+    let result = Envelope::wrap(algorithm, cert, seed, token, target)
         .and_then(|envelope| save(root, envelope));
     let report = token.enrollment_report().map(str::to_owned);
     match (result, report) {
@@ -312,33 +408,32 @@ fn wrap_and_save(
     }
 }
 
-pub fn enroll(action: Action) -> Result<(Record, Option<String>)> {
+pub fn enroll(
+    action: Action,
+    choice: Choice,
+    known: Vec<Selection>,
+) -> Result<(Record, Option<String>)> {
     let _guard = reserve()?;
     let root = crate::config::data_dir()?;
     fs::create_dir_all(&root)?;
     match action {
         Action::Create(algorithm) => {
+            let target = choose(&root, &known, choice, None)?;
             let mut token = Token::open("Create identity")?;
             let mut seed = Zeroizing::new(vec![0; algorithm.length()]);
             getrandom::fill(&mut seed)
                 .map_err(|_| anyhow::anyhow!("Secure randomness unavailable"))?;
             let cert = Material::from_seed(algorithm, &seed)?.certificate()?;
-            wrap_and_save(&root, algorithm, cert, seed, &mut token, &[])
+            wrap_and_save(&root, algorithm, cert, seed, &mut token, target)
         }
         Action::Backup(selection) => {
             let source = selection.load(&root)?;
+            let backup = choose(&root, &known, choice, Some(&source.header))?;
             let seed = source.decrypt(&mut Token::open("Unlock original identity for backup")?)?;
             let h = source.header;
             Material::from_seed(h.algorithm, &seed)?.bind(&h)?;
             let mut target = Token::open("Enroll a DIFFERENT backup key")?;
-            wrap_and_save(
-                &root,
-                h.algorithm,
-                h.cert,
-                seed,
-                &mut target,
-                &h.credential.id,
-            )
+            wrap_and_save(&root, h.algorithm, h.cert, seed, &mut target, backup)
         }
     }
 }

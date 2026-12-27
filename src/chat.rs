@@ -1,4 +1,5 @@
 mod ctcp;
+mod recall;
 mod status;
 use crate::{features::Features, login::Login, wire::Message};
 use anyhow::{Result, ensure};
@@ -45,6 +46,7 @@ pub struct Buffer {
     pub clipped_rows: usize,
     pub nick_scroll: usize,
     pub draft: String,
+    recall: recall::Recall,
     join_names: bool,
     pending: Option<Names>,
     log_bytes: usize,
@@ -61,6 +63,7 @@ impl Buffer {
     }
 
     pub fn clear_history(&mut self) {
+        self.clear_recall();
         self.log.clear();
         self.log_bytes = 0;
         self.scroll = 0;
@@ -97,6 +100,7 @@ impl Buffer {
             clipped_rows: 0,
             nick_scroll: 0,
             draft: String::new(),
+            recall: Default::default(),
             join_names: false,
             pending: None,
             log_bytes: 0,

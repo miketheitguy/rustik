@@ -71,7 +71,7 @@ impl Material {
         let now = time::OffsetDateTime::now_utc();
         params.not_before =
             (now - time::Duration::minutes(5)).max(time::OffsetDateTime::UNIX_EPOCH);
-        params.not_after = now + time::Duration::days(365);
+        params.not_after = crate::cert::expires(params.not_before)?;
         params.distinguished_name = rcgen::DistinguishedName::new();
         params
             .distinguished_name

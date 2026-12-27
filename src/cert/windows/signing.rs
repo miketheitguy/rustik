@@ -4,10 +4,7 @@ use ::windows::{
     Win32::Foundation::FILETIME,
     core::{Error as WinError, PSTR},
 };
-use std::{
-    ffi::c_void,
-    time::{SystemTime, UNIX_EPOCH},
-};
+use std::ffi::c_void;
 
 fn blob(bytes: &[u8]) -> Result<CRYPT_INTEGER_BLOB> {
     Ok(CRYPT_INTEGER_BLOB {
@@ -305,7 +302,7 @@ fn build(
     getrandom::fill(&mut serial).map_err(|_| anyhow::anyhow!("Serial number generation failed"))?;
     // Positive, nonzero little-endian serial, with 126 random bits.
     serial[15] = (serial[15] & 0x3f) | 0x40;
-    let now = SystemTime::now().duration_since(UNIX_EPOCH)?.as_secs();
+    let now = time::OffsetDateTime::now_utc();
     let mut ext = [
         extension(
             szOID_ENHANCED_KEY_USAGE,
@@ -320,11 +317,8 @@ fn build(
         SerialNumber: blob(&serial)?,
         Issuer: blob(&name)?,
         Subject: blob(&name)?,
-        NotBefore: filetime(now)?,
-        NotAfter: filetime(
-            now.checked_add(365 * 86400)
-                .context("Invalid certificate lifetime")?,
-        )?,
+        NotBefore: filetime(now.unix_timestamp().try_into()?)?,
+        NotAfter: filetime(crate::cert::expires(now)?.unix_timestamp().try_into()?)?,
         SubjectPublicKeyInfo: public,
         cExtension: ext.len() as u32,
         rgExtension: ext.as_mut_ptr(),
