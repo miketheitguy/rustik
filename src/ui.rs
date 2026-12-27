@@ -106,6 +106,11 @@ impl Terminal {
     }
 
     pub fn draw(&mut self, session: &mut Session) -> io::Result<()> {
+        #[cfg(target_os = "linux")]
+        if crate::vault::linux::active() {
+            self.screen.draw(crate::vault::linux::draw)?;
+            return Ok(());
+        }
         // Leave the terminal's selected cells untouched. Network processing
         // and scrollback continue independently of this snapshot.
         if self.selection == Selection::Frozen {

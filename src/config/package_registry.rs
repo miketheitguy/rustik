@@ -124,6 +124,9 @@ pub(super) fn test_store(key: &RegKey, base: &Path) -> Result<()> {
     ensure!(write(key, None, &values).is_err(), "Overwrote a profile");
     values.insert("Sasl".into(), "PLAIN".into());
     values.insert("SaslAccount".into(), "alice".into());
+    values.insert("CertificateAssignments".into(),serde_json::json!([{
+        "Network":"Lab","Endpoint":"ircs://other.invalid:7001","ClientCertThumbprint":"cd".repeat(64)
+    }]));
     values.insert(
         "ServiceAliases".into(),
         serde_json::json!({"Lab":{"ns":"Accounts"}}),
@@ -135,6 +138,10 @@ pub(super) fn test_store(key: &RegKey, base: &Path) -> Result<()> {
     );
     let (profile, mut editor) = load_from(key, base, || anyhow::bail!("Unexpected HKCU lookup"))?;
     ensure!(profile.nick == "Étoile", "Wrong profile on restart");
+    ensure!(
+        profile.assignments.lookup("other.invalid", 7001).is_some(),
+        "Lost AppContainer certificate assignment"
+    );
     ensure!(
         editor.command("CONFIG", "ServiceAliases", &mut themes)?[0].contains("Accounts"),
         "Lost service overrides in AppContainer registry"

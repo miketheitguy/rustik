@@ -14,6 +14,7 @@ const HELP: &str = "\x02Connections\x02
 /connect network
 /connect URL
 /connect host [port]
+/connectcert ircs://host
 /disconnect [reason]
 /reconnect
 /connections
@@ -77,6 +78,9 @@ const HELP: &str = "\x02Connections\x02
 /cert setup
 /cert later
 /cert use
+/cert assign network 1
+/cert assignments
+/cert unassign network
 \x02Themes\x02
 /theme [name]
 /theme path
@@ -213,6 +217,7 @@ impl Chat {
                 }
                 "THEME" => return Ok(Action::Theme(args.into())),
                 "SERVERS" => return Ok(Action::Servers(args.into())),
+                "CONNECTCERT" => anyhow::bail!("Type /connectcert directly to share an identity"),
                 "CONNECT" if args.is_empty() => return Ok(Action::Connect(None)),
                 "CONNECT" => {
                     let (host, port) = split(args);

@@ -29,6 +29,9 @@ enum Source {
 impl Entry {
     pub(super) fn protection(&self) -> String {
         match &self.kind {
+            Kind::YubiKey(_) => {
+                "FIDO2 PRF · AES-256-GCM · one-use software signing · export disabled".into()
+            }
             #[cfg(target_os = "linux")]
             Kind::File(..) => "File-backed PEM · password required for export".into(),
             #[cfg(target_os = "linux")]
@@ -43,6 +46,9 @@ impl Entry {
 impl Catalog {
     pub(super) fn export(&self, e: &Entry) -> Result<Edit> {
         let source = match &e.kind {
+            Kind::YubiKey(_) => {
+                bail!("YubiKey identities cannot be exported · use /cert yubikey add-backup")
+            }
             #[cfg(target_os = "linux")]
             Kind::File(_, path) => {
                 if let Some(file) = self.created.get(path) {

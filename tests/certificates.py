@@ -17,7 +17,7 @@ def run(*args):
     subprocess.run(args, check=True, stdout=subprocess.DEVNULL)
 
 
-def client_auth(binary, home, profile, identity, version):
+def client_auth(binary, home, profile, identity, version, assign=False):
     ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
     ctx.minimum_version = ctx.maximum_version = version
     ctx.load_cert_chain(home / "tls.pem", home / "key.pem")
@@ -26,6 +26,24 @@ def client_auth(binary, home, profile, identity, version):
     ctx.load_verify_locations(cafile=str(identity))
     der = ssl.PEM_cert_to_DER_cert(identity.read_text())
     with loopback() as server:
+        if assign:
+            url = f"ircs://127.0.0.1:{server.getsockname()[1]}"
+            directory = home / ".rustik" / "servers.json"
+            directory.write_text(json.dumps({"LabNet": ["irc://other.invalid", url]}))
+            def choose(term):
+                expect_screen(term, b"offline")
+                type_line(term, "/cert assign labnet 1")
+                expect_screen(term, b"Assigned")
+                type_line(term, "/clear")
+                expect_screen(term, b"\x1b[?25h")
+                type_line(term, "/cert assignments")
+                expect_screen(term, b"LabNet")
+                type_line(term, "/quit")
+            launch(binary, home, profile, choose)
+            profile = json.loads((home / "config.json").read_text())
+            assert "Sasl" not in profile
+            assert profile["CertificateAssignments"] == [dict(Network="LabNet", Endpoint=url,
+                ClientCertThumbprint=hashlib.sha512(der).hexdigest(), ClientCertProvider="PEM")]
         server.settimeout(7)
         def exercise(term):
             connection, _ = server.accept()
@@ -53,15 +71,35 @@ def export_dialog(term, identity, restored):
     expect_screen(term, restored)
 
 
+def yubikey_commands(term):
+    # Help and rejected requests must stay local and never prompt a device.
+    # Clear scrollback so Ratatui must repaint every character of the response.
+    for command, marker in [
+        ("/cert yubikey", b"add-backup"),
+        ("/cert assignments", b"certificate"),
+        ("/cert create yubikey alg=BAD CREATE", b"alg=P-384"),
+        ("/connectcert ircs://example.invalid", b"YubiKey"),
+    ]:
+        type_line(term, "/clear")
+        expect_screen(term, b"\x1b[?25h")
+        type_line(term, command)
+        expect_screen(term, marker)
+    type_line(term, "/clear")
+    expect_screen(term, b"\x1b[?25h")
+
+
 def windows_store(binary, home, profile):
     def exercise(term):
         expect_screen(term, b"offline")
+        yubikey_commands(term)
         type_line(term, "/cert setup")
         expect_screen(term, b"Recommended")
         type_line(term, "/cert use")
         expect_screen(term, b"pending")
         type_line(term, "/cert providers")
         expect_screen(term, b"User\\My")
+        type_line(term, "/clear")
+        expect_screen(term, b"\x1b[?25h")
         type_line(term, "/cert create Lab CREATE")
         expect_screen(term, b"unsupported")
         name = os.environ.get("RUSTIK_TEST_CERT_NAME")
@@ -118,9 +156,12 @@ def windows_store(binary, home, profile):
 def managed(binary, home, profile):
     def exercise(term):
         expect_screen(term, b"offline")
+        yubikey_commands(term)
         type_line(term, "/cert create Lab CREATE")
         expect_screen(term, b"show")
-        export_dialog(term, "Lab", b"show")
+        # The scrollback row can be partially repainted over the export dialog.
+        # The normal chat footer always returns when the dialog closes.
+        export_dialog(term, "Lab", b"Older")
         type_line(term, "/cert list")
         expect_screen(term, b"PEM")
         type_line(term, "/cert use")
@@ -148,6 +189,7 @@ def managed(binary, home, profile):
         by_hash = json.loads((home / "config.json").read_text())
         assert by_hash["ClientCertThumbprint"].lower() == sha256
         client_auth(binary, home, by_hash, cert, ssl.TLSVersion.TLSv1_2)
+        client_auth(binary, home, profile, cert, ssl.TLSVersion.TLSv1_3, assign=True)
     client_auth(binary, home, saved, cert, ssl.TLSVersion.TLSv1_3)
 
 

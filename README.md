@@ -87,7 +87,7 @@ Names can contain 1–48 letters, numbers, underscores or hyphens. Windows devic
 
 ## Settings
 
-The table gives the JSON property names and corresponding registry value types. Use JSON strings for REG_SZ except for the IdentUsers and ServiceAliases objects. Use an array for REG_MULTI_SZ, numbers for ports and timeouts, and booleans for switches. On Windows desktop, registry certificate paths must be absolute. In MSIX, all certificate file paths must be relative to LocalState, including those in the registry. Relative paths in ordinary JSON profiles resolve from the file's directory.
+The table gives the JSON property names and corresponding registry value types. Use JSON strings for REG_SZ except for the IdentUsers and ServiceAliases objects and the CertificateAssignments array. Use an array for REG_MULTI_SZ, numbers for ports and timeouts, and booleans for switches. On Windows desktop, registry certificate paths must be absolute. In MSIX, all certificate file paths must be relative to LocalState, including those in the registry. Relative paths in ordinary JSON profiles resolve from the file's directory.
 
 | Name | Registry type | Meaning |
 | --- | --- | --- |
@@ -106,7 +106,8 @@ The table gives the JSON property names and corresponding registry value types. 
 | Sasl | REG_SZ | NONE (default), PLAIN or EXTERNAL |
 | SaslAccount | REG_SZ | PLAIN account. Set the password in `RUSTIK_SASL_PASSWORD` |
 | ClientCertThumbprint | REG_SZ | Fingerprint in the Windows Personal store or Linux certificate catalogue |
-| ClientCertProvider | Linux JSON | Optional PEM or PKCS11 filter for fingerprint lookup |
+| CertificateAssignments | REG_SZ | JSON array of [per-network certificate assignments](#per-network-certificates) |
+| ClientCertProvider | REG_SZ or JSON | Rustik sets `YUBIKEY:<file SHA-256>` for portable identities. Linux also accepts PEM or PKCS11. |
 | ClientCertUri, ClientKeyUri | Linux JSON | Paired PKCS#11 selectors for the public certificate and signing key |
 | ClientCert, ClientKey | Linux JSON | Alternative EXTERNAL identity using a PEM chain with leaf first and an unencrypted PEM key |
 | SaslAuthzid | REG_SZ | Optional EXTERNAL authorization identity, empty by default |
@@ -126,17 +127,22 @@ After a TLS login, Rustik offers `/cert setup` once if the server explicitly adv
 | `/cert setup`, `/cert later` | Show available methods or dismiss the hint for this connection |
 | `/cert use` | Select the newly created certificate for the matching startup TLS host and port |
 | `/cert providers`, `/cert list` | Show configured providers and the numbered startup catalogue |
+| `/cert yubikey` | Show [USB FIDO2 enrollment, backup and unlock commands](#yubikey-protected-certificates) |
 | `/cert show [id]` | Display protection information and the SHA-256 and SHA-512 fingerprints. Omit the ID for the saved selection. |
 | `/cert export [id]` | Prompt twice for a password and display an encrypted PKCS#8 key and its public leaf certificate locally. Omit the ID for the saved selection. |
 | `/cert create software CREATE` | Windows only. Create a signing identity in the current user’s Personal store. |
 | `/cert create`, then `/cert create Libera CREATE` | Linux only. Generate a one-year self-signed P-256 client certificate and unencrypted PEM key under a new name |
 | `/cert select 1` | Save the identity and enable SASL EXTERNAL. Linux also accepts a unique name such as `/cert select Libera`. |
 | `/cert fingerprint [id]` | Display the SHA-512 fingerprint of the specified certificate or the saved selection |
-| `/cert clear` | Disable EXTERNAL and leave the certificate and key intact |
+| `/cert clear` | Remove the startup EXTERNAL selection. Per-network assignments stay in place. |
+| `/cert assign Libera.Chat 1` | Pin certificate 1 to the network's preferred TLS host and port |
+| `/cert assign ircs://chat.example.org:7001 2` | Pin certificate 2 to that specific TLS endpoint |
+| `/cert assignments` | Show saved networks, endpoints, providers and SHA-512 fingerprints |
+| `/cert unassign Libera.Chat` | Remove a binding by its saved name or TLS URL without deleting the key |
 
 Numbers are local to the catalogue. Use the displayed fingerprint to verify an identity before selecting it. On Linux the client creates a private `certificates/<name>/` folder next to the JSON profile with `certificate.pem` and `private-key.pem`. Creation never replaces files or changes your account. Keep backups of the key private.
 
-On Windows, client identities must be in `CurrentUser\My` with a CNG key. Both registry and JSON profiles reject `ClientCert` and `ClientKey`. Remove those settings and select a store certificate by thumbprint. `CaFile` is still available for public server trust anchors. See [Windows client certificates](#windows-client-certificates).
+Windows store identities use `CurrentUser\My` with CNG. The separate YubiKey provider stores an encrypted identity. Both registry and JSON profiles reject PEM client paths (`ClientCert` and `ClientKey`). `CaFile` is still available for public server trust anchors. See [Windows client certificates](#windows-client-certificates).
 
 For either platform, specify `alg=P-256`, `P-384`, `P-521`, `RSA-2048`, `RSA-3072` or `RSA-4096` before the final `CREATE`. The provider must support the requested algorithm. Linux also accepts `Ed25519`. Optional subject fields are `cn`, `o`, `ou`, `l`, `st` and a two-letter `c`. Quote values containing spaces. The default subject is `CN=rustik IRC client`. Subject information is public to servers receiving the certificate.
 
@@ -147,6 +153,42 @@ For either platform, specify `alg=P-256`, `P-384`, `P-521`, `RSA-2048`, `RSA-307
 **Export** works for private Linux PEM files and Windows Software KSP keys with encrypted export permission. Rustik refuses PKCS#11, Hello, TPM and non-exportable keys. Use a strong, unique passphrase at the masked prompt. The local view shows Base64 PEM blocks labeled `ENCRYPTED PRIVATE KEY` and `CERTIFICATE`. The key uses PBES2 with AES-256-CBC and PBKDF2-HMAC-SHA256 (600,000 iterations, fresh salt and IV). The password uses UTF-8. Use at least 64 columns, scroll with PgUp/PgDn and dismiss with Esc. The view bypasses IRC and chat history. Terminal capture or clipboard history can still retain copies.
 
 While already identified to [Libera.Chat](https://libera.chat/guides/certfp), use `/msg NickServ HELP CERT` and register the **public SHA-512 fingerprint** shown by `/cert show`. Verify registration before switching away from your working login. Never send a private key or PIN. Restart and check the SASL result with F2. Only the configured TLS host and port receive the identity.
+
+## Per-network certificates
+
+Run `/cert list` and verify each fingerprint with `/cert show <number>`. Register the matching public fingerprint with each network. Review the destination with `/servers show Libera.Chat`. For example, to use two different keys, run these local commands and restart Rustik.
+
+```text
+/cert assign Libera.Chat 1
+/cert assign ircs://irc.example.org:6697 2
+/cert assignments
+```
+
+After restarting, ordinary `/connect Libera.Chat` and `/connect ircs://irc.example.org` use the corresponding identity for SASL EXTERNAL. If the startup server already has SASL configured, keep that selection and assign only the other networks, or use `/unset Sasl` before assigning the startup endpoint. Rustik rejects competing selections. Running connections and reconnects retain their original settings until restart.
+
+The profile saves up to 64 assignments. Each stores an explicit `Endpoint`, optional `Network`, and `ClientCertThumbprint` containing the SHA-512 fingerprint. `ClientCertProvider` identifies the YubiKey slot, managed Linux PEM or PKCS11 provider. Windows store assignments omit that field. Certificate numbers can change between launches. A missing or unusable identity stops authentication for that endpoint. Rustik never retries with another certificate.
+
+A name pins the preferred TLS endpoint at assignment time. A direct URL to the same host and port uses the same binding. A changed directory destination for a pinned name stops the connection. Review it, remove the old assignment and assign the new endpoint explicitly. For rotation at an unchanged endpoint, repeat `/cert assign` with the new certificate number. Other servers receive no automatic certificate unless separately configured. The startup server's password, CA file, authorization ID and autojoin list stay scoped to that server.
+
+## YubiKey-protected certificates
+
+Use a USB security key with FIDO2, a configured PIN and HMAC-secret support. Windows uses the system WebAuthn dialog (API 6 or later). On Linux install your distribution's libfido2 runtime, allow your user access to the key's FIDO interface and attach the keys **before** starting Rustik. Linux displays a local PIN prompt and a touch reminder. Esc cancels. Never type a PIN in chat or a slash command.
+
+1. Run `/cert create yubikey alg=P-384 CREATE`. Approve enrollment and two fresh verifications so Rustik can check that the key unlocks the certificate before saving it. The optional `alg=ML-DSA-87` requires a compatible TLS 1.3 server. The one-year certificate uses `CN=rustik IRC client`.
+2. Register the displayed public fingerprint according to your network's instructions. Use `/cert use` to select the new certificate for the saved TLS endpoint, then restart. Use `/cert yubikey list`, `/cert show 1` and `/cert select 1` to inspect or switch identities by catalogue number.
+3. To add another key, run `/cert yubikey add-backup 1 CREATE` with your own catalogue number. Unlock the original first and use a different device for enrollment. On Linux connect both devices before startup. The backup has its own encrypted file and the same certificate fingerprint. Select it and test it before relying on it.
+
+Rustik displays the generic name **Rustik** on the authenticator and uses the fixed relying party `rustik.invalid`. Changing the IRC hostname never requires rewrapping. The server still needs a valid TLS certificate for its own name. To deliberately share the startup YubiKey identity, use `/connectcert ircs://irc.one.example ircs://irc.two.example`. Those servers can correlate your identity. This command refuses to override a different assignment and does not copy the original server password, custom CA, join list or authorization ID to other endpoints.
+
+Rustik checks the encrypted file and certificate before connecting. It waits until TLS has verified the server and needs a compatible client signature before asking you to unlock the key. If the server skips client authentication, Rustik stops before IRC registration without prompting. The terminal continues processing redraws and other sessions while you respond. Authentication has a separate two-minute limit. The server or device may time out sooner.
+
+Concurrent signature requests share one prompt per pinned slot. Different slots queue for separate approval even on the same physical token. Successful verification opens an independent **five-second** window for that slot. Reuse never extends it. `/cert yubikey lock` closes all windows immediately. Each admitted handshake gets one signature and can finish after the window closes. Disconnecting the key does not revoke an existing authorization. Backup enrollment always needs fresh approval.
+
+Keep the matching `yubikey-<SHA-256>.json` file under `~/.rustik` or MSIX LocalState. To move an identity, copy that exact file without reformatting, bring the corresponding hardware key, restart and verify the fingerprint before selection. Rustik pins the file hash and SHA-512 certificate fingerprint. The file contains public identity metadata and an encrypted seed. Losing all matching files or keys means losing access. Private-key export is disabled.
+
+Rustik verifies a fresh assertion and uses the [WebAuthn PRF](https://www.w3.org/TR/webauthn-3/#prf-extension) result to derive a wrapping key with HKDF-SHA-256. AES-256-GCM authenticates the seed and metadata. TLS signatures execute in software. A compromised client or operating system can access unlocked material. USB selection and verification flags do not establish hardware provenance. Rustik does not validate manufacturer attestation.
+
+The RustCrypto maintainers report no independent audit for the curve arithmetic in [p256](https://docs.rs/p256/0.14.0/p256/) and [p384](https://docs.rs/p384/0.14.0/p384/) or the [ML-DSA implementation](https://docs.rs/ml-dsa/0.1.3/ml_dsa/). See the [security validation procedure](tests/README.md#yubikey-verification) before relying on hardware interoperability.
 
 ## Linux client certificates
 

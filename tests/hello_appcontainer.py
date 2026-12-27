@@ -57,7 +57,7 @@ def test_binary(test=TEST):
     binary, = [item["executable"] for item in artifacts
                if item.get("executable") and item["target"]["name"] == "rustik"]
     # A filter matching zero tests would also return exit code zero.
-    listing = subprocess.check_output([binary, "--ignored", "--list", "--exact", test])
+    listing = subprocess.check_output([binary, "--include-ignored", "--list", "--exact", test])
     if test.encode() + b": test" not in listing:
         raise RuntimeError(f"Missing isolated test {test}")
     return binary
@@ -100,7 +100,7 @@ def run(binary, test=TEST, prepare=None):
         startup.cb = ct.sizeof(startup)
         startup.attributes = ct.addressof(attributes)
         proc = ProcessInfo()
-        args = [str(exe), "--ignored", "--exact", test, "--test-threads=1"]
+        args = [str(exe), "--include-ignored", "--exact", test, "--test-threads=1"]
         command = ct.create_unicode_buffer(subprocess.list2cmdline(args))
         # EXTENDED_STARTUPINFO_PRESENT | CREATE_NO_WINDOW, no inherited handles.
         check(kernel.CreateProcessW(str(exe), command, None, None, False, 0x08080000,

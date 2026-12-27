@@ -1,4 +1,5 @@
 //! The registry and JSON describe one complete profile. Never combine profiles.
+mod assignments;
 mod editor;
 #[cfg(all(windows, feature = "msix"))]
 mod package_registry;
@@ -33,6 +34,8 @@ fn default_name() -> String {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields, rename_all = "PascalCase")]
 struct Profile {
+    #[serde(default)]
+    certificate_assignments: Vec<assignments::Saved>,
     #[cfg(target_os = "linux")]
     #[serde(default)]
     linux_sandbox: crate::linux::Policy,
@@ -70,7 +73,6 @@ struct Profile {
     #[cfg(target_os = "linux")]
     client_key: Option<PathBuf>,
     client_cert_thumbprint: Option<String>,
-    #[cfg(target_os = "linux")]
     client_cert_provider: Option<String>,
     #[cfg(target_os = "linux")]
     client_cert_uri: Option<String>,
@@ -80,8 +82,12 @@ struct Profile {
 
 #[derive(Clone)]
 pub enum Identity {
+    YubiKey(crate::vault::Selection),
     #[cfg(target_os = "linux")]
-    Pem { cert: PathBuf, key: PathBuf },
+    Pem {
+        cert: PathBuf,
+        key: PathBuf,
+    },
     #[cfg(windows)]
     Windows(Vec<u8>),
     #[cfg(target_os = "linux")]
@@ -99,6 +105,7 @@ pub enum Authentication {
 
 #[derive(Clone)]
 pub struct Config {
+    pub assignments: assignments::Bindings,
     pub service_aliases: crate::services::Overrides,
     pub network: Option<String>,
     pub ident: crate::ident::Settings,
@@ -162,41 +169,66 @@ impl Profile {
             );
             Ok(base.join(p))
         };
-        #[cfg(target_os = "linux")]
-        let selection = crate::cert::Selection::parse(
-            self.client_cert_provider,
-            self.client_cert_uri,
-            self.client_key_uri,
-            self.client_cert_thumbprint.as_deref(),
-        )?;
-        #[cfg(target_os = "linux")]
-        let managed = selection.map(Box::new).map(Identity::Managed);
-        #[cfg(windows)]
-        let identity = self
-            .client_cert_thumbprint
+        let identity = if let Some(provider) = self
+            .client_cert_provider
             .as_deref()
-            .map(thumbprint)
-            .transpose()?
-            .map(Identity::Windows);
-        #[cfg(target_os = "linux")]
-        ensure!(
-            managed.is_none() || (self.client_cert.is_none() && self.client_key.is_none()),
-            "Choose a managed certificate or PEM paths"
-        );
-        #[cfg(target_os = "linux")]
-        let identity = match (
-            self.client_cert,
-            self.client_key,
-            self.client_cert_thumbprint,
-        ) {
-            (None, None, None) => managed,
-            (Some(cert), Some(key), None) => Some(Identity::Pem {
-                cert: path(cert)?,
-                key: path(key)?,
-            }),
+            .filter(|s| s.starts_with("YUBIKEY:"))
+        {
             #[cfg(target_os = "linux")]
-            (None, None, Some(_)) => managed,
-            _ => anyhow::bail!("Choose ClientCertThumbprint or both ClientCert and ClientKey"),
+            ensure!(
+                self.client_cert.is_none()
+                    && self.client_key.is_none()
+                    && self.client_cert_uri.is_none()
+                    && self.client_key_uri.is_none(),
+                "Conflicting client certificate settings"
+            );
+            Some(Identity::YubiKey(crate::vault::Selection::parse(
+                provider,
+                self.client_cert_thumbprint.as_deref(),
+            )?))
+        } else {
+            #[cfg(windows)]
+            ensure!(
+                self.client_cert_provider.is_none(),
+                "Unknown client certificate provider"
+            );
+            #[cfg(target_os = "linux")]
+            let selection = crate::cert::Selection::parse(
+                self.client_cert_provider,
+                self.client_cert_uri,
+                self.client_key_uri,
+                self.client_cert_thumbprint.as_deref(),
+            )?;
+            #[cfg(target_os = "linux")]
+            let managed = selection.map(Box::new).map(Identity::Managed);
+            #[cfg(windows)]
+            let identity = self
+                .client_cert_thumbprint
+                .as_deref()
+                .map(thumbprint)
+                .transpose()?
+                .map(Identity::Windows);
+            #[cfg(target_os = "linux")]
+            ensure!(
+                managed.is_none() || (self.client_cert.is_none() && self.client_key.is_none()),
+                "Choose a managed certificate or PEM paths"
+            );
+            #[cfg(target_os = "linux")]
+            let identity = match (
+                self.client_cert,
+                self.client_key,
+                self.client_cert_thumbprint,
+            ) {
+                (None, None, None) => managed,
+                (Some(cert), Some(key), None) => Some(Identity::Pem {
+                    cert: path(cert)?,
+                    key: path(key)?,
+                }),
+                #[cfg(target_os = "linux")]
+                (None, None, Some(_)) => managed,
+                _ => anyhow::bail!("Choose ClientCertThumbprint or both ClientCert and ClientKey"),
+            };
+            identity
         };
         let auth = match (self.sasl, self.sasl_account, self.sasl_authzid, identity) {
             (Sasl::None, None, None, None) => Authentication::None,
@@ -214,6 +246,16 @@ impl Profile {
                 "PLAIN requires SaslAccount only. EXTERNAL requires a certificate and accepts optional SaslAuthzid. NONE takes no credentials."
             ),
         };
+        let assignments = assignments::Bindings::new(self.certificate_assignments, &auth)?;
+        let auth = if let Some(assigned) = assignments.lookup(&self.server, self.port) {
+            ensure!(
+                matches!(auth, Authentication::None),
+                "Startup SASL and a certificate assignment target the same endpoint · use /unset Sasl or /cert unassign first"
+            );
+            assigned.clone()
+        } else {
+            auth
+        };
         let theme = self.theme.unwrap_or_else(|| "Harbor".to_owned());
         theme::check_name(&theme)?;
         let ident = crate::ident::Settings::new(
@@ -226,6 +268,7 @@ impl Profile {
         )?
         .for_target("ircs", &self.server, self.port, None, true);
         Ok(Config {
+            assignments,
             service_aliases: crate::services::Overrides::new(self.service_aliases)?,
             network: None,
             ident,
@@ -343,6 +386,7 @@ mod registry {
     };
 
     const NAMES: &[&str] = &[
+        "CertificateAssignments",
         "IdentEnabled",
         "IdentUser",
         "IdentUsers",
@@ -363,6 +407,7 @@ mod registry {
         "SaslAccount",
         "SaslAuthzid",
         "ClientCertThumbprint",
+        "ClientCertProvider",
     ];
 
     pub(super) const PATH: &str = r"Software\rustik";
@@ -442,7 +487,7 @@ mod registry {
                         Value::from(s.split('\0').collect::<Vec<_>>())
                     }
                 }
-                ("IdentUsers" | "ServiceAliases", REG_SZ) => {
+                ("IdentUsers" | "ServiceAliases" | "CertificateAssignments", REG_SZ) => {
                     serde_json::from_str(&decode(&raw.bytes)?)?
                 }
                 (_, REG_SZ)
@@ -605,6 +650,9 @@ mod registry {
                     .map(|v| v.as_str().context("Expected channel"))
                     .collect::<Result<Vec<_>>>()?;
                 key.set_value(name, &channels)
+            }
+            Some(v @ Value::Array(_)) if name == "CertificateAssignments" => {
+                key.set_value(name, &v.to_string())
             }
             Some(v @ Value::Object(_)) if matches!(name, "IdentUsers" | "ServiceAliases") => {
                 key.set_value(name, &v.to_string())
@@ -817,6 +865,27 @@ mod registry {
             key.delete_value("CaFile")?;
             let (_, mut editor) = load_at(&path, base, json_profile)?;
             let (mut themes, _) = theme::Themes::open(Err(anyhow::anyhow!("test")), "Harbor")?;
+            let before = read_at(&path)?;
+            let mut after = before.clone();
+            after.insert(
+                "CertificateAssignments".into(),
+                serde_json::json!([{
+                    "Network":"Lab","Endpoint":"ircs://other.invalid:7001",
+                    "ClientCertThumbprint":"cd".repeat(64)
+                }]),
+            );
+            save(&path, &before, &after)?;
+            ensure!(
+                matches!(
+                    read()?.assignments.lookup("OTHER.invalid", 7001),
+                    Some(Authentication::External {
+                        identity: Identity::Windows(_),
+                        ..
+                    })
+                ),
+                "Registry assignment missing"
+            );
+            save(&path, &after, &before)?;
             for command in [
                 "Nick Étoile",
                 "Port 7000",
@@ -854,6 +923,26 @@ mod registry {
                 matches!(read()?.auth, Authentication::External {identity:Identity::Windows(hash),..} if hash == vec![0xcd;64]),
                 "EXTERNAL not saved"
             );
+            key.set_value(
+                "ClientCertProvider",
+                &format!("YUBIKEY:{}", "ab".repeat(32)),
+            )?;
+            ensure!(
+                matches!(
+                    read()?.auth,
+                    Authentication::External {
+                        identity: Identity::YubiKey(_),
+                        ..
+                    }
+                ),
+                "YubiKey registry selection lost"
+            );
+            key.set_value("ClientCertProvider", &"YUBIKEY:../invalid")?;
+            ensure!(
+                read().is_err(),
+                "Invalid hardware selection fell back to CNG"
+            );
+            key.delete_value("ClientCertProvider")?;
             ensure!(
                 editor
                     .command("SET", "Thumbprint bad", &mut themes)
@@ -891,6 +980,62 @@ mod tests {
     use super::*;
     fn parse(text: &str) -> Result<Config> {
         json(text.as_bytes(), Path::new("base"))
+    }
+
+    #[test]
+    fn assignment_validation_and_network_drift() -> Result<()> {
+        use serde_json::json;
+        let row = json!({"Network":"Lab","Endpoint":"ircs://example.org",
+            "ClientCertThumbprint":"01".repeat(64),"ClientCertProvider":format!("YUBIKEY:{}","a".repeat(64))});
+        let load = |rows: Vec<serde_json::Value>| {
+            parse(
+                &json!({"Server":"other.invalid","Nick":"tester","CertificateAssignments":rows})
+                    .to_string(),
+            )
+        };
+        let profile = load(vec![row.clone()])?;
+        let check = |url: &str| {
+            profile
+                .assignments
+                .check_name("LAB", &crate::servers::Endpoint::parse(url)?)
+        };
+        check("ircs://EXAMPLE.org:6697/channel")?;
+        for url in [
+            "irc://example.org:6697",
+            "ircs://elsewhere.org",
+            "ircs://example.org:9999",
+        ] {
+            assert!(check(url).is_err());
+        }
+        for (name, value) in [
+            ("Endpoint", "ircs://name@host"),
+            ("Endpoint", "irc://host"),
+            ("Endpoint", "ircs://example.org/#test"),
+            ("ClientCertProvider", "YUBIKEY:bad"),
+            ("ClientCertThumbprint", "bad"),
+            ("Network", "invalid name"),
+            ("ClientKey", "other.key"),
+        ] {
+            let mut bad = row.clone();
+            bad[name] = value.into();
+            assert!(load(vec![bad]).is_err());
+        }
+        let mut other = row.clone();
+        other["Network"] = "Other".into();
+        other["Endpoint"] = "ircs://EXAMPLE.org:6697".into();
+        assert!(load(vec![row.clone(), other.clone()]).is_err());
+        other["Endpoint"] = "ircs://alt.org".into();
+        other["ClientCertThumbprint"] = "ab".repeat(64).into();
+        assert!(load(vec![row.clone(), other]).is_err());
+        assert!(
+            parse(
+                &json!({"Server":"example.org","Nick":"tester","Sasl":"PLAIN",
+            "SaslAccount":"n","CertificateAssignments":[row]})
+                .to_string()
+            )
+            .is_err()
+        );
+        Ok(())
     }
 
     #[test]

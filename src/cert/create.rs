@@ -60,6 +60,7 @@ pub(super) struct Options {
 
 pub(super) fn help() -> Vec<String> {
     vec![
+        "/cert create yubikey alg=P-384 CREATE · or alg=ML-DSA-87 · /cert yubikey".into(),
         #[cfg(windows)]
         "/cert create <software|vbs|hello|tpm> [options] CREATE · software alone accepts exportable".into(),
         #[cfg(windows)]

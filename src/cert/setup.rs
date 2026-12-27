@@ -1,18 +1,16 @@
 //! Suggestions are local to the connection that requested enrollment.
 //! The numbered catalog is append-only for the lifetime of the editor.
 use super::*;
-#[cfg(windows)]
 use std::sync::Arc;
 
 #[derive(Default)]
 pub struct Setup {
     last: Option<(String, u16, usize)>,
-    #[cfg(windows)]
     job: Option<tokio::task::JoinHandle<Result<Completion>>>,
 }
 
-#[cfg(windows)]
 enum Completion {
+    #[cfg(windows)]
     Methods(Vec<String>),
     Created {
         entry: Entry,
@@ -43,7 +41,6 @@ impl Setup {
         Ok(*index)
     }
 
-    #[cfg(windows)]
     pub fn busy(&self) -> bool {
         self.job.is_some()
     }
@@ -63,7 +60,9 @@ impl Catalog {
         {
             ensure!(!setup.busy(), "Certificate task already running");
             setup.job = Some(tokio::task::spawn_blocking(|| {
-                Ok(Completion::Methods(windows::options()))
+                let mut rows = windows::options();
+                rows.push("/cert yubikey · portable USB FIDO2-protected identity".into());
+                Ok(Completion::Methods(rows))
             }));
             Ok(vec![
                 "Checking Windows Hello, VBS and Software KSP availability…".into(),
@@ -74,6 +73,7 @@ impl Catalog {
             let _ = setup;
             let mut rows =
                 vec!["/cert list · existing certificates and configured PKCS#11 tokens".into()];
+            rows.push("/cert yubikey · portable USB FIDO2-protected identity".into());
             if self.root.is_some() {
                 rows.push(
                     "/cert create <name> CREATE · P-256 · stores an unencrypted private PEM key"
@@ -123,7 +123,37 @@ impl Catalog {
         ])
     }
 
-    #[cfg(windows)]
+    pub(super) fn yubikey(
+        &mut self,
+        setup: &mut Setup,
+        target: &Config,
+        action: crate::vault::Action,
+    ) -> Result<Vec<String>> {
+        ensure!(self.entries.len() < MAX, "Certificate limit reached");
+        ensure!(
+            !setup.busy() && self.enrolling.upgrade().is_none(),
+            "Certificate task already running"
+        );
+        let reservation = Arc::new(());
+        self.enrolling = Arc::downgrade(&reservation);
+        let (host, port, tls) = (target.server.clone(), target.port, target.tls);
+        setup.last = None;
+        setup.job = Some(tokio::task::spawn_blocking(move || {
+            Ok(Completion::Created {
+                entry: Entry::yubikey(crate::vault::enroll(action)?),
+                provider: "YubiKey".into(),
+                host,
+                port,
+                tls,
+                _reservation: reservation,
+            })
+        }));
+        Ok(vec![
+            "YubiKey · approve enrollment and two verification touches · never send the PIN to IRC"
+                .into(),
+        ])
+    }
+
     pub async fn poll(
         &mut self,
         setup: &mut Setup,
@@ -134,6 +164,7 @@ impl Catalog {
         }
         let result = setup.job.take()?.await.context("Certificate worker failed");
         Some(result.and_then(|r| r).map(|done| match done {
+            #[cfg(windows)]
             Completion::Methods(rows) => rows,
             Completion::Created {
                 entry,
@@ -190,6 +221,54 @@ mod tests {
             #[cfg(target_os = "linux")]
             kind: Kind::File("test-cert".into(), "test-key".into()),
         }
+    }
+
+    #[test]
+    fn backup_slot_selection_is_unambiguous_and_export_is_disabled() -> Result<()> {
+        let mut catalog = Catalog::default();
+        let mut setup = Setup::default();
+        let hash = entry(2).hash();
+        for byte in ["aa", "bb"] {
+            let mut e = entry(2);
+            e.kind = Kind::YubiKey(crate::vault::Selection::parse(
+                &format!("YUBIKEY:{}", byte.repeat(32)),
+                Some(&hash),
+            )?);
+            catalog.entries.push(e);
+        }
+        let target = crate::config::test_profile(r#"{"Server":"localhost","Nick":"Tester"}"#);
+        let base = Path::new("");
+        let mut values = Values::new();
+        let Edit::Select(fields) =
+            catalog.command("select 2", &values, base, &mut setup, &target)?
+        else {
+            bail!("Expected selection")
+        };
+        values.extend(fields);
+        values.insert("Sasl".into(), "EXTERNAL".into());
+        assert_eq!(
+            values["ClientCertProvider"],
+            format!("YUBIKEY:{}", "bb".repeat(32))
+        );
+        assert_eq!(values["ClientCertThumbprint"], hash);
+        assert!(std::ptr::eq(
+            catalog.current(&values, base)?,
+            &catalog.entries[1]
+        ));
+        for cmd in [
+            "export",
+            "export 1",
+            "create yubikey alg=BAD CREATE",
+            "create yubikey exportable CREATE",
+        ] {
+            assert!(
+                catalog
+                    .command(cmd, &values, base, &mut setup, &target)
+                    .is_err()
+            );
+        }
+        assert!(!setup.busy());
+        Ok(())
     }
 
     #[test]

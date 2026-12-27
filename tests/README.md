@@ -63,6 +63,24 @@ The CFI probe runs separately with the client's release flags. It checks that a 
 
 The harness launches rustik without arguments and supplies a temporary UTF-8 JSON profile through `RUSTIK_CONFIG`. It leaves normal profiles untouched.
 
+## YubiKey verification
+
+Run `cargo test --locked --bin rustik assign` for endpoint pinning, assignment edits and isolation of concurrent requests. The opt-in Windows `config::registry::native_registry_profile` test uses a disposable HKCU key and also exercises the packaged profile format with `--features msix`. On Linux, `tests/certificates.py` saves a named network assignment through the TUI, checks the serialized endpoint and SHA-512 fingerprint, restarts and verifies the actual leaf and SASL EXTERNAL on loopback.
+
+Run `cargo test --locked --bin rustik vault` on both platforms. Linux can additionally run `cargo test --locked --bin rustik vault::linux::ffi::runtime_abi -- --ignored --exact` with libfido2 installed. The synthetic device generates real ES256 signatures over fresh challenges. Loopback tests verify TLS signatures independently with AWS-LC, negotiate EXTERNAL and check that failed authentication sends no IRC registration. The tests cover cancellation, one-use signers, grace expiry, metadata and ciphertext changes, wrong certificates, malformed COSE and two independent TLS hostnames.
+
+The TLS 1.2 and TLS 1.3 loopback tests count unlock attempts. Missing client requests, incompatible schemes, wrong hostnames and future-dated server certificates must cause zero prompts. Concurrent connections to two hostnames must share one unlock. A blocked simulated authenticator lets the current-thread runtime advance past the TLS network deadline, handle `/status` and answer PING before releasing the signer.
+
+On Windows, `python tests/yubikey_appcontainer.py` runs the WebAuthn availability check and synthetic signing tests in disposable AppContainers. It never opens a consent prompt or enrolls a credential.
+
+Hardware qualification requires disposable real keys, a test account and a controlled TLS server. Keep PINs and decrypted secrets out of logs. Repeat on native Windows desktop, MSIX and Linux with the sandbox enabled.
+
+1. Attach two PIN-configured USB keys before launch. Enroll P-384 on one. Check OS or local prompts and verify cancellation leaves the profile unchanged. Compare the server-observed leaf SHA-512 with `/cert show` after selecting the credential and reconnecting.
+2. Confirm an unrelated key cannot unlock the copied file. Cancel a pending request and confirm there is no fallback or automatic PIN retry. Never deliberately exhaust a key's PIN attempts.
+3. Open two controlled TLS URLs with `/connectcert`. Confirm one unlock prompt and independent CertificateVerify messages. Repeat after five seconds and after `/cert yubikey lock`. Verify `/connect` to a different host sends no certificate.
+4. Enroll the backup and verify both slots work with their respective keys, including after restart. Copy each immutable file to the other platform and repeat in both directions. Test ML-DSA-87 with a compatible TLS 1.3 server. Confirm an incompatible server receives no IRC registration.
+5. Test unplugging during a touch prompt, PIN cancellation, timeout while typing, and rejection of a modified file before prompting. Check terminal scrollback, profile and logs for secret disclosure. Confirm `/cert export` refuses the slot.
+
 ## Windows native checks
 
 The regular unit suite covers unsafe attachment names, cancellation, rejection, scanner removal and destination collisions. On Windows with NTFS zone marking enabled, these optional checks submit disposable text files to Attachment Manager. Zone checks are test-only.

@@ -24,6 +24,7 @@ mod style;
 mod theme;
 mod tls;
 mod ui;
+mod vault;
 #[cfg(test)]
 mod vectors;
 #[cfg(windows)]
@@ -187,13 +188,30 @@ async fn dispatch(
                 sessions.len() > 1 && sessions[*active].offline_now(),
                 "Disconnect this session first and keep one session open"
             );
-            #[cfg(windows)]
             ensure!(
                 !sessions[*active].certificate_busy(),
                 "Wait for certificate setup to finish"
             );
             sessions.remove(*active);
             *active = (*active).min(sessions.len() - 1);
+        }
+        "/connectcert" => {
+            ensure!(
+                !line.chars().any(char::is_control),
+                "Invalid connection command"
+            );
+            let urls = words.collect::<Vec<_>>();
+            ensure!(
+                !urls.is_empty() && sessions.len() + urls.len() <= 16,
+                "Use /connectcert ircs://host [ircs://host …] · up to 16 connections"
+            );
+            // Validate the entire list before polling any connection or requesting consent.
+            let new = urls
+                .into_iter()
+                .map(|url| sessions[*active].fork_yubikey(url))
+                .collect::<Result<Vec<_>>>()?;
+            sessions.extend(new);
+            *active = sessions.len() - 1;
         }
         "/connect" if !sessions[*active].offline_now() && words.next().is_some() => {
             ensure!(
@@ -233,8 +251,9 @@ async fn run(session: Session, mut editor: config::Editor) -> Result<()> {
     loop {
         tokio::select! {
             _ = tick.tick() => {
+                #[cfg(target_os="linux")]
+                {dirty |= vault::linux::dirty();}
                 for session in &mut sessions {
-                    #[cfg(windows)]
                     { dirty |= session.poll_certificate(&mut editor).await; }
                     dirty |= session.chat.expire_queries(std::time::Instant::now());
                     if let Err(error) = session.tick().await {
@@ -250,6 +269,8 @@ async fn run(session: Session, mut editor: config::Editor) -> Result<()> {
             event = events.next() => {
                 let event = event.context("Terminal closed")??;
                 dirty = true;
+                #[cfg(target_os="linux")]
+                let event={let mut event=event;if vault::linux::event(&mut event){continue}event};
                 let Some(line) = term.event(&mut sessions[active], event) else { continue };
                 let line = zeroize::Zeroizing::new(line);
                 match dispatch(&mut sessions, &mut active, &line, &mut editor).await {

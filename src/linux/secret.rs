@@ -96,6 +96,57 @@ impl Drop for Pages {
     }
 }
 
+/// A fixed 63-byte UTF-8 PIN and a trailing NUL, never reallocated.
+pub struct LockedPin {
+    pages: Pages,
+    len: usize,
+}
+// SAFETY: Private mapping with a single owner, no pointers retained by libfido2.
+// Transferred once from the terminal prompt to the blocking worker.
+unsafe impl Send for LockedPin {}
+impl LockedPin {
+    pub fn new() -> Result<Self> {
+        let pages =
+            Pages::allocate(&"\0".repeat(64), false).context("Cannot lock FIDO2 PIN memory")?;
+        Ok(Self { pages, len: 0 })
+    }
+    fn bytes(&mut self) -> &mut [u8] {
+        // SAFETY: The mapping contains exactly 64 initialized bytes and is exclusively borrowed.
+        unsafe { std::slice::from_raw_parts_mut(self.pages.start.as_ptr(), 64) }
+    }
+    pub fn as_c_str(&self) -> &std::ffi::CStr {
+        // SAFETY: The mapping is live and zero-initialized. Push only appends non-NUL
+        // UTF-8, preserving the terminator. Pop wipes the entire removed character.
+        unsafe { std::ffi::CStr::from_ptr(self.pages.start.as_ptr().cast()) }
+    }
+    pub fn count(&self) -> usize {
+        self.as_c_str()
+            .to_bytes()
+            .iter()
+            .filter(|b| **b & 0xc0 != 0x80)
+            .count()
+    }
+    pub fn push(&mut self, c: char) -> bool {
+        let offset = self.len;
+        if c == '\0' || offset + c.len_utf8() > 63 {
+            return false;
+        }
+        self.len += c.encode_utf8(&mut self.bytes()[offset..]).len();
+        true
+    }
+    pub fn pop(&mut self) {
+        if let Some(start) = self
+            .as_c_str()
+            .to_bytes()
+            .iter()
+            .rposition(|b| *b & 0xc0 != 0x80)
+        {
+            self.bytes()[start..].zeroize();
+            self.len = start;
+        }
+    }
+}
+
 impl Password {
     pub fn load(name: &str, strict: bool, notices: &mut Vec<String>) -> Result<Self> {
         let file_key = format!("{name}_FILE");

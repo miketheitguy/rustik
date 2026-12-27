@@ -16,7 +16,7 @@ use anyhow::{Context, Result, ensure};
 use landlock::{
     ABI, AccessFs as Fs, AccessNet as Net, NetPort, PathBeneath, PathFd, RulesetCreatedAttr,
 };
-pub use secret::Password;
+pub use secret::{LockedPin, Password};
 use serde::Deserialize;
 use std::{
     collections::BTreeSet,
@@ -213,6 +213,9 @@ pub fn prepare(
     let mut notices = vec![hardware.clone()];
     kernel::set(libc::PR_SET_NO_NEW_PRIVS, 1).context("Setting no_new_privs")?;
     kernel::set(libc::PR_SET_DUMPABLE, 0).context("Disabling process dumps")?;
+    if let Err(e) = crate::vault::linux::prepare() {
+        notices.push(format!("YubiKey unavailable · {e}"));
+    }
     let mdwe = apply(
         "MDWE",
         kernel::set(libc::PR_SET_MDWE, libc::PR_MDWE_REFUSE_EXEC_GAIN.into()).map_err(Into::into),
@@ -245,6 +248,9 @@ pub fn prepare(
     }
     let state = &mut options.linux;
     state.ports.extend([6667, 6697, options.port]);
+    state
+        .ports
+        .extend(options.assignments.0.iter().map(|binding| binding.port));
     state.ports.extend(&state.policy.extra_ports);
     match Directory::open() {
         Ok(dir) => state.ports.extend(dir.ports()),

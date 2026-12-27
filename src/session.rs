@@ -141,6 +141,71 @@ impl Session {
         Ok(next)
     }
 
+    fn selected_yubikey(&self) -> Result<&crate::vault::Selection> {
+        match &self.profile.auth {
+            Authentication::External {
+                identity: crate::config::Identity::YubiKey(s),
+                ..
+            } => Ok(s),
+            _ => bail!("Select a YubiKey identity and restart Rustik first"),
+        }
+    }
+
+    fn lock_yubikeys(&self) -> Result<Vec<String>> {
+        let mut found = false;
+        for auth in std::iter::once(&self.profile.auth).chain(
+            self.profile
+                .assignments
+                .0
+                .iter()
+                .map(|binding| &binding.auth),
+        ) {
+            if let Authentication::External {
+                identity: crate::config::Identity::YubiKey(slot),
+                ..
+            } = auth
+            {
+                slot.lock();
+                found = true;
+            }
+        }
+        ensure!(found, "No active YubiKey identities");
+        Ok(vec![
+            "All YubiKey grace periods cleared · existing connections are unchanged".into(),
+        ])
+    }
+
+    pub fn fork_yubikey(&self, url: &str) -> Result<Self> {
+        let selection = self.selected_yubikey()?;
+        ensure!(
+            url.starts_with("ircs://"),
+            "Use explicit ircs:// URLs to share a certificate"
+        );
+        let mut target = self.destination(Some((url.into(), None)))?;
+        ensure!(target.tls, "YubiKey requires TLS");
+        if let Authentication::External { identity, .. } = &target.auth {
+            ensure!(
+                matches!(identity,crate::config::Identity::YubiKey(slot) if slot.same_identity(selection)),
+                "A different certificate is assigned to this endpoint · use /connect"
+            );
+        }
+        if matches!(target.auth, Authentication::None) {
+            // Only the selected identity crosses this explicitly requested boundary.
+            Rc::make_mut(&mut target).auth = Authentication::External {
+                identity: crate::config::Identity::YubiKey(selection.clone()),
+                authzid: String::new(),
+            };
+        }
+        let mut next = Self::offline_session(
+            self.profile.clone(),
+            crate::config::data_dir(),
+            self.ident.clone(),
+        )?;
+        next.target = target;
+        next.start();
+        Ok(next)
+    }
+
     pub fn host(&self) -> &str {
         &self.target.server
     }
@@ -187,6 +252,11 @@ impl Session {
         };
         #[cfg(target_os = "linux")]
         self.profile.linux.check_port(endpoint.port)?;
+        if !name.contains("://") && port.is_none() {
+            self.profile
+                .assignments
+                .check_name(directory_name.as_deref().unwrap_or(&name), &endpoint)?;
+        }
         let mut target = self.for_endpoint(endpoint);
         let same = target.tls
             && target.port == self.profile.port
@@ -210,7 +280,7 @@ impl Session {
             tls,
             channel,
         } = endpoint;
-        // Credentials and private trust roots belong only to the configured TLS endpoint.
+        // Only an explicit certificate binding can enable auth on another TLS endpoint.
         let mut target = if tls
             && host.eq_ignore_ascii_case(&self.profile.server)
             && port == self.profile.port
@@ -218,6 +288,7 @@ impl Session {
             self.profile.clone()
         } else {
             Rc::new(Config {
+                assignments: Default::default(),
                 service_aliases: self.profile.service_aliases.clone(),
                 network: None,
                 #[cfg(target_os = "linux")]
@@ -229,6 +300,15 @@ impl Session {
                     None,
                     false,
                 ),
+                auth: if tls {
+                    self.profile
+                        .assignments
+                        .lookup(&host, port)
+                        .cloned()
+                        .unwrap_or(Authentication::None)
+                } else {
+                    Authentication::None
+                },
                 server: host,
                 theme: self.profile.theme.clone(),
                 port,
@@ -237,7 +317,6 @@ impl Session {
                 user: "rustik".into(),
                 real_name: "rustik".into(),
                 join: vec![],
-                auth: Authentication::None,
                 ca_file: None,
                 use_server_password: false,
             })
@@ -260,12 +339,13 @@ impl Session {
         self.chat.nick.clone_from(&config.nick);
         self.state = State::Connecting(Box::pin(async move {
             let (login, mut lines) = config.registration()?;
+            let locked = crate::vault::prepare(&config).await?;
             let (tcp, ident, ident_notice) =
                 timeout(Duration::from_secs(20), dial(&config, client.as_ref()))
                     .await
                     .context("Connection timed out")??;
             let (mut stream, transport): (Box<dyn IrcStream>, String) = if config.tls {
-                let (stream, transport) = tls::connect(&config, tcp).await?;
+                let (stream, transport) = tls::connect(&config, tcp, locked).await?;
                 (Box::new(stream), transport)
             } else {
                 (Box::new(tcp), "PLAINTEXT".into())
@@ -342,7 +422,6 @@ impl Session {
         }
     }
 
-    #[cfg(windows)]
     pub async fn poll_certificate(&mut self, editor: &mut crate::config::Editor) -> bool {
         if let Some(result) = editor.poll_certificate(&mut self.setup).await {
             self.settings_result(result);
@@ -351,7 +430,6 @@ impl Session {
         false
     }
 
-    #[cfg(windows)]
     pub fn certificate_busy(&self) -> bool {
         self.setup.busy()
     }
@@ -361,7 +439,9 @@ impl Session {
         match self.chat.dispatch(line) {
             Err(error) => self.chat.info(error.to_string()),
             Ok(Action::Settings(op, args)) => {
-                let result = if op == "CERT" {
+                let result = if op == "CERT" && args.trim().eq_ignore_ascii_case("yubikey lock") {
+                    self.lock_yubikeys()
+                } else if op == "CERT" {
                     let result =
                         editor.certificate(&args, &mut self.setup, &self.target, &mut self.themes);
                     if result.is_ok()
@@ -705,6 +785,74 @@ mod tests {
             ),
             ["JOIN !AB0CDRoom", "JOIN #A", "JOIN !ABCDEold"]
         );
+    }
+
+    #[test]
+    fn assignments_are_bound_to_tls_host_port_and_slot() -> Result<()> {
+        use crate::config::Identity;
+        let row = |host: &str, id: &str| {
+            serde_json::json!({
+                "Endpoint":host,"ClientCertProvider":format!("YUBIKEY:{}",id.repeat(64)),"ClientCertThumbprint":id.repeat(128)
+            })
+        };
+        let cfg=crate::config::test_profile(&serde_json::json!({
+            "Server":"one.invalid","Nick":"Tester","CaFile":"ca.pem","UseServerPassword":true,"Join":["#test"],
+            "CertificateAssignments":[row("ircs://one.invalid","1"),row("ircs://two.invalid:7001","2"),
+                 row("ircs://[2001:db8::1]","1")]
+        }).to_string());
+        let s = Session::new(cfg, Err(anyhow::anyhow!("test")))?;
+        let assigned = s.for_endpoint(Endpoint::parse("ircs://TWO.invalid:7001")?);
+        assert!(
+            matches!(&assigned.auth,Authentication::External{identity:Identity::YubiKey(slot),authzid} if slot.provider()==format!("YUBIKEY:{}","2".repeat(64))&&authzid.is_empty())
+        );
+        assert!(
+            assigned.ca_file.is_none() && !assigned.use_server_password && assigned.join.is_empty()
+        );
+        assert!(
+            matches!(&s.for_endpoint(Endpoint::parse("ircs://[2001:db8:0::1]")?).auth,
+            Authentication::External{identity:Identity::YubiKey(slot),..} if slot.same_identity(s.selected_yubikey()?))
+        );
+        for url in [
+            "irc://two.invalid:7001",
+            "ircs://two.invalid",
+            "ircs://two.invalid.evil:7001",
+            "ircs://else.invalid",
+        ] {
+            assert!(matches!(
+                s.for_endpoint(Endpoint::parse(url)?).auth,
+                Authentication::None
+            ));
+        }
+        assert!(s.fork_yubikey("ircs://two.invalid:7001").is_err());
+        s.lock_yubikeys()?;
+        Ok(())
+    }
+
+    #[test]
+    fn additional_yubikey_destinations_are_explicit_and_tls_only() -> Result<()> {
+        let profile=crate::config::test_profile(&serde_json::json!({
+            "Server":"irc.example.org","Nick":"Tester","Join":["#private"],"Sasl":"EXTERNAL","SaslAuthzid":"private",
+            "ClientCertProvider":format!("YUBIKEY:{}","a".repeat(64)), "ClientCertThumbprint":"b".repeat(128),
+            "UseServerPassword":true,"CaFile":"ca.pem"
+        }).to_string());
+        let session = Session::new(profile, Err(anyhow::anyhow!("test")))?;
+        assert!(session.fork_yubikey("irc://elsewhere.org").is_err());
+        assert!(session.fork_yubikey("Libera").is_err());
+        let url = "ircs://elsewhere.org";
+        assert!(matches!(
+            session.for_endpoint(Endpoint::parse(url)?).auth,
+            Authentication::None
+        ));
+        let other = session.fork_yubikey(url)?;
+        assert!(
+            other.target.ca_file.is_none()
+                && other.target.join.is_empty()
+                && !other.target.use_server_password
+        );
+        assert!(
+            matches!(&other.target.auth,Authentication::External{identity:crate::config::Identity::YubiKey(_),authzid} if authzid.is_empty())
+        );
+        Ok(())
     }
 
     #[test]

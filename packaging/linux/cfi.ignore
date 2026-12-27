@@ -6,3 +6,5 @@ fun:*cryptoki*context*
 fun:*cryptoki*session*
 fun:*cryptoki_sys*GetFunctionList*
 fun:*cryptoki_sys*GetInterface*
+# Only the dynamic C ABI calls into system libfido2.
+fun:*vault*linux*ffi*

@@ -35,6 +35,7 @@ pub enum Edit {
 }
 
 enum Kind {
+    YubiKey(crate::vault::Selection),
     #[cfg(target_os = "linux")]
     File(PathBuf, PathBuf),
     #[cfg(target_os = "linux")]
@@ -54,6 +55,13 @@ fn hex(bytes: &[u8]) -> String {
 }
 
 impl Entry {
+    fn yubikey(record: crate::vault::Record) -> Self {
+        Self {
+            label: record.label,
+            der: record.der.into(),
+            kind: Kind::YubiKey(record.selection),
+        }
+    }
     fn hash(&self) -> String {
         hex(digest(&SHA512, &self.der).as_ref())
     }
@@ -67,6 +75,7 @@ impl Entry {
     }
     fn provider(&self) -> &'static str {
         match self.kind {
+            Kind::YubiKey(_) => "YUBIKEY",
             #[cfg(target_os = "linux")]
             Kind::File(..) => "PEM",
             #[cfg(target_os = "linux")]
@@ -92,7 +101,6 @@ pub struct Catalog {
     root: Option<PathBuf>,
     #[cfg(target_os = "linux")]
     created: std::collections::HashMap<PathBuf, crate::linux::Password>,
-    #[cfg(windows)]
     enrolling: std::sync::Weak<()>,
     entries: Vec<Entry>,
     providers: Vec<String>,
@@ -156,6 +164,25 @@ fn private_file(path: &Path) -> Result<()> {
 }
 
 impl Catalog {
+    #[cfg(test)]
+    pub(crate) fn test_slots() -> Result<Self> {
+        let mut catalog = Self::default();
+        for byte in [1u8, 2] {
+            let der = vec![byte; 32];
+            let hash = hex(digest(&SHA512, &der).as_ref());
+            let selection = crate::vault::Selection::parse(
+                &format!("YUBIKEY:{}", format!("{byte:02x}").repeat(32)),
+                Some(&hash),
+            )?;
+            catalog.entries.push(Entry::yubikey(crate::vault::Record {
+                selection,
+                der,
+                label: format!("Lab {byte}"),
+            }));
+        }
+        Ok(catalog)
+    }
+
     pub fn open(_base: &Path, config: &mut Config, notices: &mut Vec<String>) -> Result<Self> {
         #[cfg(windows)]
         let _ = config;
@@ -208,11 +235,16 @@ impl Catalog {
                 token::discover(Path::new(&module), &mut store.entries)
                     .context("Loading configured PKCS#11 module")?;
             }
-            if let Authentication::External { identity, .. } = &mut config.auth
-                && let Identity::Managed(selection) = identity
-            {
+            let mut prepare = |auth: &mut Authentication| -> Result<()> {
+                let Authentication::External { identity, .. } = auth else {
+                    return Ok(());
+                };
+                let Identity::Managed(selection) = identity else {
+                    return Ok(());
+                };
                 let entry = store.resolve(selection)?;
                 *identity = match &entry.kind {
+                    Kind::YubiKey(_) => bail!("Expected a Linux token or PEM certificate"),
                     Kind::File(cert, key) => {
                         use tokio_rustls::rustls::{
                             crypto::aws_lc_rs::default_provider, pki_types::PrivateKeyDer,
@@ -240,6 +272,22 @@ impl Catalog {
                         Identity::Ready(token.signer(entry.der.clone(), selection)?)
                     }
                 };
+                Ok(())
+            };
+            for binding in &mut config.assignments.0 {
+                if let Err(error) = prepare(&mut binding.auth) {
+                    // Keep the unresolved Managed identity. TLS refuses it, while
+                    // other networks and local assignment commands remain usable.
+                    notices.push(format!(
+                        "Certificate unavailable for {} · {error:#}",
+                        binding.endpoint
+                    ));
+                }
+            }
+            if let Some(assigned) = config.assignments.lookup(&config.server, config.port) {
+                config.auth = assigned.clone();
+            } else {
+                prepare(&mut config.auth)?;
             }
         }
         #[cfg(target_os = "linux")]
@@ -258,6 +306,17 @@ impl Catalog {
                 kind: Kind::File(cert.clone(), key.clone()),
             };
             store.entries.push(entry);
+        }
+        store
+            .providers
+            .push("YUBIKEY · USB FIDO2 PRF · /cert yubikey".into());
+        match crate::config::data_dir()
+            .and_then(|dir| crate::vault::scan(&dir, MAX.saturating_sub(store.entries.len())))
+        {
+            Ok(records) => store
+                .entries
+                .extend(records.into_iter().map(Entry::yubikey)),
+            Err(e) => notices.push(format!("YubiKey identities · {e}")),
         }
         Ok(store)
     }
@@ -382,6 +441,17 @@ impl Catalog {
             values.get("Sasl").and_then(Value::as_str) == Some("EXTERNAL"),
             "No certificate selected"
         );
+        if let Some(provider) = values
+            .get("ClientCertProvider")
+            .and_then(Value::as_str)
+            .filter(|s| s.starts_with("YUBIKEY:"))
+        {
+            let selected = crate::vault::Selection::parse(
+                provider,
+                values.get("ClientCertThumbprint").and_then(Value::as_str),
+            )?;
+            return self.unique(|e| matches!(&e.kind,Kind::YubiKey(s) if s.provider()==provider && selected.matches(&e.der)));
+        }
         #[cfg(windows)]
         let _ = base;
         #[cfg(target_os = "linux")]
@@ -421,6 +491,11 @@ impl Catalog {
         #[cfg(windows)]
         let _ = base;
         let mut fields = Values::new();
+        if let Kind::YubiKey(s) = &e.kind {
+            fields.insert("ClientCertProvider".into(), s.provider().into());
+            fields.insert("ClientCertThumbprint".into(), e.hash().into());
+            return Ok(Edit::Select(fields));
+        }
         #[cfg(target_os = "linux")]
         if let Kind::File(cert, key) = &e.kind
             && !self.root.as_ref().is_some_and(|dir| cert.starts_with(dir))
@@ -448,6 +523,19 @@ impl Catalog {
         Ok(Edit::Select(fields))
     }
 
+    pub(crate) fn assignment_fields(&self, id: &str, base: &Path) -> Result<Values> {
+        let i = id
+            .parse::<usize>()
+            .ok()
+            .and_then(|n| n.checked_sub(1))
+            .context("Use a certificate number from /cert list")?;
+        let entry = self.entries.get(i).context("Unknown certificate number")?;
+        let Edit::Select(fields) = self.select(entry, base)? else {
+            bail!("Expected certificate selection")
+        };
+        Ok(fields)
+    }
+
     pub fn command(
         &mut self,
         args: &str,
@@ -464,9 +552,42 @@ impl Catalog {
             .to_ascii_lowercase();
         let rest = words.get(1..).unwrap_or_default();
         let rows = match (op.as_str(), rest) {
+            ("create", [name, args @ ..]) if name.eq_ignore_ascii_case("yubikey") => {
+                use crate::vault::{Algorithm, Action};
+                let alg = match args {
+                    ["CREATE"] | ["alg=P-384", "CREATE"] => Algorithm::P384,
+                    ["alg=ML-DSA-87", "CREATE"] => Algorithm::MlDsa87,
+                    _ => bail!("Use /cert create yubikey alg=P-384 CREATE or alg=ML-DSA-87 CREATE"),
+                };
+                self.yubikey(setup, target, Action::Create(alg))?
+            }
+            ("yubikey", ["add-backup", id, "CREATE"]) => {
+                let index = id.parse::<usize>()?.checked_sub(1).context("Use /cert list")?;
+                let entry = self.entries.get(index).context("Unknown certificate")?;
+                let Kind::YubiKey(s) = &entry.kind else { bail!("Choose a YubiKey identity") };
+                self.yubikey(setup, target, crate::vault::Action::Backup(s.clone()))?
+            }
+            ("yubikey", ["list"] | ["status"]) => {
+                let mut rows = vec!["YubiKey slots · select one with /cert select <number>".into()];
+                rows.extend(self.entries.iter().enumerate()
+                    .filter(|(_, e)| matches!(e.kind, Kind::YubiKey(_))).map(|(i, e)| e.summary(i)));
+                rows
+            }
+            ("yubikey", _) => vec![
+                "/connectcert ircs://host [ircs://host …] · share the selected certificate explicitly".into(),
+                "/cert yubikey lock · end the 5 second unlock window".into(),
+                "/cert create yubikey alg=P-384 CREATE · or alg=ML-DSA-87 (TLS 1.3 only)".into(),
+                "/cert yubikey list · /cert yubikey add-backup <number> CREATE · use a different key".into(),
+                "USB FIDO2 PRF · PIN and touch · signs in memory · private key export disabled".into(),
+                #[cfg(target_os="linux")]
+                "Attach keys before startup. Select the device number in the local PIN dialog.".into(),
+            ],
             ("setup", []) => self.methods(setup)?,
             ("later", []) => vec!["Certificate setup dismissed · /cert setup to reopen".into()],
             ("", []) => vec![
+                "/cert assign <network|ircs://host[:port]> <number>".into(),
+                "/cert assignments · /cert unassign <network|URL>".into(),
+                "/cert yubikey · create or back up a FIDO2-protected identity".into(),
                 "/cert setup · /cert later · /cert use (save the new certificate for EXTERNAL)"
                     .into(),
                 "/cert create · /cert export [id] · encrypted PKCS#8 and certificate".into(),
@@ -495,6 +616,7 @@ impl Catalog {
                 .map(|(i, e)| e.summary(i))
                 .collect(),
             ("create", [name, .., "CREATE"]) => {
+                ensure!(!setup.busy() && self.enrolling.upgrade().is_none(),"Certificate task already running");
                 ensure!(self.entries.len() < MAX, "Certificate limit reached");
                 let fields = args.trim()[words[0].len()..].trim_start()[name.len()..]
                     .trim_end_matches("CREATE")

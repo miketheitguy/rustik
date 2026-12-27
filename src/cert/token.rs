@@ -147,6 +147,7 @@ impl Selection {
             return false;
         }
         match (&self.uris, &entry.kind) {
+            (_, Kind::YubiKey(_)) => false,
             (None, _) => true,
             (Some((cert, key)), Kind::Token(obj)) => {
                 cert.same_token(obj)

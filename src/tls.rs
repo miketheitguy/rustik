@@ -1,4 +1,5 @@
 //! Server-authenticated TLS with mandatory client support for hybrid key exchange.
+mod deferred;
 use crate::config::{Authentication, Config, Identity};
 use anyhow::{Context, Result, ensure};
 use std::{path::Path, sync::Arc, time::Duration};
@@ -69,7 +70,26 @@ fn windows_identity(hash: &[u8]) -> Result<rustls_cng::config::CngCredentials> {
     })
 }
 
+#[cfg(test)]
 fn config(ca_file: Option<&Path>, identity: Option<&Identity>) -> Result<ClientConfig> {
+    configured(ca_file, identity, None)
+}
+
+fn configured(
+    ca_file: Option<&Path>,
+    identity: Option<&Identity>,
+    deferred: Option<&deferred::Identity>,
+) -> Result<ClientConfig> {
+    ensure!(
+        matches!(identity, Some(Identity::YubiKey(_))) == deferred.is_some(),
+        "Missing or unexpected YubiKey identity"
+    );
+    if let (Some(Identity::YubiKey(selection)), Some(u)) = (identity, deferred) {
+        ensure!(
+            selection.matches(&u.locked.cert),
+            "Unexpected client certificate"
+        );
+    }
     let roots = if let Some(path) = ca_file {
         let mut store = RootCertStore::empty();
         for cert in CertificateDer::pem_file_iter(path).context("Opening CA certificate bundle")? {
@@ -97,7 +117,7 @@ fn config(ca_file: Option<&Path>, identity: Option<&Identity>) -> Result<ClientC
     #[cfg(windows)]
     let credentials = match identity {
         Some(Identity::Windows(hash)) => Some(windows_identity(hash)?),
-        None => None,
+        _ => None,
     };
     let versions = &[&version::TLS13, &version::TLS12][..];
     #[cfg(windows)]
@@ -108,9 +128,22 @@ fn config(ca_file: Option<&Path>, identity: Option<&Identity>) -> Result<ClientC
     } else {
         versions
     };
+    let versions =
+        if deferred.is_some_and(|u| u.locked.algorithm == crate::vault::Algorithm::MlDsa87) {
+            &versions[..1]
+        } else {
+            versions
+        };
     let builder = ClientConfig::builder_with_provider(Arc::new(provider))
         .with_protocol_versions(versions)?
         .with_root_certificates(roots);
+    if let Some(u) = deferred {
+        let mut config = builder.with_client_cert_resolver(Arc::new(
+            tokio_rustls::rustls::sign::SingleCertAndKey::from(u.cert.clone()),
+        ));
+        config.resumption = tokio_rustls::rustls::client::Resumption::disabled();
+        return Ok(config);
+    }
     #[cfg(windows)]
     match credentials {
         Some(c) => Ok(
@@ -120,6 +153,7 @@ fn config(ca_file: Option<&Path>, identity: Option<&Identity>) -> Result<ClientC
     }
     #[cfg(not(windows))]
     match identity {
+        Some(Identity::YubiKey(_)) => anyhow::bail!("Missing authorization"),
         #[cfg(target_os = "linux")]
         Some(Identity::Ready(key)) => Ok(builder.with_client_cert_resolver(Arc::new(
             tokio_rustls::rustls::sign::SingleCertAndKey::from(key.clone()),
@@ -143,19 +177,31 @@ fn config(ca_file: Option<&Path>, identity: Option<&Identity>) -> Result<ClientC
     }
 }
 
-pub async fn connect(options: &Config, tcp: TcpStream) -> Result<(TlsStream<TcpStream>, String)> {
+pub async fn connect(
+    options: &Config,
+    tcp: TcpStream,
+    locked: Option<crate::vault::Locked>,
+) -> Result<(TlsStream<TcpStream>, String)> {
     let host = options.server.as_str();
     let identity = match &options.auth {
         Authentication::External { identity, .. } => Some(identity),
         _ => None,
     };
     let name = ServerName::try_from(host.to_owned())?;
-    let connector = TlsConnector::from(Arc::new(config(options.ca_file.as_deref(), identity)?));
+    let deferred = locked.map(deferred::Identity::new);
+    let connector = TlsConnector::from(Arc::new(configured(
+        options.ca_file.as_deref(),
+        identity,
+        deferred.as_ref(),
+    )?));
     let limit = Duration::from_secs(20);
-    let tls = timeout(limit, connector.connect(name, tcp))
-        .await
-        .context("TLS handshake timed out")?
-        .context("TLS handshake failed")?;
+    let tls = match deferred {
+        Some(identity) => identity.connect(connector, name, tcp, limit).await?,
+        None => timeout(limit, connector.connect(name, tcp))
+            .await
+            .context("TLS handshake timed out")?
+            .context("TLS handshake failed")?,
+    };
     let (_, session) = tls.get_ref();
     let version = match session.protocol_version() {
         Some(ProtocolVersion::TLSv1_3) => "TLS 1.3",

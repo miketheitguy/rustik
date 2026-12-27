@@ -7,6 +7,7 @@ const RESERVED: &[&str] = &[
     "SET",
     "UNSET",
     "CONNECT",
+    "CONNECTCERT",
     "SERVERS",
     "SERVICES",
     "STATUS",

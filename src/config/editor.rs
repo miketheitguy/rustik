@@ -223,7 +223,6 @@ impl Editor {
         Ok(())
     }
 
-    #[cfg(windows)]
     pub async fn poll_certificate(
         &mut self,
         setup: &mut crate::cert::Setup,
@@ -243,6 +242,24 @@ impl Editor {
             "Control characters are not allowed"
         );
 
+        let mut words = args.split_whitespace();
+        let op = words.next().unwrap_or_default().to_ascii_lowercase();
+        if matches!(op.as_str(), "assign" | "assignments" | "unassign") {
+            let mut next = self.values.clone();
+            let rows = super::assignments::edit(
+                &mut next,
+                &self.certs,
+                &self.base,
+                &op,
+                &words.collect::<Vec<_>>(),
+            )?;
+            if next != self.values {
+                validate(&next, &self.base)?.validate_registration()?;
+                self.save(&next)?;
+                self.values = next;
+            }
+            return Ok(rows);
+        }
         use crate::cert::Edit;
         match self
             .certs
@@ -499,6 +516,66 @@ mod tests {
         }
         assert_eq!(editor.values, original);
         Ok(())
+    }
+
+    #[test]
+    fn assignments_round_trip_and_reject_invalid_edits() -> Result<()> {
+        let path = std::env::temp_dir().join(format!("rustik-assign-{}.json", std::process::id()));
+        let data = r#"{"Server":"one.invalid","Nick":"Tester"}"#;
+        use std::io::Write;
+        fs::File::create_new(&path)?.write_all(data.as_bytes())?;
+        let result = (|| -> Result<()> {
+            let (config, mut editor) = load_file(&path)?;
+            editor.certs = crate::cert::Catalog::test_slots()?;
+            let (mut themes, _) = Themes::open(Err(anyhow::anyhow!("test")), "Harbor")?;
+            let mut setup = crate::cert::Setup::default();
+            let mut cmd = |args: &str| editor.certificate(args, &mut setup, &config, &mut themes);
+            cmd("assign ircs://ONE.invalid 1")?;
+            cmd("assign ircs://two.invalid:7001 2")?;
+            let listing = cmd("assignments")?.join(" ");
+            assert!(
+                listing.contains("ircs://one.invalid:6697")
+                    && listing.contains("ircs://two.invalid:7001")
+            );
+            let (saved, _) = load_file(&path)?;
+            assert!(matches!(config.auth, Authentication::None));
+            let slot = |auth: &Authentication| match auth {
+                Authentication::External {
+                    identity: crate::config::Identity::YubiKey(s),
+                    ..
+                } => s.provider(),
+                _ => panic!("Expected a YubiKey slot"),
+            };
+            assert_ne!(
+                slot(&saved.auth),
+                slot(saved.assignments.lookup("two.invalid", 7001).unwrap())
+            );
+            let before = fs::read(&path)?;
+            for invalid in [
+                "assign irc://one.invalid 2",
+                "assign ircs://two.invalid/chan 1",
+                "assign ircs://one.invalid 0",
+                "assign ircs://one.invalid 999",
+                "assign ircs://one.invalid 2 extra",
+                "unassign ircs://two.invalid",
+                "assignments extra",
+            ] {
+                assert!(cmd(invalid).is_err(), "{invalid}");
+            }
+            assert_eq!(before, fs::read(&path)?);
+            cmd("assign ircs://one.invalid:6697 2")?;
+            assert_eq!(
+                slot(&load_file(&path)?.0.auth),
+                slot(saved.assignments.lookup("two.invalid", 7001).unwrap())
+            );
+            cmd("unassign ircs://one.invalid")?;
+            assert!(matches!(load_file(&path)?.0.auth, Authentication::None));
+            cmd("unassign ircs://TWO.invalid:7001")?;
+            assert!(!fs::read_to_string(&path)?.contains("CertificateAssignments"));
+            Ok(())
+        })();
+        fs::remove_file(path)?;
+        result
     }
 
     #[test]
