@@ -1,0 +1,3 @@
+interface:
+  display_name: "Rustik Linux Hardening"
+  short_description: "Review Linux sandbox, ident worker and ELF protections"

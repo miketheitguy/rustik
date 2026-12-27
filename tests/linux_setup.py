@@ -3,6 +3,7 @@ import json
 import os
 from pathlib import Path
 import pty
+import socket
 import subprocess
 import sys
 import tempfile
@@ -11,7 +12,7 @@ import termios
 from terminal import expect_screen, type_line
 
 
-def run(binary, home):
+def run(binary, home, port):
     config = home / "config/rustik/config.json"
     env = dict(HOME=str(home), XDG_CONFIG_HOME=str(home / "config"),
                TERM="xterm-256color", LANG="C.UTF-8", PATH=os.defpath)
@@ -23,13 +24,13 @@ def run(binary, home):
                 expect_screen(master, b"irc.libera.chat")
                 type_line(master, "127.0.0.1")
                 expect_screen(master, b"TLS port")
-                type_line(master, "1")
+                type_line(master, str(port))
                 expect_screen(master, b"Nickname")
                 type_line(master, "Étoile")
                 expect_screen(master, b"offline")
                 assert config.stat().st_mode & 0o777 == 0o600
                 assert config.parent.stat().st_mode & 0o777 == 0o700
-                assert json.loads(config.read_text()) == dict(Server="127.0.0.1", Port=1, Nick="Étoile")
+                assert json.loads(config.read_text()) == dict(Server="127.0.0.1", Port=port, Nick="Étoile")
                 status = Path(f"/proc/{proc.pid}/status").read_text()
                 fields = dict(row.split(":", 1) for row in status.splitlines() if ":" in row)
                 for name in ("CapEff", "CapInh", "CapPrm", "CapAmb"):
@@ -49,6 +50,9 @@ def run(binary, home):
 
 
 if __name__ == "__main__":
-    with tempfile.TemporaryDirectory() as folder:
-        run(sys.argv[1], Path(folder))
+    # Reserve an unused loopback port without listening. Fixed port 1 can
+    # time out under WSL instead of refusing the connection immediately.
+    with tempfile.TemporaryDirectory() as folder, socket.socket() as unused:
+        unused.bind(("127.0.0.1", 0))
+        run(sys.argv[1], Path(folder), unused.getsockname()[1])
     print("PASS Linux UTF-8 setup, private profile, confined editing and capability sets")

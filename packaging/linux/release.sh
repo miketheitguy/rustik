@@ -34,6 +34,11 @@ export RUSTFLAGS="-C relocation-model=pic -C relro-level=full -Z stack-protector
 export RUSTFLAGS="$RUSTFLAGS -C link-arg=-Wl,-z,now,-z,relro,-z,noexecstack,-z,separate-code,-z,text"
 # A loader must also honor the ELF property. Never mark incompatible libraries by force.
 if [[ "$cfi" == 1 ]]; then
+    # GCC looks for ld.lld in its compiler search path. Use the host's
+    # bundled LLD for both native and cross-target LLVM bitcode.
+    lld_dir="$(rustc +"$toolchain" --print sysroot)/lib/rustlib/$host/bin/gcc-ld"
+    [[ -x "$lld_dir/ld.lld" ]] || { echo "Missing $lld_dir/ld.lld" >&2; exit 1; }
+    export COMPILER_PATH="$lld_dir${COMPILER_PATH:+:$COMPILER_PATH}"
     RUSTFLAGS="$RUSTFLAGS -Z unstable-options -C linker-features=+lld -C linker-plugin-lto -Z sanitizer=cfi"
     # Use the linked getrandom entry point. The libc fallback through dlsym
     # is outside LLVM's CFI type graph and traps on first use.

@@ -1,0 +1,21 @@
+# Linux storage and providers
+
+Follow [Linux storage policy](../../../../packaging/linux/README.md) and [shared identity rules](../../rustik-security.md). Audit access before and after confinement. Landlock cannot revoke pre-opened descriptors or hide all metadata.
+
+## Separate writable data and credentials
+
+- In `src/config.rs` and `src/config/{setup,editor}.rs` use `$XDG_CONFIG_HOME/rustik/config.json` or `~/.config/rustik/config.json` unless an existing absolute `RUSTIK_CONFIG` is explicitly selected. Create private first-run directories/files with modes 0700/0600. Pin a regular single-link descriptor for editing before Landlock. Read-only startup remains usable. Recheck competing edits, write in place and pad shorter JSON with whitespace. Preserve permissions and avoid parent directory grants. Document crash interruption.
+- In `src/linux.rs` validate owner and mode on the same `O_PATH | O_DIRECTORY | O_NOFOLLOW` descriptor granted to Landlock. Reject group/other writes to state directories and any group/other permissions on private directories. Keep checked keys and PIN files outside the writable tree.
+- `~/.rustik` allows regular file read, write, creation and removal for atomic server updates and theme exports. Permit enumeration under `themes` only within that tree. Use exclusive creation for new files. Encrypted vault files use 0600. Grant a configured private token store only read and list access.
+- Grant only individual regular CA, PEM and checked managed key files for reading. Replacing an inode may require restarting. Preserve targeted resolver files, timezone, random devices, pathname resolver sockets where supported, and `/dev/tty` read/write and supported ioctl rights. Keep seccomp checks even on inherited terminal descriptors.
+
+## Password storage and software keys
+
+- `src/linux/secret.rs` handles `RUSTIK_SERVER_PASSWORD` and `RUSTIK_SASL_PASSWORD` or their mutually exclusive `_FILE` alternatives. Require bounded regular file input, remove one trailing LF or CRLF, reject empty, NUL or over 16 KiB. Prefer `memfd_secret` then dedicated `mlock` and `MADV_DONTDUMP` pages. Report storage type. Only Compatibility permits a warned zeroizing unlocked fallback for passwords. Wipe pages on final drop. Environment and temporary copies can remain exposed.
+- In `src/cert.rs` and `src/config/editor.rs` prepare managed signers before confinement. Leave unavailable assignments unresolved so TLS refuses them. Keep managed directories beside the profile private (0700). Create new directories and 0400 files exclusively. Validate key ownership, private mode and single link. Grant only write, make-directory and make-file rights on the managed tree. Never grant directory-wide read, enumeration, removal or truncation. Keep new keys in locked non-dumpable memory for same-session encrypted export. Explicit PEM chains and private keys remain software credentials.
+
+## Native modules and FIDO2
+
+- `src/cert/token.rs` loads only a trusted absolute PKCS#11 module before confinement. Bound slots and catalogue size. Reject module paths, PINs, duplicate fields, queries and fragments in selectors. Require unique certificate and signing key matches. Use a private user-owned regular absolute `RUSTIK_PKCS11_PIN_FILE` with no-follow, nonblocking open, at most 1,024 bytes and zeroizing input. Retain the session. Convert fixed-width ECDSA signatures to DER and verify using the selected public key. Test dynamically loaded providers under release CFI and the sandbox.
+- `src/vault/linux.rs` checks up to 128 sysfs entries for numeric hidraw names, USB vendor 1050 and the FIDO report descriptor. Pre-open at most four matching devices. Use known system libfido2 paths in `src/vault/linux/ffi.rs`. Restart for newly connected keys. Avoid adding post-confinement device, sysfs or ioctl grants.
+- Transform the logical PRF input once as `SHA-256("WebAuthn PRF\0" || input)`. Request a registration result only with both optional library support and device `hmac-secret-mc`. Keep the PIN modal on locked dump-excluded pages, up to 63 UTF-8 bytes plus NUL. Wipe deleted characters. Discard cancelled or expired native results and keep late input out of chat. Test the [shared signing and recovery rules](../../rustik-security.md#key-lifecycle-and-usb-authorization) with both original and backup devices.

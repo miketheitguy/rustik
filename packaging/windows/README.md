@@ -6,15 +6,28 @@ The Windows installer includes native x64 and ARM64 packages. Both use [Win32 ap
 
 ## Build
 
-Build on Windows x64 with Rustup, Python 3, the Windows SDK and the [MSVC x64, ARM64 and Clang tools](../../docs/development.md#windows-desktop). From the repository root in PowerShell, run
+Run the build directly from PowerShell in the repository root. No AI tool, administrator session, signing certificate or installed Rustik profile is needed to build.
+
+```powershell
+./packaging/windows/build.ps1
+```
+
+The script builds and verifies both native architectures and prints the SHA-256 and path of **`target/msix/rustik.msixbundle`**. It uses the existing unsigned development publisher by default. It leaves installation, signing and version changes to you.
+
+### Set up a Windows builder
+
+1. Install Visual Studio C++ Build Tools with MSVC x64 and ARM64 tools, C++ Clang tools for Windows, and SDK 10.0.26100 or later with MakeAppx. Install CMake on PATH. For a separate LLVM installation, put `clang-cl.exe` on PATH or set `$env:CC_aarch64_pc_windows_msvc` to its absolute path. The compiler must support the ARM64 target.
+2. Install Rustup for your MSVC host and Python 3.9 or newer with `py.exe` or `python.exe` available. Open a new PowerShell window. The verifier needs only the standard library.
+3. Install the pinned toolchain once, then check discovery without compiling.
 
 ```powershell
 rustup toolchain install nightly-2026-10-01 --profile minimal --component rust-src
-./packaging/windows/build.ps1
-python tests/msix.py
+./packaging/windows/build.ps1 -CheckOnly
 ```
 
-The single release file is **`target/msix/rustik.msixbundle`**. Windows selects the applicable architecture at deployment. The build calls [release.ps1](release.ps1) with the `msix` feature for both targets, preserving the release hardening flags. MakeAppx validates each package and bundles just the two new packages, using the version from [AppxManifest.xml](AppxManifest.xml). Both share the same publisher, application identity, console alias and capabilities. Ignore any standalone MSIX files left from older builds.
+The first build needs access to the locked dependencies. [release.ps1](release.ps1) applies the hardened `msix` build to both targets. MakeAppx bundles only these two new packages with the version from [AppxManifest.xml](AppxManifest.xml). Windows selects the architecture at deployment. The script runs [the verifier](../../tests/msix.py) on the fresh candidate before replacing the output, even with `-OutputDirectory` or a custom `-Publisher`. A failed build or candidate check can leave an older bundle in place. Look for the final success message and hash. To recheck the default output run `python tests/msix.py`. Add `--desktop` only after both desktop builds.
+
+Review any `SKIP` messages. Both PE files and manifests are inspected on each host. Test direct launch on both native architectures for release evidence. An x64 executable under ARM64 emulation can stop at the mandatory dynamic-code check before reaching the isolation token check. The [test guide](../../tests/README.md#windows-native-checks) explains this result.
 
 For distribution, sign the **bundle** before installation. The component packages can remain unsigned. Microsoft’s [bundling guidance](https://learn.microsoft.com/en-us/windows/msix/packaging-tool/bundle-msix-packages) advises continuing to distribute updates as bundles once you publish one. Increment the manifest version for each release.
 
@@ -58,14 +71,13 @@ DCC offers supply no verifiable URL. Rustik omits the source and referrer to use
 
 ## Unsigned development bundle
 
-For local testing on a trusted machine, use the [Microsoft unsigned package identity](https://learn.microsoft.com/en-us/windows/msix/package/unsigned-package). The default build publisher lacks the required OID. Preserve the same publisher and increase the four-part version for upgrades.
+For local testing on a trusted machine the script defaults to the [Microsoft unsigned package identity](https://learn.microsoft.com/en-us/windows/msix/package/unsigned-package) used by existing Rustik development installations. Preserve this publisher and increase the package patch in `Cargo.toml` and `Cargo.lock` with the corresponding four-part manifest version for upgrades.
 
-Build from the repository root in PowerShell.
+The one-command build above is equivalent to specifying the publisher explicitly.
 
 ```powershell
 $publisher = 'CN=Rustik Development, OID.2.25.311729368913984317654407730594956997722=1'
 ./packaging/windows/build.ps1 -Publisher $publisher
-python tests/msix.py
 ```
 
 Only install an unsigned executable bundle you built or independently verified. Windows requires elevation for unsigned executable packages. On the test machine, close Rustik and run the following from the repository root in elevated PowerShell.
@@ -79,7 +91,7 @@ Check the version and publisher, then open a normal terminal as the intended use
 
 ## Sign and verify on a test system
 
-Use an existing trusted **code-signing** identity whose subject matches the manifest publisher. The default publisher CN=Rustik Development is a placeholder. An IRC client certificate is a separate identity. The following example uses a thumbprint in the current user's personal store, supplied in `RUSTIK_SIGNING_THUMBPRINT`, from a Visual Studio developer shell. See [Microsoft SignTool guidance](https://learn.microsoft.com/en-us/windows/msix/package/sign-app-package-using-signtool).
+Use an existing trusted **code-signing** identity. The signing script overrides the unsigned development publisher with the certificate subject. Keep IRC client certificates separate. The following example uses a thumbprint in the current user's personal store, supplied in `RUSTIK_SIGNING_THUMBPRINT`, from a Visual Studio developer shell. See [Microsoft SignTool guidance](https://learn.microsoft.com/en-us/windows/msix/package/sign-app-package-using-signtool).
 
 ```powershell
 ./packaging/windows/build-signed.ps1 -TimestampUrl $env:RUSTIK_TIMESTAMP_URL

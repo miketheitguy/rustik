@@ -1,0 +1,138 @@
+name: Release packages
+
+on:
+  push:
+    tags: ['v[0-9]+.[0-9]+.[0-9]+']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  RUSTIK_NIGHTLY: nightly-2026-10-01
+
+jobs:
+  linux:
+    if: github.event_name == 'workflow_dispatch' || github.event.created
+    name: Debian ${{ matrix.arch }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: amd64
+            runner: ubuntu-24.04
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install native build and packaging tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends build-essential binutils cmake dpkg-dev pkg-config python3
+          if ! command -v rustup >/dev/null; then
+            sudo apt-get install -y --no-install-recommends rustup
+          fi
+          rustup toolchain install "$RUSTIK_NIGHTLY" --profile minimal --component rust-src
+          test "$(dpkg --print-architecture)" = "${{ matrix.arch }}"
+          bash packaging/linux/build-deb.sh --check
+      - name: Build both executables and verify ELF, CFI and package contents
+        run: bash packaging/linux/build-deb.sh
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: package-${{ matrix.arch }}
+          path: target/deb/rustik_*_${{ matrix.arch }}.deb
+          if-no-files-found: error
+          overwrite: true
+
+  windows:
+    if: github.event_name == 'workflow_dispatch' || github.event.created
+    name: Windows x64 and ARM64
+    runs-on: windows-2025
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.13'
+      - name: Install Rust and check MSVC, ARM64 Clang, CMake and MakeAppx
+        shell: pwsh
+        run: |
+          rustup toolchain install $env:RUSTIK_NIGHTLY --profile minimal --component rust-src
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          ./packaging/windows/build.ps1 -CheckOnly
+      - name: Build and verify both MSIX packages and the unsigned bundle
+        shell: pwsh
+        run: ./packaging/windows/build.ps1
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: package-windows
+          path: target/msix/rustik.msixbundle
+          if-no-files-found: error
+          overwrite: true
+
+  assemble:
+    name: Verify versions and prepare release files
+    needs: [linux, windows]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: package-*
+          merge-multiple: true
+          path: incoming
+      - name: Extract the verified MSIX pair and checksum all five files
+        env:
+          RELEASE_TAG: ${{ github.event_name == 'push' && github.ref_name || '' }}
+        run: |
+          python3 tools/release_assets.py --bundle incoming/rustik.msixbundle --debs incoming \
+            --tag "$RELEASE_TAG" --output dist
+          cd dist
+          sha256sum --check SHA256SUMS
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-assets
+          path: dist/
+          if-no-files-found: error
+          overwrite: true
+
+  publish:
+    name: Publish GitHub Release
+    needs: assemble
+    if: github.event_name == 'push' && github.ref_type == 'tag' && github.event.created
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release-assets
+          path: dist
+      - name: Publish the verified files for the original tag
+        working-directory: dist
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          sha256sum --check SHA256SUMS
+          commit=$(gh api "repos/$GH_REPO/commits/refs/tags/$GITHUB_REF_NAME" --jq .sha)
+          test "$commit" = "$GITHUB_SHA"
+          version=${GITHUB_REF_NAME#v}
+          gh release create "$GITHUB_REF_NAME" --verify-tag --title "Rustik $version" \
+            --generate-notes --notes "Windows packages are unsigned development builds. Use rustik.msixbundle for Windows upgrades. Linux packages include rustik-ident." \
+            rustik.msixbundle rustik-x64.msix rustik-arm64.msix \
+            "rustik_${version}_amd64.deb" "rustik_${version}_arm64.deb" SHA256SUMS

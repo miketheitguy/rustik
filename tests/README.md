@@ -12,6 +12,19 @@ cargo test --locked
 
 Before running terminal tests, build the release binaries with [the Windows release script](../docs/development.md#windows-desktop) or [the Linux release script](../packaging/linux/README.md).
 
+For [both Debian packages](../packaging/linux/README.md#build-a-debian-package), run `bash packaging/linux/build-deb.sh --all` on Linux. Check `dpkg-deb -c` and `dpkg-deb -f` for the expected pair of executables, architecture, permissions and target runtime dependencies. The cross-target CFI probe uses `tests/cfi.py <probe> enabled --qemu x86_64` or `--qemu aarch64`. Require the matching call to pass and the mismatched call to trap, even under emulation. Report native client and worker policy tests separately.
+
+## Release assembly
+
+After building both Debian packages and the Windows bundle, rehearse the [release workflow](../docs/development.md#publish-a-github-release) on Linux with Python 3.11+ and `dpkg-deb`. The output directory must be new.
+
+```bash
+python3 tools/release_assets.py --output target/release-preview
+(cd target/release-preview && sha256sum --check SHA256SUMS)
+```
+
+Check that both MSIX files match their bundle members and that the two Debian files retain their original bytes. Passing `--tag v0.0.0` against a different version must fail. A missing package or a renamed package with the wrong architecture must also fail before publication.
+
 ## Certificate tests
 
 Run `python tests/certificates.py <binary>` with the same prerequisites as the terminal test. On Windows it checks that the client lists the Personal store and rejects Linux PEM creation without creating a directory or changing the profile.
@@ -85,13 +98,15 @@ Hardware qualification requires disposable real keys, a test account and a contr
 
 ## Windows native checks
 
+The MSIX verifier checks both PE files on either host. It skips ARM64 execution on x64. On Windows ARM64 an emulated x64 process can fail the required dynamic-code policy before reaching the isolation guard. The test reports that exact early refusal as a skipped x64 token check. Verify that guard separately on native x64. Successful direct activation or an unexpected startup error still fails verification.
+
 The regular unit suite covers unsafe attachment names, cancellation, rejection, scanner removal and destination collisions. On Windows with NTFS zone marking enabled, these optional checks submit disposable text files to Attachment Manager. Zone checks are test-only.
 
 - `cargo test --locked --bin rustik attachment::tests::native_save -- --ignored --exact` checks a Unicode-named file and Restricted Sites mark in a temporary folder.
 - `cargo test --locked --bin rustik attachment::tests::native_downloads -- --ignored --exact` creates and removes a unique text file in the actual Downloads folder. It checks the contents, mark, duplicate refusal and staging cleanup.
 - `python tests/downloads_appcontainer.py` exercises the same Downloads path in a temporary AppContainer without installing an MSIX. The parent checks the actual Downloads file for an Internet or Restricted Sites mark, then removes the test file. Only the scratch directory gets a write grant. Installed Win32 App Silo activation requires separate testing.
 
-Build the [Windows MSIX bundle](../packaging/windows/README.md#build) and run `python tests/msix.py` before signing. The test checks that the bundle contains exactly the x64 and ARM64 packages, with matching identities, the full capability set, isolated app declarations and the console alias. It compares both executables to the hardened builds, checks PE security flags and inspects ARM64 instructions for signed returns and branch landing pads. To include the desktop tools, build them with `./packaging/windows/release.ps1` and `./packaging/windows/release.ps1 -Architecture arm64`, then run `python tests/msix.py --desktop`. Native ARM64 runtime tests require an ARM64 machine.
+The [Windows MSIX build](../packaging/windows/README.md#build) runs `tests/msix.py --bundle <candidate> --publisher <publisher>` before publishing the unsigned bundle. Use `python tests/msix.py` to repeat inspection of the default output. The test checks that the bundle contains exactly the x64 and ARM64 packages, with matching identities, the full capability set, isolated app declarations and the console alias. It compares both executables to the hardened builds, checks PE security flags and inspects ARM64 instructions for signed returns and branch landing pads. To include the desktop tools, build them with `./packaging/windows/release.ps1` and `./packaging/windows/release.ps1 -Architecture arm64`, then run `python tests/msix.py --desktop`. Native ARM64 runtime tests require an ARM64 machine.
 
 Run these optional checks in PowerShell after building the release binaries and installing pywinpty. The registry test creates a unique volatile test key under HKCU\Software and removes it afterward. Run it with both feature sets to check registry reads, writes, resets, SASL transitions, JSON fallback and certificate path rules. These tests run outside AppContainer. The [installed alias test](../packaging/windows/README.md#sign-and-verify-on-a-test-system) verifies the active token and profile selection after signing and installation. The store test runs `/cert setup` and creates a disposable Software KSP certificate. It verifies that the profile stays unchanged until `/cert use`, compares the displayed SHA-512 fingerprint with the saved value, clears the selection, then tests SASL EXTERNAL by Windows thumbprint, SHA-256 fingerprint and SHA-512 fingerprint. It deletes the newly generated client certificate and private key in a cleanup block. It never enrolls Windows Hello or provisions TPM keys.
 

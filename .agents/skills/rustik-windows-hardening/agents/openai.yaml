@@ -1,0 +1,3 @@
+interface:
+  display_name: "Rustik Windows Hardening"
+  short_description: "Review Windows process, MSIX, CNG and PE protections"

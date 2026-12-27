@@ -33,6 +33,46 @@ GLIBC_TUNABLES=glibc.mem.tagging=3:glibc.cpu.aarch64_gcs=2 target/linux/aarch64-
 
 Unsupported tunables may be ignored. The displayed MTE status reports the thread's tag fault mode. It cannot attest to coverage of individual allocations.
 
+### Build a Debian package
+
+One Debian or Ubuntu machine can build both `amd64` and `arm64`. All compilation, linking, ELF checks, CFI probes and packaging run in Linux. No Windows toolchain, PowerShell, WSL, `debmake` scaffold, signing key or elevated build process is required.
+
+Install the build tools once inside the Linux distribution. With Rustup available for the build user, run
+
+```bash
+sudo apt-get install build-essential binutils cmake python3 dpkg-dev
+rustup toolchain install nightly-2026-10-01 --profile minimal --component rust-src
+```
+
+For both packages, also install the tools for the other architecture. Choose the row matching the Linux builder.
+
+| Linux builder | Extra packages for cross-compilation and verification |
+| --- | --- |
+| ARM64 | `sudo apt-get install gcc-x86-64-linux-gnu libc6-dev-amd64-cross qemu-user` |
+| x86-64 | `sudo apt-get install gcc-aarch64-linux-gnu libc6-dev-arm64-cross qemu-user` |
+
+From the checkout on Linux or a Linux automation runner, use
+
+```bash
+bash packaging/linux/build-deb.sh --all --check
+bash packaging/linux/build-deb.sh --all
+```
+
+The first command checks prerequisites. The second is the complete build command for automation. Collect `target/deb/rustik_<version>_amd64.deb` and `target/deb/rustik_<version>_arm64.deb`. The script prints a SHA-256 for each. Omit `--all` to build for the host only, or set `RUSTIK_TARGET` to one of the two GNU/Linux Rust triples to select a single target. Packaging rejects `RUSTIK_CFI=0`.
+
+The release uses the pinned Rust toolchain's Linux LLD for both targets. The build runs the CFI probe directly on the host and through QEMU with the target sysroot for the other architecture. This tests the probe under emulation. Test the sandbox and hardware features on each native target separately. `dpkg-shlibdeps` uses target libraries and can report a conservative glibc minimum for a cross sysroot. Check `dpkg-deb -f <package.deb> Architecture Depends` before deployment. Use a compatible builder and sysroot for older distributions.
+
+From Windows PowerShell, use a WSL2 distribution with those same Linux prerequisites. Use `wsl.exe --list --verbose` to find the name. Omit `-Distribution` for the default distribution.
+
+```powershell
+./packaging/linux/build-deb.ps1 -Distribution Ubuntu -All -CheckOnly
+./packaging/linux/build-deb.ps1 -Distribution Ubuntu -All
+```
+
+The optional wrapper passes the checkout path to WSL and propagates build failures. Omit `-All` for the host architecture only. Windows Rustup and Python installations are separate from the Linux tools. WSL defaults to a Linux cache under `~/.cache/rustik/target/linux` for build intermediates. Set `CARGO_TARGET_DIR` inside Linux to override it. The finished packages appear in the Windows checkout under `target\deb`.
+
+The package installs only `/usr/bin/rustik` and `/usr/bin/rustik-ident`, both mode 0755. The build compares extracted files to the hardened binaries and prints package information. It does not install the package, add file capabilities or configure a service. See [ident](#ident) for low-port requirements and [policy](#policy) for runtime checks. A successful build on WSL does not establish Strict mode support on the deployment machine.
+
 ### Certificate access
 
 The [certificate manager](../../docs/certificates.md#linux-pem-files) runs in the client. Only load PKCS#11 libraries you trust with the full application and its secrets. The module initializes and opens the selected key before Landlock and seccomp take effect. Rustls signs using the retained session under the sandbox and verifies each returned signature against the selected public certificate. Device prompts can block the client. A provider that needs to reopen a device, load plugins or start threads later can fail under isolation.

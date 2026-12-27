@@ -25,14 +25,13 @@ Run the matching executable from `target\release\rustik.exe` or `target\release\
 
 ### Isolated Windows bundle
 
-The [MSIX guide](../packaging/windows/README.md#build) covers SDK versions, publisher identity, signing, and [unsigned development installs](../packaging/windows/README.md#unsigned-development-bundle). Build both desktop targets first if you use the combined inspection command.
+The [MSIX guide](../packaging/windows/README.md#build) covers the one-time setup, publisher identity, signing, and [unsigned development installs](../packaging/windows/README.md#unsigned-development-bundle). Use `-CheckOnly` to check prerequisites.
 
 ```powershell
 ./packaging/windows/build.ps1
-python tests/msix.py --desktop
 ```
 
-Expect `target\msix\rustik.msixbundle` containing x64 and ARM64 packages. The default build creates an unsigned intermediate for inspection or signing. Preserve publisher identity for upgrades. Test the installed `rustik` alias separately.
+Expect `target\msix\rustik.msixbundle` containing verified x64 and ARM64 packages for the unsigned development publisher. After both desktop builds, `python tests/msix.py --desktop` checks all four executables. Test the installed `rustik` alias separately.
 
 ### Linux
 
@@ -44,6 +43,8 @@ RUSTIK_TARGET=aarch64-unknown-linux-gnu bash packaging/linux/release.sh
 ```
 
 The script prints the executable path. Package `rustik` with the matching `rustik-ident` from that release directory. Exclude the CFI probe. See [Linux deployment](../packaging/linux/README.md) for supported targets, runtime requirements, and provider access.
+
+To build [both Debian architectures](../packaging/linux/README.md#build-a-debian-package) on a Linux machine or runner, run `bash packaging/linux/build-deb.sh --all`. The optional WSL2 launcher is `./packaging/linux/build-deb.ps1 -Distribution Ubuntu -All`. Omit `--all` or `-All` for a native build. The output goes under `target/deb`.
 
 ## Check a change
 
@@ -72,6 +73,17 @@ Select integration checks by the behavior you changed. Read [test prerequisites]
 | Certificates or signing | [Certificate tests](../tests/README.md#certificate-tests) and [YubiKey verification](../tests/README.md#yubikey-verification) |
 | AppContainer or packaging | [Windows native checks](../tests/README.md#windows-native-checks) and installed alias verification |
 | Confinement, CFI, or ident | [Security checks](../tests/README.md#security-checks), [ident loopback](../tests/ident.py), and both Linux targets |
+
+## Publish a GitHub Release
+
+The [Release packages workflow](../.github/workflows/release.yml) builds the Windows x64 and ARM64 packages together on Windows Server 2025. It builds each Debian package on a native Ubuntu 24.04 runner for that CPU. Both Linux jobs run entirely on Linux. The release workflow uses the same pinned Rust nightly, rebuilt standard library and package checks as the local scripts.
+
+1. Include the workflow, `tools/release_assets.py` and both platforms' packaging and test scripts in the release commit. The repository must allow GitHub Actions and the official GitHub actions used by the workflow. Keep the repository setting under maintainer control.
+2. For a rehearsal, select **Actions → Release packages → Run workflow** once the workflow is on the default branch. Download `release-assets` and check `SHA256SUMS`. Manual runs never publish, including runs on a tag.
+3. For publication, synchronize the Rust package and lockfile versions with the four-part MSIX manifest version. For example, Rust `0.1.26` needs MSIX `0.1.26.0` and a new Git tag `v0.1.26`. Push that tag on the reviewed release commit. A branch push alone cannot publish.
+4. Check the project's [Releases](https://github.com/miketheitguy/rustik/releases) page for `rustik-x64.msix`, `rustik-arm64.msix`, `rustik.msixbundle`, `rustik_<version>_amd64.deb`, `rustik_<version>_arm64.deb` and `SHA256SUMS`. Windows files use the unsigned development publisher. Use the bundle for Windows upgrades.
+
+Only the publish job requests `contents: write`. It uses the workflow token, checks that the tag still resolves to the built commit and calls [GitHub CLI release create](https://cli.github.com/manual/gh_release_create) with the files attached. No personal access token or code-signing key is required. If publication fails, check for a draft or existing release before retrying. The workflow does not replace a published release. Use a new patch version and tag for replacements.
 
 ## Maintain data and release metadata
 
