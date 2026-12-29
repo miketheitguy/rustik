@@ -41,15 +41,9 @@ ARM64 releases request BTI and B-key PAC-RET including leaf functions in Rust, t
 
 ### Required capabilities
 
-Every installation includes all three [Windows capabilities](https://learn.microsoft.com/en-us/windows/apps/package-and-deploy/app-capability-declarations).
+Check both packages against [AppxManifest.xml](AppxManifest.xml). Each must declare exactly `internetClientServer`, `privateNetworkClientServer`, and `sharedUserCertificates`. See the [MSIX diagram and permission guide](../../docs/security/windows.md) for what each allows and why.
 
-| Capability | Purpose |
-| --- | --- |
-| `internetClientServer` | Outbound IRC connections and inbound [ident](../../docs/identd.md) callbacks |
-| `privateNetworkClientServer` | Access to local gateways for PCP, NAT-PMP and UPnP IGD, plus LAN connections |
-| `sharedUserCertificates` | Access to the user's certificate store for SASL EXTERNAL |
-
-The profile controls ident and authentication at runtime. The ident worker runs in the isolated process and opens a listener only during an enabled registration. The bundle contains the client, logos and package metadata. Provision certificates separately. The app requests no full-trust helper, broad filesystem access or loopback exemption. Use the desktop build for loopback IRC fixtures.
+Provision certificates separately. Rustik requests no full-trust helper, broad file access, or loopback exemption. Use the desktop build for loopback IRC tests.
 
 ## How isolation works
 

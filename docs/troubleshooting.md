@@ -12,7 +12,7 @@ Start with the failing stage. If Rustik opens, use `/config` for the active prof
 | Existing settings appear to be ignored | Compare `/config` with the file or registry key you edited. | Edit the active source. MSIX checks its private value before HKCU. Restart after external edits. |
 | MSIX refuses direct launch | Check the installed package and alias with `Get-AppxPackage Rustik.Client` and `Get-Command rustik`. | Launch the installed alias as the intended user. Check [package deployment](../packaging/windows/README.md#build). |
 | Windows denies registry access | Record the failing operation and whether the profile is private or in HKCU. | Follow [registry diagnostics](../packaging/windows/README.md#diagnosing-a-registry-denial). Avoid broad permissions on HKCU. |
-| Linux stops during sandbox setup | Identify the missing feature or permission in the startup error. | Check [strict requirements](../packaging/linux/README.md#policy), procfs, and locked memory. Review the tradeoffs before opting into compatibility mode. |
+| Linux stops during sandbox setup | Identify the missing feature or permission in the startup error. | Check [Strict mode requirements](security/linux.md#strict-and-compatibility-modes), procfs, and locked memory. Review the tradeoffs before opting into compatibility mode. |
 
 ## Network and login
 
@@ -21,7 +21,7 @@ Start with the failing stage. If Rustik opens, use `/config` for the active prof
 | A network uses plaintext | Check `/servers show Libera.Chat` with your network name. Choose a documented TLS endpoint. Changing the port alone cannot upgrade an explicit `irc://` URL. |
 | TLS validation fails | Check hostname, system time, and the selected CA bundle. A configured `CaFile` replaces the normal roots. |
 | F2 shows X25519 | The server selected a classical group from the [offered list](security/transport.md#tls-policy). This is permitted by policy. |
-| A newly added Linux port fails | Restart to reload the directory and sandbox port list. Check `LinuxSandbox.ExtraPorts` if connecting directly. |
+| A newly added Linux port fails | Restart to reload the directory and sandbox port list. For a port outside that list, [add it to `LinuxSandbox.ExtraPorts`](configuration.md#linux-sandbox-settings). |
 | SASL is unavailable or rejected | Check the advertised mechanism, account, and password source or fingerprint. A configured mechanism must succeed. |
 | The wrong certificate appears | Verify the number with `/cert show 1`, then check `/cert assignments` and the actual host and port. Restart after changing a selection. |
 | The connection closed without a reason | Read **F2** before reconnecting. Rustik records the last server error or observed timeout or closure and successful PONG writes. |

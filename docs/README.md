@@ -13,6 +13,17 @@
 | Customize the interface | [Themes](themes.md) |
 | Answer ident requests during registration | [Temporary ident service](identd.md) |
 
+## Check your security settings
+
+Type `/security` to see which protections are active. Press **F2** to check the connection and account.
+
+| I want to… | Guide |
+| --- | --- |
+| Compare the desktop and sandboxed builds | [Security model](security/README.md) |
+| See why the Windows package needs three permissions | [Windows MSIX diagram](security/windows.md) |
+| See which files and ports each Linux process can use | [Linux Landlock diagram](security/linux.md) |
+| Add an IRC port or change the sandbox mode | [Linux sandbox settings](configuration.md#linux-sandbox-settings) |
+
 ## Manage identities
 
 | Task | Guide |
@@ -21,7 +32,6 @@
 | Create a certificate or select a token | [Windows and Linux providers](certificates.md) |
 | Protect several identities with one USB key | [YubiKey enrollment, migration, and backup](yubikey.md) |
 | Use different identities on different networks | [Certificate assignments](authentication.md#assign-certificates-to-networks) |
-| Understand what a server or local process can see | [Security model](security/README.md) |
 
 ## Work on Rustik
 

@@ -52,6 +52,41 @@ Use `/config Nick` to read a value. `/set` saves immediately. `/unset` removes a
 
 Each edit must leave a valid profile. Disable ident before removing its alias. Restart after changing connection settings or editing the file externally. Reconnecting uses the running profile. On Linux, edit PEM paths and sandbox policy in JSON.
 
+## Sandbox settings
+
+**Windows.** Run `/security` to check whether you're using the [isolated MSIX package](security/windows.md) or the desktop build. You can't change package permissions in your profile. To stop answering ident requests, run `/set IdentEnabled off` and restart Rustik.
+
+### Linux sandbox settings
+
+Keep `Strict` unless you've reviewed [what Compatibility gives up](security/linux.md#strict-and-compatibility-modes). To connect on an extra TCP port, edit the Linux JSON profile. You don't need to relax the other protections.
+
+1. Run `/config` to find the active file.
+2. Close Rustik with `/quit`.
+3. Add or update the `LinuxSandbox` object in that file. Keep your other settings. This example adds port 7001 for IRC.
+
+   ```json
+   {
+     "Server": "irc.libera.chat",
+     "Nick": "YourNick",
+     "LinuxSandbox": {
+       "Mode": "Strict",
+       "ExtraPorts": [7001]
+     }
+   }
+   ```
+
+4. Restart Rustik. Run `/security` to check the mode, then retry the connection on the port you added.
+
+The names and mode values are case-sensitive. Each list applies to a different process.
+
+| Field | When to change it |
+| --- | --- |
+| `Mode` | `Strict` is the default. Choose `Compatibility` only if you accept weaker protection on a system missing required features. |
+| `ExtraPorts` | Add up to 128 TCP ports from 1 to 65535 for IRC. Rustik already includes 6667, 6697, the profile port, certificate assignment ports, and server directory ports. The combined limit is 512 distinct IRC ports. |
+| `IdentGatewayPorts` | In [Auto mode](identd.md#configuration), replace the helper's default router ports `[2189, 5000, 5431, 49000]` with up to 16 verified TCP ports from 1 to 65535. Use `[]` to block all outgoing TCP from the helper. UDP router requests can still work. Direct always blocks outgoing TCP. |
+
+Allowing a port applies to any host using that port. The list doesn't select a server, turn on ident, or change where Rustik sends credentials. See [Linux network access](security/linux.md#network-access).
+
 ## Settings
 
 The registry types apply to desktop HKCU. For JSON, use strings, booleans for switches, numbers for ports and timeouts, and a string array for `Join`. Use JSON objects for `IdentUsers` and `ServiceAliases` and an array for `CertificateAssignments`. In HKCU, encode those three structures as JSON strings.
@@ -78,7 +113,7 @@ The registry types apply to desktop HKCU. For JSON, use strings, booleans for sw
 | ClientCertUri, ClientKeyUri | Linux JSON | Paired PKCS#11 selectors for the public certificate and signing key |
 | ClientCert, ClientKey | Linux JSON | Alternative EXTERNAL identity using a PEM chain with leaf first and an unencrypted PEM key |
 | SaslAuthzid | REG_SZ | Optional EXTERNAL authorization identity, empty by default |
-| LinuxSandbox | Linux JSON | Object with `Mode`, `ExtraPorts`, and `IdentGatewayPorts`. See [Linux policy](../packaging/linux/README.md#policy). |
+| LinuxSandbox | Linux JSON | [Sandbox mode and allowed ports](#linux-sandbox-settings). Omit for Strict mode and the default ports. |
 
 Use absolute CA paths in HKCU desktop profiles. Relative file paths in ordinary JSON resolve from the profile directory. MSIX requires paths relative to LocalState. Windows rejects PEM client keys. Keep passwords out of profiles and choose a [password source](authentication.md#password-sources).
 
