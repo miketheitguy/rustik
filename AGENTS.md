@@ -118,6 +118,8 @@ The [local skills](.agents/skills/) are self-contained snapshots. Follow Rustik'
 
 ## Changes, tests and releases
 
+- Always commit completed changes directly to `main` and push to `origin/main` before finishing the task. Verify that the push succeeded. Leave unrelated work untouched.
+
 - Keep `Cargo.lock` tracked and use `--locked`. Preserve the crate's unsafe, unwrap, expect and safety-comment lints. Isolate necessary FFI, document ownership and lifetimes, check return values and close handles exactly once. Preserve release overflow checks and abort-on-panic. Keep generated binaries, profiles, keys, PINs and real network transcripts out of Git.
 - For code changes start with the checks below. Run the relevant integration tests in [tests/README.md](tests/README.md) and compare with [.github/workflows/check.yml](.github/workflows/check.yml). For Windows changes repeat Clippy and tests with `--features msix`. Do not enable MSIX on Linux.
 

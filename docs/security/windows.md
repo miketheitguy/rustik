@@ -6,9 +6,9 @@
 
 Sam can open `C:\Users\Sam\Documents\budget.xlsx`. A program running with Sam's normal permissions can open it too. Rustik runs under the same account, but Windows also checks the app's access. **None of Rustik's three capabilities grants access to Sam's spreadsheet.**
 
-![Example access matrix. Only the standard process can read Sam's private files. All three lack permission to modify protected Windows files. Rustik can connect to public and private networks, with loopback restricted.](windows-msix.drawio.png)
+![Example access matrix. Sam and a standard Win32 process can read Sam's private files. Rustik MSIX cannot. All three lack permission to modify protected Windows files. Rustik can connect to public and private networks, with loopback restricted.](windows-msix.drawio.png)
 
-The middle column assumes an AppContainer without extra capabilities. The Rustik column includes the [package permissions](#why-the-package-asks-for-three-permissions). TCP rows show permission to try a connection. Firewall rules and server availability still apply. The starred registry example assumes [redirection](#where-a-registry-write-goes).
+**User (Sam)** shows Sam's account permissions. **Standard Win32** shows a program running as Sam without elevation or isolation. **Rustik MSIX** shows the same account with [package permissions](#why-the-package-asks-for-three-permissions) and sandbox restrictions. TCP rows show permission to try a connection. Firewall rules and server availability still apply. The starred registry example assumes [redirection](#where-a-registry-write-goes).
 
 ## How Windows starts Rustik
 
