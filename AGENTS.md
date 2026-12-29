@@ -89,7 +89,7 @@ The [local skills](.agents/skills/) are self-contained snapshots. Follow Rustik'
 ### Windows
 
 - See [packaging/windows/README.md](packaging/windows/README.md). Build one MSIX bundle containing native x64 and ARM64 packages with the same functionality, identity and version. Keep the `rustik.exe` console app execution alias and Windows 11 24H2 app silo requirements in `packaging/windows/AppxManifest.xml`.
-- `src/isolation.rs` checks both `TokenIsAppContainer` and `TokenIsAppSilo` before packaged profile and credential access. Refuse direct activation outside the isolated package. Desktop builds are separate. Never add a full-trust fallback to work around a denied operation.
+- Windows applies AppContainer trust and the app silo runtime through the MSIX manifest. Keep these declarations in package tests. Rustik does not query either token flag at startup. `/security` identifies the build and reports process policies. `src/config.rs` requires an absolute package-local folder before profile access. Never add a full-trust fallback.
 - Preserve `internetClientServer` for IRC and inbound ident, `privateNetworkClientServer` for local network and router access, and `sharedUserCertificates` for user certificates. Keep profile-relative files inside LocalState. Use the Downloads broker for files the user agrees to receive. Avoid broad filesystem grants.
 - An isolated certificate can appear in Rustik but be absent from the desktop certificate manager. Preserve the existing store behavior. A Windows Hello prompt depends on OS and provider policy. Reproduce package-specific issues under the installed alias and distinguish them from ordinary desktop or temporary AppContainer results.
 

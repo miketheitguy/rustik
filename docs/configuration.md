@@ -54,7 +54,7 @@ Each edit must leave a valid profile. Disable ident before removing its alias. R
 
 ## Sandbox settings
 
-**Windows.** Run `/security` to check whether you're using the [isolated MSIX package](security/windows.md) or the desktop build. You can't change package permissions in your profile. To stop answering ident requests, run `/set IdentEnabled off` and restart Rustik.
+**Windows.** Run `/security` to identify the [MSIX](security/windows.md) or desktop build. You can't change package permissions in your profile. To stop answering ident requests, run `/set IdentEnabled off` and restart Rustik.
 
 ### Linux sandbox settings
 

@@ -24,7 +24,7 @@ Trace `src/main.rs` → `src/windows_security.rs` → `src/config.rs`. Both desk
 
 - Check `packaging/windows/AppxManifest.xml` for `Rustik.Client`, Windows Desktop 11 24H2 minimum build `10.0.26100.2161`, matching VCLibs UWPDesktop, `Isolated.App`, `appSilo`, AppContainer trust, multi-instance console activation and the `rustik.exe` execution alias. Keep one bundle with matching x64 and ARM64 behavior.
 - Preserve exactly `internetClientServer` for IRC and inbound ident, `privateNetworkClientServer` for LAN and gateways, and `sharedUserCertificates` for current-user certificates. Keep Downloads brokered. Refuse full-trust fallbacks, broad file access and broad registry grants.
-- In `src/isolation.rs` require successful, correctly sized `TokenIsAppContainer` and `TokenIsAppSilo` queries with both flags true before any packaged profile, credential or connection access. Require an absolute `ApplicationData.Current.LocalFolder`. Direct activation outside isolation must fail. Reproduce package denials under the installed alias as the intended ordinary user before changing permissions.
+- Leave AppContainer and app silo enforcement to Windows. Verify the declarations in `tests/msix.py` and keep `/security` limited to build identification and process policies on Windows. Require an absolute `ApplicationData.Current.LocalFolder` in `src/config.rs`. Reproduce package denials under the installed alias as the intended ordinary user before changing permissions.
 
 ## Verify a change
 

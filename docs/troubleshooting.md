@@ -10,7 +10,7 @@ Start with the failing stage. If Rustik opens, use `/config` for the active prof
 | --- | --- | --- |
 | Missing `config.json` | On unpackaged builds, look for an explicit `RUSTIK_CONFIG` pointing to a missing file. | Correct the absolute path or remove the override to restore [profile lookup](configuration.md#profile-lookup). |
 | Existing settings appear to be ignored | Compare `/config` with the file or registry key you edited. | Edit the active source. MSIX checks its private value before HKCU. Restart after external edits. |
-| MSIX refuses direct launch | Check the installed package and alias with `Get-AppxPackage Rustik.Client` and `Get-Command rustik`. | Launch the installed alias as the intended user. Check [package deployment](../packaging/windows/README.md#build). |
+| `Missing MSIX application data` at startup | Check the installed package and alias with `Get-AppxPackage Rustik.Client` and `Get-Command rustik`. | Launch the installed alias as the intended user. Check [package deployment](../packaging/windows/README.md#build). |
 | Windows denies registry access | Record the failing operation and whether the profile is private or in HKCU. | Follow [registry diagnostics](../packaging/windows/README.md#diagnosing-a-registry-denial). Avoid broad permissions on HKCU. |
 | Linux stops during sandbox setup | Identify the missing feature or permission in the startup error. | Check [Strict mode requirements](security/linux.md#strict-and-compatibility-modes), procfs, and locked memory. Review the tradeoffs before opting into compatibility mode. |
 

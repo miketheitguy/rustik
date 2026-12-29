@@ -1,10 +1,8 @@
 """Check the unsigned Windows bundle and its packages without installing them or modifying trust."""
 import argparse
 from io import BytesIO
-import platform
 from pathlib import Path
 import struct
-import subprocess
 import xml.etree.ElementTree as ET
 from zipfile import ZipFile
 
@@ -117,22 +115,7 @@ def check_package(bundle, identity, entry):
         (foundation, "privateNetworkClientServer"),
         ("{" + NS.rstrip("/") + "}Capability", "sharedUserCertificates"),
     ]
-    print("PASS", package, "isolation, alias, networking and certificate capabilities")
-    arm_host = platform.machine().lower() in ("arm64", "aarch64")
-    if arch == "arm64" and not arm_host:
-        print("SKIP direct ARM64 activation on", platform.machine())
-        return
-    # Outside the package the client must stop before accessing user data.
-    result = subprocess.run([binary], capture_output=True, timeout=8)
-    # Under x64 emulation the required dynamic-code policy can fail before
-    # the token check. Only this specific early refusal is inconclusive.
-    if (arch == "x64" and arm_host and result.returncode == 1 and not result.stdout
-            and result.stderr.strip() == b"Error: Windows dynamic code policy failed verification"):
-        print("SKIP x64 isolation token check: emulation rejected the dynamic code policy."
-              " Verify direct activation on native x64.")
-        return
-    assert result.returncode != 0 and b"requires Win32 app isolation" in result.stderr, result
-    print("PASS direct activation refused")
+    print("PASS", package, "manifest isolation settings, alias, networking and certificate capabilities")
 
 
 def check_bundle(path, publisher):

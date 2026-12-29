@@ -1,6 +1,6 @@
 # Windows isolation
 
-To limit which files and services Rustik can reach, install the [MSIX bundle](../../packaging/windows/README.md) on Windows 11 24H2 (build 26100.2161 or later) and run `rustik` in Windows Terminal. Type `/security`. Look for **Windows · MSIX app silo**. If you see **Windows · desktop**, Rustik has your usual desktop access.
+To limit which files and services Rustik can reach, install the [MSIX bundle](../../packaging/windows/README.md) on Windows 11 24H2 (build 26100.2161 or later) and run `rustik` in Windows Terminal. Run `/security` to see the build and process protections. **Windows · MSIX build** identifies the packaged build. **Windows · desktop** identifies the standalone build.
 
 [Security guide](README.md) · [Profile settings](../configuration.md) · [Windows troubleshooting](../troubleshooting.md#startup-and-storage)
 
@@ -8,11 +8,11 @@ To limit which files and services Rustik can reach, install the [MSIX bundle](..
 
 The installed `rustik.exe` alias starts the console app in a restricted environment. Windows checks the app's permissions as well as yours. The desktop and MSIX builds share [process protections](#process-protections), but only MSIX adds this [Windows sandbox](https://learn.microsoft.com/en-us/windows/win32/secauthz/app-isolation-overview).
 
-![The installed alias must pass both isolation checks before Rustik can load a profile. The isolated process has three permissions for public networks, private networks, and user certificates.](windows-msix.drawio.png)
+![Windows launches Rustik through the installed alias using the AppContainer and app silo settings in the manifest. The isolated process has three permissions for public networks, private networks, and user certificates.](windows-msix.drawio.png)
 
 **AppContainer.** The [manifest](../../packaging/windows/AppxManifest.xml) sets `TrustLevel="appContainer"` to keep the client from automatically getting access to everything you can open. It requests no general file access or full-trust helper. Start in a folder without sensitive files because the launch folder can affect access.
 
-**App silo.** Windows starts `Isolated.App` with `RuntimeBehavior="appSilo"`. Before reading your settings or credentials, [Rustik checks](../../src/isolation.rs) both `TokenIsAppContainer` and `TokenIsAppSilo`. If either check fails, Rustik stops. This prevents a copied package executable from starting with ordinary desktop permissions.
+**App silo.** Windows starts `Isolated.App` with `RuntimeBehavior="appSilo"`. Windows applies the isolation settings from the package manifest. Rustik does not query the process token to confirm AppContainer or app silo activation. The `/security` build label alone cannot confirm isolation.
 
 ## Why the package asks for three permissions
 

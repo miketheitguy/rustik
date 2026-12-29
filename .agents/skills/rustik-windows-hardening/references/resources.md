@@ -7,7 +7,7 @@ Trace `src/config.rs` and `src/config/{setup,editor,package_registry}.rs`. Repro
 | Path | Selection and persistence |
 | --- | --- |
 | Desktop | Honor an explicit absolute existing `RUSTIK_CONFIG` first. Otherwise try `HKCU\Software\rustik`, then `%APPDATA%\rustik\config.json`, then setup. Preserve the desktop registry transaction path where applicable. Ordinary data lives under `%USERPROFILE%\.rustik`. |
-| Installed MSIX | Check token isolation first. Ignore `RUSTIK_CONFIG`. Use `GetAppContainerRegistryLocation` and one `REG_SZ` called `RustikProfile` containing the complete JSON profile. Only if absent try legacy HKCU, then `LocalState\config.json`, then setup. Resolve package-relative files, themes and server data inside LocalState. |
+| Installed MSIX | Resolve the package-local folder first. Ignore `RUSTIK_CONFIG`. Use `GetAppContainerRegistryLocation` and one `REG_SZ` called `RustikProfile` containing the complete JSON profile. Only if absent try legacy HKCU, then `LocalState\config.json`, then setup. Resolve package-relative files, themes and server data inside LocalState. |
 
 - Keep the AppContainer registry separate from HKCU. Never depend on merged views. Request `KEY_QUERY_VALUE` to read and add `KEY_SET_VALUE` only to save. Reopen and verify initialization. Offer JSON explicitly only when first-run registry creation failed and the private value remains absent. Preserve the chosen store on edits and errors.
 - Use ordinary registry calls for packaged legacy HKCU, avoiding transacted calls that produced error 6801. On partial multi-value failure check for competing changes before rollback. A crash can interrupt an update. Test malformed data, access denial, concurrent change and missing-value fallback independently.

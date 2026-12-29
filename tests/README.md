@@ -100,7 +100,7 @@ Hardware qualification requires disposable real keys, a test account and a contr
 
 ## Windows native checks
 
-The MSIX verifier checks both PE files on either host. It skips ARM64 execution on x64. On Windows ARM64 an emulated x64 process can fail the required dynamic-code policy before reaching the isolation guard. The test reports that exact early refusal as a skipped x64 token check. Verify that guard separately on native x64. Successful direct activation or an unexpected startup error still fails verification.
+Run `python tests/msix.py` after building the bundle. It inspects the x64 and ARM64 binaries and checks each manifest for AppContainer trust, the app silo runtime, the alias and the required capabilities without launching either binary. After installation, run [test-installed.ps1](../packaging/windows/test-installed.ps1) on each native architecture to check alias activation and profile loading or first-run setup. Neither test verifies the isolation flags on a running process.
 
 The regular unit suite covers unsafe attachment names, cancellation, rejection, scanner removal and destination collisions. On Windows with NTFS zone marking enabled, these optional checks submit disposable text files to Attachment Manager. Zone checks are test-only.
 

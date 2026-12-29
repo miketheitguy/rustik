@@ -1,6 +1,6 @@
 # Security model
 
-A sandbox limits what Rustik can do on your computer if a bug gives someone control of the client. To check yours, type `/security` in Rustik, even while offline. For the connection and login result, press **F2**.
+A sandbox limits what Rustik can do on your computer if a bug gives someone control of the client. Type `/security` to see the Windows build and process policies or the Linux sandbox settings, even while offline. For the connection and login result, press **F2**.
 
 [Documentation](../README.md) · [Configuration](../configuration.md) · [Troubleshooting](../troubleshooting.md)
 

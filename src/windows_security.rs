@@ -99,7 +99,7 @@ pub fn report() -> Vec<String> {
         format!(
             "Windows · {}",
             if cfg!(feature = "msix") {
-                "MSIX app silo"
+                "MSIX build"
             } else {
                 "desktop"
             }
@@ -158,7 +158,12 @@ mod tests {
             assert_eq!(DYNAMIC.read().unwrap() & 7, 1);
             assert_eq!(IMAGE.read().unwrap() & 7, 7);
             assert_eq!(HANDLE.read().unwrap() & 3, 3);
-            assert!(report().iter().any(|s| s.contains("Restricted DLL search")));
+            let rows = report();
+            #[cfg(feature = "msix")]
+            assert_eq!(rows[0], "Windows · MSIX build");
+            #[cfg(not(feature = "msix"))]
+            assert_eq!(rows[0], "Windows · desktop");
+            assert!(rows.iter().any(|s| s.contains("Restricted DLL search")));
             return;
         }
         let result = std::process::Command::new(std::env::current_exe().unwrap())

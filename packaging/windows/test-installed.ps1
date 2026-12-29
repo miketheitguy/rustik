@@ -32,10 +32,10 @@ try {
     $setup = $message.Contains('First launch requires an interactive UTF-8 terminal to set up AppContainer registry (RustikProfile)')
     $loaded = $message.Contains('Run rustik in an interactive UTF-8 terminal')
     if ($process.ExitCode -eq 0 -or !($setup -or $loaded) -or ($setup -and $hadJson)) {
-        throw "Activation or isolation check failed. $message"
+        throw "Alias activation or profile check failed. $message"
     }
     $source = if ($setup) { 'first-launch setup ready' } else { 'existing profile validated' }
-    Write-Output "PASS $family console alias, AppContainer, app silo and $source"
+    Write-Output "PASS $family console alias and $source"
 } finally {
     $process.Dispose()
 }

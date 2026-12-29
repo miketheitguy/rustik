@@ -316,7 +316,14 @@ fn load_file(path: &Path) -> Result<(Config, Editor)> {
 
 pub fn data_dir() -> Result<PathBuf> {
     #[cfg(all(windows, feature = "msix"))]
-    return crate::isolation::state_dir();
+    {
+        let folder = windows::Storage::ApplicationData::Current()
+            .context("Missing MSIX application data")?
+            .LocalFolder()?;
+        let root = PathBuf::from(folder.Path()?.to_os_string());
+        ensure!(root.is_absolute(), "Invalid package-local folder");
+        Ok(root)
+    }
     #[cfg(not(all(windows, feature = "msix")))]
     Ok(env::home_dir()
         .filter(|p| p.is_absolute())
@@ -331,9 +338,7 @@ pub fn load() -> Result<(Config, Editor)> {
     );
     #[cfg(all(windows, feature = "msix"))]
     {
-        // Verify the package token before accessing any profile.
-        let state = crate::isolation::state_dir()?;
-        package_registry::load(&state)
+        package_registry::load(&data_dir()?)
     }
     #[cfg(not(all(windows, feature = "msix")))]
     load_unpacked()

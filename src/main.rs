@@ -8,8 +8,6 @@ mod config;
 mod conformance;
 mod features;
 mod ident;
-#[cfg(all(windows, feature = "msix"))]
-mod isolation;
 #[cfg(target_os = "linux")]
 mod linux;
 mod login;

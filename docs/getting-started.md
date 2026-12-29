@@ -14,7 +14,7 @@ Use the x64 or ARM64 build matching your system. If you have the source tree, fo
 | Windows isolated MSIX bundle | Use Windows 11 24H2 with app silo support and the matching VCLibs framework. Follow the [package installation guide](../packaging/windows/README.md#sign-and-verify-on-a-test-system). | Open Windows Terminal as the installing user and run `rustik` |
 | GNU/Linux archive | Extract the archive. Keep `rustik-ident` beside the client if you use ident. Check [kernel requirements](../packaging/linux/README.md#policy). | Run `./rustik` as your regular user |
 
-The MSIX bundle contains both Windows architectures. An [unsigned development bundle](../packaging/windows/README.md#unsigned-development-bundle) needs a separate deployment procedure. Use a verified signed bundle for the standard installation steps. Running the isolated executable directly fails the package token check.
+The MSIX bundle contains both Windows architectures. An [unsigned development bundle](../packaging/windows/README.md#unsigned-development-bundle) needs a separate deployment procedure. Use a verified signed bundle for the standard installation steps. Use the installed `rustik` alias so Windows can apply the package settings and provide access to local app data.
 
 ## Create a profile
 
