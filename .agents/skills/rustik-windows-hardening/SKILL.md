@@ -11,14 +11,14 @@ Identify the target architecture and launch path first. Desktop, a test process 
 - For storage, authentication, terminal input, ident or attachment changes use [Windows resource boundaries](references/resources.md).
 - For compiler flags, packaging, release checks and native test selection use [Windows build and verification](references/verification.md). Follow Rustik's scripts over generic MSVC examples.
 
-## Enforce startup policy
+## Request process protections
 
-Trace `src/main.rs` → `src/windows_security.rs` → `src/config.rs`. Both desktop and MSIX must initialize protections before profile access, WinRT and workers. Fail startup on required policy errors.
+Trace `src/main.rs` → `src/windows_security.rs` → `src/config.rs`. Both desktop and MSIX attempt each protection before profile access, WinRT and workers. Continue startup and try the remaining protections if a request fails.
 
 1. Call `SetDefaultDllDirectories(LOAD_LIBRARY_SEARCH_DEFAULT_DIRS)`. Keep application, system and explicitly registered directories, excluding CWD and PATH. Static imports already loaded before `main`.
-2. For each supported DWORD policy, read current bits, preserve unrelated flags, set missing requirements, clear forbidden bits and re-read to verify the effective result. Check each API return. Keep pseudo-handles borrowed and policy sizes exact.
-3. Require image loading to reject remote and low-integrity images and prefer System32. Require permanent strict handle checking with exceptions on invalid references. Require Arbitrary Code Guard with dynamic code prohibited and both thread opt-out and remote downgrade disabled.
-4. Keep `/security` local. Query current image, handle, dynamic-code, CFG and Strict CFG policies, plus x64 user shadow stack or ARM64 user pointer authentication. Report failed queries as unknown. DLL search records startup success. Distinguish observed hardware and CFG settings from the required startup checks.
+2. Read each DWORD policy before writing it. Preserve unrelated flags, set requested bits and clear forbidden bits. Skip only the affected policy if the read fails. Leave effective policy queries to `/security`. Keep pseudo-handles borrowed and policy sizes exact.
+3. Request image loading restrictions to reject remote and low-integrity images and prefer System32. Request permanent strict handle checking with exceptions on invalid references. Request Arbitrary Code Guard with dynamic code prohibited and both thread opt-out and remote downgrade disabled.
+4. Keep `/security` local. Query current image, handle, dynamic-code, CFG and Strict CFG policies, plus x64 user shadow stack or ARM64 user pointer authentication. Report failed queries as unknown. Report the DLL search setup result separately. Distinguish observed hardware and CFG settings from the policies Rustik requests.
 
 ## Enforce package identity
 

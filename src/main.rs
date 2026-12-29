@@ -48,7 +48,7 @@ use {crossterm::event::EventStream, futures_util::StreamExt};
 
 fn main() -> Result<()> {
     #[cfg(windows)]
-    windows_security::initialize()?;
+    windows_security::initialize();
     #[cfg(target_os = "linux")]
     linux::drop_capabilities()?;
     let (options, editor) = config::load()?;

@@ -419,7 +419,7 @@ mod tests {
     #[tokio::test(flavor = "current_thread")]
     #[ignore = "creates and removes a unique test file in the actual Windows Downloads folder"]
     async fn native_downloads() -> Result<()> {
-        crate::windows_security::initialize()?;
+        crate::windows_security::initialize();
         let root = TestDir::new()?;
         let mut nonce = [0; 16];
         getrandom::fill(&mut nonce).map_err(|_| anyhow::anyhow!("Cannot generate test ID"))?;

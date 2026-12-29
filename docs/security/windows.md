@@ -69,18 +69,20 @@ Edits stay in the original store. The legacy registry stores individual values, 
 
 ## Process protections
 
-Windows isolation limits which resources the MSIX process can reach. Rustik also [sets policies inside that process](../../src/windows_security.rs) to make it harder to run injected code or load an unsafe library. [Startup](../../src/main.rs) stops before profile access or an IRC connection if a required protection fails.
+Before loading your profile, the MSIX build [requests four process protections](../../src/windows_security.rs). **Startup continues if Windows refuses a request.** Rustik tries the remaining protections and keeps any that took effect. The package still uses AppContainer and the app silo.
 
-![At startup Rustik restricts DLL search and library sources, enables strict handle checks, and prohibits dynamic code. Failed setup or policy verification stops startup before profile access.](windows-msix-process.drawio.png)
+![Rustik attempts DLL search restrictions, library source restrictions, strict handles and Arbitrary Code Guard independently. It continues to profile loading even if a request fails. Use /security to inspect the results.](windows-msix-process.drawio.png)
 
-| Required protection | Effect inside the MSIX process |
+| Requested protection | Effect when active |
 | --- | --- |
 | Restricted DLL search | Rustik removes the current folder and `PATH` from default library searches. This reduces the risk of loading a malicious DLL from the launch folder. Windows has already loaded the initial dependencies at this point. |
 | Library sources | Windows blocks code loaded from remote locations and low-integrity files. It prefers system libraries in `System32`. |
 | Strict handle checks | A handle refers to an open resource, such as a file. Windows raises an exception when Rustik misuses an invalid handle. The setting stays on for the life of the process. |
 | Arbitrary Code Guard | Windows prevents the process from turning ordinary data into executable code. Rustik disables thread opt-outs and remote downgrades of this policy. |
 
-Use `/security` to inspect the results. Rustik records successful DLL search setup and reads back the other required policies. It also reports Control Flow Guard, Strict CFG, and either the user shadow stack on x64 or user pointer authentication on ARM64. These additional readings depend on the build, Windows, and hardware. An `unknown` result means Windows did not return a value.
+Run `/security` to check what took effect. Restricted DLL search shows `set at startup` or `setup failed` based on the startup call. For the other policies, Rustik asks Windows for the current settings. `off` means the reported setting does not meet the requested policy. `unknown` means Windows could not report it.
+
+The report also shows Control Flow Guard, Strict CFG, and either the user shadow stack on x64 or user pointer authentication on ARM64. These readings depend on the build, Windows, and hardware.
 
 ## What this protects
 

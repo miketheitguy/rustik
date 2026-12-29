@@ -6,7 +6,7 @@ Follow this guide to locate the owner of a behavior before changing it. A single
 
 ## Startup
 
-[The entry point](../src/main.rs) applies Windows process mitigations or drops Linux client capabilities, loads one startup profile, verifies an interactive terminal, and builds a current-thread Tokio runtime.
+[The entry point](../src/main.rs) requests Windows process mitigations or drops Linux client capabilities, loads one startup profile, verifies an interactive terminal, and builds a current-thread Tokio runtime.
 
 Inside that runtime, startup prepares certificates and starts the optional [ident service](identd.md). Linux then collects required resources and installs the [sandbox](security/linux.md). Only after preparation does the client start the session and terminal loop. Setup failures that would change the identity or weaken required protections stop startup.
 
