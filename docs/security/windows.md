@@ -2,13 +2,11 @@
 
 Suppose a hostile IRC message gives someone control of `rustik.exe`. The attacker can read live chats, change the server list, and send data over the network. **Windows still limits what that process can do to your PC.** The attacker needs separate access to open a private file, change a protected registry key, or modify another program.
 
-[Install the MSIX bundle](../../packaging/windows/README.md) · [What Windows keeps separate](#what-windows-keeps-separate) · [Package permissions](#why-the-package-asks-for-three-permissions) · [Process protections](#process-protections)
-
-![Windows uses the MSIX manifest to start Rustik at low integrity in an app silo. Even after a takeover, Windows can allow writes to app storage and deny access to private files. A key provider can require consent for signing.](windows-msix.drawio.png)
+[Install the MSIX bundle](../../packaging/windows/README.md) · [Compare access checks](#how-windows-checks-a-private-document) · [What Windows keeps separate](#what-windows-keeps-separate) · [Package permissions](#why-the-package-asks-for-three-permissions) · [Process protections](#process-protections)
 
 ## How Windows starts Rustik
 
-On Windows 11 24H2 (build 26100.2161 or later), run `rustik` in Windows Terminal through the installed alias. The [Rustik.Client manifest](../../packaging/windows/AppxManifest.xml) tells Windows how to start the process and which capabilities to grant. The isolation comes from the [settings Rustik declares](https://learn.microsoft.com/en-us/windows/win32/secauthz/app-isolation-packaging-with-vs) in that manifest.
+On Windows 11 24H2 (build 26100.2161 or later), run `rustik` in Windows Terminal through the installed alias. The [Rustik.Client manifest](../../packaging/windows/AppxManifest.xml) declares [how Windows isolates the process](https://learn.microsoft.com/en-us/windows/win32/secauthz/app-isolation-packaging-with-vs) and which capabilities it requests.
 
 - **AppContainer** (`TrustLevel="appContainer"`) gives Rustik a restricted process token. This is the Windows record of the process's identity and permissions. It includes the package identity and the three capabilities below. Windows runs Rustik at low integrity, which limits its ability to change other processes and system objects.
 - **App silo** (`RuntimeBehavior="appSilo"`, `EntryPoint="Isolated.App"`) selects [Win32 app isolation](https://learn.microsoft.com/en-us/windows/apps/get-started/intro-pack-dep-proc#win32-app-isolation). It builds on AppContainer. Windows can give the app a private view of some files and registry keys. A Windows broker can also perform a specific operation for the app, such as creating a new download without granting access to the whole folder.
@@ -17,9 +15,32 @@ The IRC client and optional ident listener share one process, memory, and permis
 
 Run `/security` to see **Windows · MSIX build** and the process policies. The label identifies the executable. Rustik relies on Windows to apply the manifest and does not verify the AppContainer or app silo flags at runtime.
 
+## How Windows checks a private document
+
+Imagine three processes running under your account. Each tries to open the same document directly for reading. Your account can read the file. Neither isolated app has permission, and no file picker or broker has granted access.
+
+![A standard medium-integrity process opens the document. Both low-integrity processes pass the integrity check for reading, but Windows denies access because neither AppContainer has a grant.](windows-msix.drawio.png)
+
+Windows makes two decisions in this example.
+
+1. **Does the integrity level allow the operation?** Windows checks [mandatory integrity policy](https://learn.microsoft.com/en-us/windows/win32/secauthz/mandatory-integrity-control) first. An ordinary, unelevated Win32 process normally runs at medium integrity. Both isolated processes run at low integrity. The default rule blocks writes to a higher level. It allows this read request to reach the next check.
+2. **Who has permission?** Windows checks the file's access control list against the process token. For the standard process, the grant to your account is enough. For an [AppContainer](https://learn.microsoft.com/en-us/windows/win32/secauthz/implementing-an-appcontainer), both your account and the app need access. Windows can match the app through its identity or a capability. Rustik's network and certificate capabilities grant no access to this file.
+
+**Both isolated processes get the same denial.** The app silo uses AppContainer access checks. The difference becomes clearer when Windows redirects a write.
+
+## Where a registry write goes
+
+Now assume each process tries to change the same per-user setting. You can edit the original key, which has medium integrity. The standard process can change it. The low-integrity processes cannot write directly to it under the default integrity rule.
+
+![A standard process updates the original key. Windows blocks a direct write from a low-integrity AppContainer. In the illustrated app silo, Windows redirects the write to a private location and the original remains unchanged.](windows-msix-writes.drawio.png)
+
+The right column illustrates [registry virtualization](https://blogs.windows.com/windowsdeveloper/2023/06/14/public-preview-improve-win32-app-security-via-app-isolation/). For an eligible location, Windows can redirect the write to storage the app can modify. **A successful save can leave the original key untouched.** The example assumes redirection only in the right column so you can see its effect. Other packaged apps can also use [virtualization](https://learn.microsoft.com/en-us/windows/win32/secauthz/appcontainer-for-legacy-applications-). If Windows provides no redirection, Rustik faces the same direct-write restriction as the middle column.
+
+For new profiles, Rustik explicitly opens its [private AppContainer registry](#profile-access) with `GetAppContainerRegistryLocation`. It does not depend on Windows redirecting an ordinary registry write.
+
 ## What Windows keeps separate
 
-When Rustik opens a protected file directly, Windows [checks access for both your account and the app](https://learn.microsoft.com/en-us/windows/win32/secauthz/implementing-an-appcontainer). If you can edit the file but the app can only read it, Rustik cannot save changes. If the app has no access, your permission alone is insufficient. A file owner can grant the app access to a specific file.
+The same process can update its own files and receive an access denial elsewhere. These examples assume ordinary permissions and no additional grants.
 
 ![Four requests from the same process. Windows allows a theme write in LocalState, denies a private file read without an app grant, denies a write to a protected machine key, and blocks code injection into a higher-integrity editor.](windows-msix-resources.drawio.png)
 
