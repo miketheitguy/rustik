@@ -6,15 +6,27 @@
 
 Sam can open `C:\Users\Sam\Documents\budget.xlsx`. A program running with Sam's normal permissions can open it too. Rustik runs under the same account, but Windows also checks the app's access. **None of Rustik's three capabilities grants access to Sam's spreadsheet.**
 
-![Example access matrix. Sam and a standard Win32 process can read Sam's private files. Rustik MSIX cannot. All three lack permission to modify protected Windows files. Rustik can connect to public and private networks, with loopback restricted.](windows-access-matrix.drawio.png)
+![Process Explorer can show AppContainer for Rustik MSIX while its token has Low integrity. Sam and a standard Win32 process can read Sam's private files. Rustik MSIX cannot.](windows-access-by-token.drawio.png)
 
 **User (Sam)** shows Sam's account permissions. **Standard Win32** shows a program running as Sam without elevation or isolation. **Rustik MSIX** shows the same account with [package permissions](#why-the-package-asks-for-three-permissions) and sandbox restrictions. TCP rows show permission to try a connection. Firewall rules and server availability still apply. The starred registry example assumes [redirection](#where-a-registry-write-goes).
+
+### Why Process Explorer shows AppContainer
+
+Process Explorer can show **AppContainer** in the Integrity column to distinguish sandboxed processes from other processes at Low integrity. **The sandbox adds restrictions at the same integrity level.** See chapter 3 of [Troubleshooting with the Windows Sysinternals Tools](https://www.microsoftpressstore.com/store/troubleshooting-with-the-windows-sysinternals-tools-9780133986532), under `Integrity Level`.
+
+Windows exposes [separate token fields](https://learn.microsoft.com/en-us/windows-hardware/drivers/ddi/ntifs/ne-ntifs-_token_information_class) for the [mandatory integrity label](https://learn.microsoft.com/en-us/windows/security/threat-protection/auditing/event-4688) and the sandbox flags. The table compares an ordinary unelevated process with the expected values when Windows starts Rustik through its installed MSIX alias.
+
+| Token field | Standard Win32 | Rustik MSIX |
+| --- | --- | --- |
+| `TokenIntegrityLevel` | Medium (`S-1-16-8192`) | Low (`S-1-16-4096`) |
+| `TokenIsAppContainer` | No | Yes |
+| `TokenIsAppSilo` | No | Yes |
 
 ## How Windows starts Rustik
 
 On Windows 11 24H2 (build 26100.2161 or later), run `rustik` through the installed alias in Windows Terminal. The [MSIX manifest](../../packaging/windows/AppxManifest.xml) selects [Win32 app isolation](https://learn.microsoft.com/en-us/windows/win32/secauthz/app-isolation-packaging-with-vs).
 
-- **Integrity level.** An ordinary, unelevated Windows process typically runs at medium integrity. Rustik runs at low integrity. The [default integrity rule](https://learn.microsoft.com/en-us/windows/win32/secauthz/mandatory-integrity-control) blocks direct writes to higher-integrity objects. Reads still face permission checks.
+- **Integrity level.** Windows normally starts [AppContainer processes at Low integrity](https://learn.microsoft.com/en-us/windows/win32/secauthz/implementing-an-appcontainer). The [default integrity rule](https://learn.microsoft.com/en-us/windows/win32/secauthz/mandatory-integrity-control) blocks direct writes to higher-integrity objects. Reads still face permission checks.
 - **AppContainer** (`TrustLevel="appContainer"`). Windows checks the [user and app identities](https://learn.microsoft.com/en-us/windows/win32/secauthz/implementing-an-appcontainer) in the process token. A direct file open needs permission for both. A file owner can grant the app access to a specific file.
 - **App silo** (`RuntimeBehavior="appSilo"`, `EntryPoint="Isolated.App"`). Rustik keeps the AppContainer restrictions. Windows can [redirect selected writes or broker specific operations](https://learn.microsoft.com/en-us/windows/apps/get-started/intro-pack-dep-proc#win32-app-isolation).
 
