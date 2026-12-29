@@ -11,7 +11,7 @@ Use the guide for the build you run. Each diagram opens in draw.io if you downlo
 | Build | What protects your computer | What you can change |
 | --- | --- | --- |
 | [Windows MSIX](windows.md) | Windows [restricts access to files, other apps, and system settings](windows.md#what-windows-keeps-separate). The client and ident share one process. | The package fixes [three permissions](windows.md#why-the-package-asks-for-three-permissions). You decide whether to use ident or certificate login. |
-| [Windows desktop](windows.md#process-protections) | Windows restricts how Rustik loads and runs code. The client retains your normal file access. | Install the MSIX build for app isolation. |
+| [Windows desktop](../../packaging/windows/README.md#process-hardening) | Windows restricts how Rustik loads and runs code. The client retains your normal file access. | Install the MSIX build for app isolation. |
 | [Linux](linux.md) | Landlock limits files and ports. Only the optional ident helper can listen for TCP connections. | Keep Strict mode and [add only the ports you need](../configuration.md#linux-sandbox-settings). |
 
 ## Check a running client
