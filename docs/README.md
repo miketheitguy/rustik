@@ -15,12 +15,12 @@
 
 ## Check your security settings
 
-Type `/security` to see which protections are active. Press **F2** to check the connection and account.
+Type `/security` to see the Windows build and process protections or the Linux sandbox settings. Press **F2** to check the connection and account.
 
 | I want to… | Guide |
 | --- | --- |
 | Compare the desktop and sandboxed builds | [Security model](security/README.md) |
-| See why the Windows package needs three permissions | [Windows MSIX diagram](security/windows.md) |
+| Check which files, networks, and Windows resources Rustik can use | [Windows MSIX permissions and limits](security/windows.md) |
 | See which files and ports each Linux process can use | [Linux Landlock diagram](security/linux.md) |
 | Add an IRC port or change the sandbox mode | [Linux sandbox settings](configuration.md#linux-sandbox-settings) |
 
