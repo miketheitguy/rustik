@@ -6,7 +6,7 @@
 
 Sam can open `C:\Users\Sam\Documents\budget.xlsx`. A program running with Sam's normal permissions can open it too. Rustik runs under the same account, but Windows also checks the app's access. **None of Rustik's three capabilities grants access to Sam's spreadsheet.**
 
-![Example access matrix. Sam and a standard Win32 process can read Sam's private files. Rustik MSIX cannot. All three lack permission to modify protected Windows files. Rustik can connect to public and private networks, with loopback restricted.](windows-msix.drawio.png)
+![Example access matrix. Sam and a standard Win32 process can read Sam's private files. Rustik MSIX cannot. All three lack permission to modify protected Windows files. Rustik can connect to public and private networks, with loopback restricted.](windows-access-matrix.drawio.png)
 
 **User (Sam)** shows Sam's account permissions. **Standard Win32** shows a program running as Sam without elevation or isolation. **Rustik MSIX** shows the same account with [package permissions](#why-the-package-asks-for-three-permissions) and sandbox restrictions. TCP rows show permission to try a connection. Firewall rules and server availability still apply. The starred registry example assumes [redirection](#where-a-registry-write-goes).
 
@@ -37,15 +37,14 @@ Use `/theme path` to find the installed themes folder. Replace `<PackageFamilyNa
 
 Suppose Sam can edit the medium-integrity key `HKCU\Software\Example`. For this example only, Windows [virtualizes the write](https://blogs.windows.com/windowsdeveloper/2023/06/14/public-preview-improve-win32-app-security-via-app-isolation/) for the app silo.
 
-```text
-HKCU\Software\Example     [Theme]
-                          Original     Private copy
-Standard Win32            Dusk         —
-AppContainer              Harbor       —      (write denied)
-Rustik MSIX               Harbor       Dusk
-```
+Each column starts with `Theme` set to `Harbor` and shows the result of saving `Dusk`.
 
-Each row starts with `Harbor` and tries to save `Dusk`. Only the standard process changes the original. Redirection depends on the location and [package configuration](https://learn.microsoft.com/en-us/windows/win32/secauthz/appcontainer-for-legacy-applications-). Rustik explicitly opens its private registry with `GetAppContainerRegistryLocation` for new profiles.
+| `HKCU\Software\Example\Theme` | User (Sam) | Standard Win32 | Rustik MSIX |
+| --- | --- | --- | --- |
+| Original value after saving | Dusk | Dusk | Harbor |
+| Private copy | — | — | Dusk |
+
+Only the MSIX example leaves the original unchanged. Redirection depends on the location and [package configuration](https://learn.microsoft.com/en-us/windows/win32/secauthz/appcontainer-for-legacy-applications-). Rustik explicitly opens its private registry with `GetAppContainerRegistryLocation` for new profiles.
 
 ## Profile access
 
