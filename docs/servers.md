@@ -21,7 +21,7 @@ A server session owns its connection, channels, and private conversations. Use `
 | `/connect`, `/reconnect` | Return to the saved startup destination or retry the last destination |
 | `/quit bye` | Close all sessions and exit |
 
-Connecting to another destination while online leaves the original session running. Reconnecting preserves drafts and history and requests configured and previously joined channels. Rejoin keyed channels manually if needed. Reusing an offline session for another host, port, or transport resets its buffers, aliases, and ignores.
+Connecting to another destination while online leaves the original session running. Reconnecting preserves drafts and history and requests configured and previously joined channels. An interrupted rejoin preserves the assigned safe-channel name. Rejoin keyed channels manually if needed. At the buffer limit Rustik warns in the server log and skips new conversations. Close an unused buffer to make room. Reusing an offline session for another host, port, or transport resets its buffers, aliases, and ignores.
 
 ## Choose a transport
 

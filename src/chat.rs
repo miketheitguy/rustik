@@ -35,6 +35,7 @@ pub struct Buffer {
     pub topic: String,
     pub creator: Option<String>,
     pub masks: crate::masks::Masks,
+    pub rejoin: bool,
     pub joined: bool,
     pub users: BTreeMap<String, String>,
     nick_order: OnceLock<Vec<String>>,
@@ -72,6 +73,7 @@ impl Buffer {
     }
 
     fn leave(&mut self) {
+        self.rejoin = false;
         self.joined = false;
         self.users.clear();
         self.nick_order.take();
@@ -90,6 +92,7 @@ impl Buffer {
             topic: String::new(),
             creator: None,
             masks: Default::default(),
+            rejoin: false,
             joined: false,
             users: BTreeMap::new(),
             nick_order: OnceLock::new(),
@@ -244,6 +247,18 @@ impl Chat {
             replies: Default::default(),
         }
     }
+    pub fn rejoin_targets(&self) -> Vec<String> {
+        self.buffers
+            .iter()
+            .filter(|b| {
+                b.rejoin
+                    && !b.name.contains([' ', ',', '\x07'])
+                    && crate::wire::validate(&format!("JOIN {}", b.name)).is_ok()
+            })
+            .map(|b| b.name.clone())
+            .collect()
+    }
+
     pub fn reset_connection(&mut self) {
         self.status.disconnected();
         self.ctcp = Default::default();
@@ -253,7 +268,9 @@ impl Chat {
         self.user_modes.clear();
         self.away = false;
         for b in &mut self.buffers {
+            let rejoin = b.rejoin;
             b.leave();
+            b.rejoin = rejoin;
         }
     }
 
@@ -383,7 +400,15 @@ impl Chat {
         } else {
             ""
         };
-        let i = self.open(name)?;
+        let Ok(i) = self.open(name) else {
+            self.log(
+                0,
+                "warning",
+                "Buffer limit reached · message omitted · use /close".into(),
+                None,
+            );
+            return Ok(None);
+        };
         let (sender, text) = if let Some(action) = action {
             (
                 "*".into(),
@@ -515,7 +540,15 @@ impl Chat {
                 let who = if m.command == "KICK" { second } else { nick };
                 let own = self.features.same(&self.nick, who);
                 for target in first.split(',') {
-                    let i = self.open(target)?;
+                    let Ok(i) = self.open(target) else {
+                        self.log(
+                            0,
+                            "warning",
+                            format!("Buffer limit reached · cannot track {target} · use /close"),
+                            None,
+                        );
+                        continue;
+                    };
                     if joining && own {
                         self.select(i);
                     }
@@ -523,6 +556,8 @@ impl Chat {
                     if joining {
                         b.change(&self.features, Change::Join(who.into()))?;
                         if own {
+                            b.rejoin =
+                                self.features.channel(target) || target.starts_with(['!', '+']);
                             b.joined = true;
                             b.join_names = true;
                             if target.starts_with('!')

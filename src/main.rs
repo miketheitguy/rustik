@@ -97,10 +97,8 @@ async fn start(mut options: config::Config, mut editor: config::Editor) -> Resul
     result
 }
 
-async fn send(stream: &mut (impl AsyncWrite + Unpin), lines: Vec<String>) -> Result<()> {
-    if lines.is_empty() {
-        return Ok(());
-    }
+const BATCH_LIMIT: usize = 1024 * 1024;
+fn encode(lines: Vec<String>) -> Result<zeroize::Zeroizing<String>> {
     let lines = zeroize::Zeroizing::new(lines);
     let mut size = 0usize;
     for line in lines.iter() {
@@ -109,12 +107,17 @@ async fn send(stream: &mut (impl AsyncWrite + Unpin), lines: Vec<String>) -> Res
             .checked_add(line.len() + 2)
             .context("IRC batch too large")?;
     }
-    ensure!(size <= 1024 * 1024, "IRC batch exceeds one MiB");
+    ensure!(size <= BATCH_LIMIT, "IRC batch exceeds one MiB");
     let mut data = zeroize::Zeroizing::new(String::with_capacity(size));
     for line in lines.iter() {
         data.push_str(line);
         data.push_str("\r\n");
     }
+    Ok(data)
+}
+
+async fn send(stream: &mut (impl AsyncWrite + Unpin), lines: Vec<String>) -> Result<()> {
+    let data = encode(lines)?;
     timeout(Duration::from_secs(10), async {
         stream.write_all(data.as_bytes()).await?;
         stream.flush().await
@@ -227,6 +230,7 @@ async fn dispatch(
                         session.command("/quit", editor).await;
                     }
                 }
+                session::finish_closes(sessions).await;
                 return Ok(true);
             }
         }

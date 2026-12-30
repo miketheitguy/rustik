@@ -9,7 +9,7 @@ use crate::{
     style,
     theme::Themes,
     tls,
-    wire::{Framer, Message, validate},
+    wire::{Framer, Message},
 };
 use anyhow::{Context, Result, bail, ensure};
 use std::{
@@ -26,15 +26,95 @@ use tokio::{
 trait IrcStream: AsyncRead + AsyncWrite + Unpin {}
 impl<T: AsyncRead + AsyncWrite + Unpin> IrcStream for T {}
 
+struct Batch {
+    data: zeroize::Zeroizing<String>,
+    offset: usize,
+    pong: bool,
+    deadline: Instant,
+}
+
+type Close = Pin<Box<dyn Future<Output = ()>>>;
+
+// Each close has its own two-second budget and all are polled together.
+pub async fn finish_closes(sessions: &mut [Session]) {
+    std::future::poll_fn(|cx| {
+        let mut pending = false;
+        for s in sessions.iter_mut() {
+            if let Some(job) = &mut s.closing {
+                if job.as_mut().poll(cx).is_ready() {
+                    s.closing = None;
+                } else {
+                    pending = true;
+                }
+            }
+        }
+        if pending {
+            std::task::Poll::Pending
+        } else {
+            std::task::Poll::Ready(())
+        }
+    })
+    .await
+}
+
 struct Connection {
     ident: Option<Registration>,
     ident_notice: String,
+    queue: std::collections::VecDeque<Batch>,
+    queued: usize,
     stream: Box<dyn IrcStream>,
     transport: String,
     framer: Framer,
     start: Instant,
     last_received: Instant,
     pinged: bool,
+}
+
+impl Connection {
+    fn enqueue(&mut self, lines: Vec<String>, pong: bool) -> Result<()> {
+        if lines.is_empty() {
+            return Ok(());
+        }
+        let data = crate::encode(lines)?;
+        ensure!(
+            self.queue.len() < 1024 && self.queued + data.len() <= crate::BATCH_LIMIT,
+            "IRC output queue full"
+        );
+        self.queued += data.len();
+        self.queue.push_back(Batch {
+            data,
+            offset: 0,
+            pong,
+            deadline: Instant::now() + Duration::from_secs(10),
+        });
+        Ok(())
+    }
+
+    // write() is cancellation safe. Commit progress before yielding and retain
+    // the absolute deadline when another session or the terminal wins select.
+    async fn flush_one(&mut self) -> Result<bool> {
+        let Some(batch) = self.queue.front_mut() else {
+            return Ok(false);
+        };
+        tokio::time::timeout_at(batch.deadline, async {
+            while batch.offset < batch.data.len() {
+                let n = self
+                    .stream
+                    .write(&batch.data.as_bytes()[batch.offset..])
+                    .await?;
+                ensure!(n > 0, "IRC stream stopped accepting writes");
+                batch.offset += n;
+            }
+            self.stream.flush().await?;
+            Ok::<_, anyhow::Error>(())
+        })
+        .await
+        .context("IRC write timed out")??;
+        self.queued -= batch.data.len();
+        let pong = batch.pong;
+        self.queue.pop_front();
+        Ok(pong)
+    }
 }
 
 type Handshake = Pin<Box<dyn Future<Output = Result<(Box<Connection>, Login)>>>>;
@@ -52,7 +132,7 @@ pub struct Session {
     profile: Rc<Config>,
     target: Rc<Config>,
     state: State,
-    rejoin: Vec<String>,
+    closing: Option<Close>,
     ident: Option<Client>,
 }
 
@@ -114,7 +194,7 @@ impl Session {
             target: profile.clone(),
             profile,
             state: State::Offline,
-            rejoin: vec![],
+            closing: None,
             ident,
         };
         for notice in notices {
@@ -355,6 +435,8 @@ impl Session {
             Ok((
                 Box::new(Connection {
                     ident,
+                    queue: Default::default(),
+                    queued: 0,
                     ident_notice,
                     stream,
                     transport,
@@ -369,20 +451,6 @@ impl Session {
     }
 
     fn offline(&mut self) {
-        if self.chat.login.ready {
-            self.rejoin = self
-                .chat
-                .buffers
-                .iter()
-                .filter(|b| {
-                    b.joined
-                        && (self.chat.features.channel(&b.name) || b.name.starts_with(['!', '+']))
-                        && !b.name.contains([' ', ',', '\x07'])
-                        && validate(&format!("JOIN {}", b.name)).is_ok()
-                })
-                .map(|b| b.name.clone())
-                .collect();
-        }
         self.chat.reset_connection();
         self.state = State::Offline;
     }
@@ -399,14 +467,21 @@ impl Session {
         self.chat.log(0, "error", message, None);
     }
 
-    async fn close(&mut self, quit: String) {
-        if let State::Online(c) = &mut self.state {
-            let _ = timeout(Duration::from_secs(2), async {
-                send(&mut c.stream, vec![quit]).await?;
-                c.stream.shutdown().await?;
-                Ok::<_, anyhow::Error>(())
-            })
-            .await;
+    fn close(&mut self, quit: String) {
+        if let State::Online(mut c) = std::mem::replace(&mut self.state, State::Offline) {
+            c.ident.take();
+            let deadline = Instant::now() + Duration::from_secs(2);
+            self.closing = Some(Box::pin(async move {
+                let _ = tokio::time::timeout_at(deadline, async {
+                    while !c.queue.is_empty() {
+                        c.flush_one().await?;
+                    }
+                    send(&mut c.stream, vec![quit]).await?;
+                    c.stream.shutdown().await?;
+                    Ok::<_, anyhow::Error>(())
+                })
+                .await;
+            }));
         }
         self.offline();
     }
@@ -477,17 +552,17 @@ impl Session {
                 Err(error) => self.chat.info(format!("{error:#}")),
             },
             Ok(Action::Quit(quit)) => {
-                self.close(quit).await;
+                self.close(quit);
                 return true;
             }
             Ok(Action::Disconnect(quit)) => {
-                self.close(quit).await;
+                self.close(quit);
                 self.chat.status.disconnect_reason = Some("Disconnected by request".into());
                 self.chat
                     .info("Disconnected · /connect or /reconnect to return");
             }
             Ok(Action::Reconnect) => {
-                self.close("QUIT :Reconnecting".into()).await;
+                self.close("QUIT :Reconnecting".into());
                 self.start();
             }
             Ok(Action::Connect(address)) => {
@@ -508,7 +583,6 @@ impl Session {
                     || target.tls != self.target.tls
                 {
                     self.chat = Chat::new(&target.nick, Login::default());
-                    self.rejoin.clear();
                 }
                 self.target = target;
                 self.start();
@@ -530,8 +604,8 @@ impl Session {
                             self.chat.track_query(&request, std::time::Instant::now());
                         }
                     }
-                    if let Err(error) = send(&mut c.stream, lines).await {
-                        self.failed(error);
+                    if let Err(error) = c.enqueue(lines, false) {
+                        self.chat.info(error.to_string());
                     }
                 } else {
                     self.chat.info("No active connection · use /connect");
@@ -542,9 +616,12 @@ impl Session {
         false
     }
 
-    // The pinned handshake survives select! cancellation. Writes after a read
-    // run outside select! so a keystroke cannot interrupt a partially sent line.
     pub async fn read(&mut self, buf: &mut [u8]) -> Result<usize> {
+        if let Some(close) = &mut self.closing {
+            close.await;
+            self.closing = None;
+            return Ok(0);
+        }
         match &mut self.state {
             State::Offline => pending().await,
             State::Connecting(handshake) => {
@@ -558,6 +635,13 @@ impl Session {
                 Ok(0)
             }
             State::Online(c) => {
+                // Apply backpressure only to the session whose writer is busy.
+                if !c.queue.is_empty() {
+                    if c.flush_one().await? {
+                        self.chat.status.pongs_sent = self.chat.status.pongs_sent.saturating_add(1);
+                    }
+                    return Ok(0);
+                }
                 let n = c.stream.read(buf).await.context("Reading IRC connection")?;
                 ensure!(
                     n > 0,
@@ -604,16 +688,11 @@ impl Session {
                 // when a limit will only be advertised after registration.
                 replies.extend(join_requests(
                     &self.target.join,
-                    &self.rejoin,
+                    &self.chat.rejoin_targets(),
                     &self.chat.features,
                 ));
             }
-            if m.command == "PING" && !replies.is_empty() {
-                send(&mut c.stream, replies).await.context("Sending PONG")?;
-                self.chat.status.pongs_sent = self.chat.status.pongs_sent.saturating_add(1);
-            } else {
-                send(&mut c.stream, replies).await?;
-            }
+            c.enqueue(replies, m.command == "PING")?;
         }
         Ok(())
     }
@@ -634,7 +713,7 @@ impl Session {
         );
         if self.chat.login.ready && !c.pinged && idle > Duration::from_secs(120) {
             let ping = format!("PING :rustik-{}", c.start.elapsed().as_secs());
-            send(&mut c.stream, vec![ping]).await?;
+            c.enqueue(vec![ping], false)?;
             c.pinged = true;
         }
         Ok(())
@@ -712,17 +791,18 @@ fn join_requests(
 mod tests {
     use super::*;
 
-    #[tokio::test]
-    async fn pongs_and_disconnect_details_survive_a_busy_channel() -> Result<()> {
+    fn online(capacity: usize) -> Result<(Session, tokio::io::DuplexStream)> {
         let mut s = Session::new(
             crate::config::test_profile(r#"{"Server":"localhost","Nick":"Tester"}"#),
             Err(anyhow::anyhow!("test")),
         )?;
-        let (client, mut server) = tokio::io::duplex(1024);
+        let (client, server) = tokio::io::duplex(capacity);
         let now = Instant::now();
         s.state = State::Online(Box::new(Connection {
             ident: None,
             ident_notice: String::new(),
+            queue: Default::default(),
+            queued: 0,
             stream: Box::new(client),
             transport: "TLS".into(),
             framer: Framer::default(),
@@ -730,6 +810,83 @@ mod tests {
             last_received: now,
             pinged: false,
         }));
+        Ok((s, server))
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn slow_writer_isolated_and_shutdown_has_one_deadline() -> Result<()> {
+        let (mut slow, mut peer) = online(1)?;
+        let (mut fast, mut reader) = online(64)?;
+        slow.receive(b"PING :slow\r\n").await?;
+        fast.receive(b"PING :fast\r\n").await?;
+        let mut sessions = [slow, fast];
+        let mut buf = [0; 12];
+        let (id, result) = crate::read_any(&mut sessions, 0, &mut buf).await;
+        assert_eq!((id, result?), (1, 0));
+        reader.read_exact(&mut buf).await?;
+        assert_eq!(&buf, b"PONG :fast\r\n");
+        assert_eq!(sessions[0].chat.status.pongs_sent, 0);
+        let mut data = [0; 12];
+        let (written, received) =
+            tokio::join!(sessions[0].read(&mut buf), peer.read_exact(&mut data));
+        written?;
+        received?;
+        assert_eq!(&data, b"PONG :slow\r\n");
+        assert_eq!(sessions[0].chat.status.pongs_sent, 1);
+        for session in &mut sessions {
+            session.close(format!("QUIT :{}", "x".repeat(100)));
+        }
+        let start = Instant::now();
+        finish_closes(&mut sessions).await;
+        assert_eq!(start.elapsed(), Duration::from_secs(2));
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn interrupted_rejoin_keeps_intent_until_part() -> Result<()> {
+        let (mut s, _peer) = online(1024)?;
+        s.receive(b":irc 001 Tester :hi\r\n:Tester JOIN !ABCDEroom\r\n:Tester JOIN #manual\r\n")
+            .await?;
+        for _ in 0..2 {
+            s.offline();
+            let (other, _peer) = online(1024)?;
+            s.state = other.state;
+            Rc::make_mut(&mut s.target).join = vec!["!!room".into()];
+            s.receive(b":irc 001 Tester :hi\r\n").await?;
+            let State::Online(c) = &s.state else { panic!() };
+            assert_eq!(
+                c.queue[0].data.as_str(),
+                "JOIN !ABCDEroom\r\nJOIN #manual\r\n"
+            );
+        }
+        s.receive(b":Tester JOIN #manual\r\n:Tester PART #manual\r\n")
+            .await?;
+        assert_eq!(s.chat.rejoin_targets(), ["!ABCDEroom"]);
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn buffer_capacity_preserves_keepalive_and_known_chats() -> Result<()> {
+        let (mut s, mut peer) = online(128)?;
+        for i in 0..255 {
+            s.chat.open(&format!("u{i}"))?;
+        }
+        s.receive(
+            b":new!a@b PRIVMSG Tester :unknown\r\n:u0!a@b PRIVMSG Tester :known\r\nPING :ok\r\n",
+        )
+        .await?;
+        assert_eq!(s.chat.buffers.len(), 256);
+        assert_eq!(s.chat.buffers[1].log.back().unwrap().body, "known");
+        s.read(&mut [0; 1]).await?;
+        let mut buf = [0; 10];
+        peer.read_exact(&mut buf).await?;
+        assert_eq!(&buf, b"PONG :ok\r\n");
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn pongs_and_disconnect_details_survive_a_busy_channel() -> Result<()> {
+        let (mut s, mut server) = online(1024)?;
         s.receive(
             b"PING :before registration\r\n:irc 001 Tester :welcome\r\n:Tester JOIN #lab\r\n",
         )
@@ -737,6 +894,10 @@ mod tests {
         s.chat.status.open = true;
         s.receive(b":irc PI").await?;
         s.receive(b"NG :after registration\r\nPING :\r\n").await?;
+        assert_eq!(s.chat.status.pongs_sent, 0);
+        for _ in 0..3 {
+            s.read(&mut [0; 1]).await?;
+        }
         let expected = b"PONG :before registration\r\nPONG :after registration\r\nPONG :\r\n";
         let mut received = [0; 128];
         timeout(
@@ -949,7 +1110,7 @@ mod tests {
         assert!(!s.chat.login.ready && s.chat.login.enabled.is_empty());
         assert!(s.chat.features.tokens.is_empty() && s.chat.current().users.is_empty());
         assert_eq!(s.chat.current().draft, "draft 🌐");
-        assert_eq!(s.rejoin, ["#manual"]);
+        assert_eq!(s.chat.rejoin_targets(), ["#manual"]);
         assert!(!s.command("/reconnect", &mut editor).await);
         assert_eq!(s.status(), "connecting");
         assert!(s.command("/quit", &mut editor).await);

@@ -1,6 +1,6 @@
 # Client architecture
 
-Follow this guide to locate the owner of a behavior before changing it. A single Rustik process manages up to 16 server sessions. Each session owns its network state and conversation buffers. The terminal shows one active session.
+Follow this guide to locate the owner of a behavior before changing it. A single Rustik process manages up to 16 server sessions. Each session owns its network state, conversation buffers and a bounded queue of validated outbound batches. The event loop retains partial write progress and polls other sessions while a socket is busy. Shutdown drains pending writes concurrently within a shared two-second allowance. The terminal shows one active session.
 
 [Documentation](README.md) · [Development](development.md) · [Security model](security/README.md)
 
