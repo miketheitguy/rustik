@@ -1,6 +1,7 @@
 #!/bin/sh
 set -eu
 [ "$1" = configure ] || exit 0
+[ -z "${DPKG_ROOT:-}" ] || exit 0
 
 # Hosts without AppArmor still run Rustik's built-in sandbox. Do not
 # enable the system service or touch policy outside the installed root.

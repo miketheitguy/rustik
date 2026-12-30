@@ -29,6 +29,23 @@ def verify(package):
             assert script.read_bytes() == (SOURCE / name).read_bytes()
             assert stat.S_IMODE(script.lstat().st_mode) == 0o755
             subprocess.run(["/bin/sh", "-n", script], check=True)
+        # A chrootless offline install must never operate on the host. Use
+        # stand-ins for all external commands, including cache removal.
+        commands = root / "stubs"
+        commands.mkdir()
+        for name in ("aa-enabled", "apparmor_parser", "rm"):
+            stub = commands / name
+            stub.write_text('#!/bin/sh\necho "$0" >> "$PATH/calls"\nexit 1\n')
+            stub.chmod(0o755)
+        for name, arg in (("postinst", "configure"), ("postrm", "purge")):
+            result = subprocess.run(["/bin/sh", control / name, arg], check=True,
+                                    env=dict(PATH=str(commands), DPKG_ROOT=str(root)),
+                                    capture_output=True)
+            assert not result.stderr
+        assert not (commands / "calls").exists()
+        subprocess.run(["/bin/sh", control / "postinst", "configure"],
+                       env=dict(PATH=str(commands)), check=True)
+        assert (commands / "calls").read_text().splitlines() == [str(commands / "aa-enabled")]
         for name in ("rustik", "rustik-ident"):
             assert stat.S_IMODE((root / "usr/bin" / name).lstat().st_mode) == 0o755
         parser = shutil.which("apparmor_parser")

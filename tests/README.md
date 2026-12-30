@@ -89,10 +89,10 @@ The harness launches rustik without arguments and supplies a temporary UTF-8 JSO
 
 ## Installed AppArmor profiles
 
-Use a **disposable Ubuntu guest** with AppArmor enabled, Strict mode prerequisites, passwordless sudo for the test user, Python 3.11+, OpenSSL, SoftHSM2 and OpenSC. The following test installs a package, changes AppArmor policy, creates synthetic homes, removes Rustik and purges its conffiles. Discard the guest afterward. Run on both amd64 and arm64.
+Use a **disposable Ubuntu guest** with AppArmor enabled, Strict mode prerequisites, passwordless sudo for the test user, Python 3.11+, OpenSSL, libfido2, SoftHSM2 and OpenSC. The following test installs a package, changes AppArmor policy, creates synthetic homes, removes Rustik and purges its conffiles. Discard the guest afterward. Run on both amd64 and arm64.
 
 ```sh
-RUSTIK_APPARMOR=1 bash packaging/linux/build-deb.sh
+bash packaging/linux/build-deb.sh
 bash tests/apparmor_install.sh --disposable-guest target/deb/rustik_*_$(dpkg --print-architecture).deb
 ```
 

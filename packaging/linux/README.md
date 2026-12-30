@@ -79,7 +79,15 @@ The package installs `/usr/bin/rustik` and `/usr/bin/rustik-ident`, both mode 07
 
 ### AppArmor
 
-Build a trial package with `RUSTIK_APPARMOR=1 bash packaging/linux/build-deb.sh`. On Ubuntu with AppArmor enabled and the 4.0 policy ABI installed, the package loads separate enforcing profiles for both binaries. Before installation, review the default paths and prepare local rules for custom profiles and key providers. Run the [installed package tests](../../tests/README.md#installed-apparmor-profiles) in a fresh guest.
+The default amd64 and arm64 packages include [AppArmor policy source](apparmor/) for Ubuntu 24.04 and 26.04. Before upgrading, review [custom paths and providers](../../docs/security/linux.md#allow-a-custom-file). A nonstandard profile or token location may require an administrator override.
+
+On a host with AppArmor enabled and the 4.0 policy ABI installed, the package compiles and loads `usr.bin.rustik-ident` first, then `usr.bin.rustik`. Both default to enforce mode. The client must transition to the worker's profile to start ident. Disabling the worker profile alone can prevent ident from starting. Normal IRC remains available. The installer respects `disable/` and `force-complain/` entries. It reports parser failures during configuration. Correct the rules and run `sudo dpkg --configure rustik` to retry.
+
+`dpkg` tracks both profiles and `abstractions/rustik-runtime` under `/etc/apparmor.d/` as configuration files. Upgrades reload policy. Removal preserves configuration. Purge removes the packaged files and their caches, leaving administrator overrides under `local/` intact. Neither operation unloads kernel policy from running sessions. After a purge the loaded rules can remain until reboot.
+
+The installer skips live loading when AppArmor is unavailable or disabled. It never enables the system service. For custom builds on distributions without the 4.0 policy ABI, use `RUSTIK_APPARMOR=0 bash packaging/linux/build-deb.sh` to omit the policy files and hooks. This build setting does not disable previously installed policy. Rustik's own runtime checks apply independently.
+
+Run the [installed package tests](../../tests/README.md#installed-apparmor-profiles) in a fresh guest. The build checks package contents and compiles the source offline when a suitable parser is installed.
 
 ### Certificate access
 

@@ -3,7 +3,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 root=$PWD
-apparmor=${RUSTIK_APPARMOR:-0}
+apparmor=${RUSTIK_APPARMOR:-1}
 case "$apparmor" in
     0|1) ;;
     *) echo 'RUSTIK_APPARMOR must be 0 or 1' >&2; exit 1 ;;

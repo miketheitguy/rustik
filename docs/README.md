@@ -22,6 +22,7 @@ Press **F2** to check the connection and account.
 | Compare the desktop and sandboxed builds | [Security model](security/README.md) |
 | Check which files, networks, and Windows resources Rustik can use | [Windows MSIX permissions and limits](security/windows.md) |
 | See which files, ports, and system calls each Linux process can use | [Linux Landlock and seccomp diagrams](security/linux.md) |
+| Check Ubuntu package confinement and custom path permissions | [AppArmor on Ubuntu](security/linux.md#apparmor-on-ubuntu) |
 | Add an IRC port or change the sandbox mode | [Linux sandbox settings](configuration.md#linux-sandbox-settings) |
 
 ## Manage identities

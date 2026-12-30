@@ -17,7 +17,7 @@ Follow the [repository instructions](../../AGENTS.md). Code paths and commands s
 
 ## GNU/Linux client and ident worker
 
-- Test packaged AppArmor policy with `RUSTIK_APPARMOR=1` on native Ubuntu amd64 and arm64 before enabling it by default. Keep the client and worker in separate profiles from exec. Use a mandatory `Px` transition and preserve administrator overrides. AppArmor adds to the controls below. Never derive privileged policy from a user profile or grant the client low-port capabilities.
+- Ship the AppArmor source profiles in `packaging/linux/apparmor` by default. Keep the client and worker in separate profiles from exec. Use a mandatory `Px` transition and preserve administrator overrides. AppArmor adds to the controls below. Never derive privileged policy from a user profile or grant the client low-port capabilities. Exercise the installed package in complain and enforce modes on both native Ubuntu architectures.
 
 - See [packaging/linux/README.md](../../packaging/linux/README.md). Use the same kernel feature baseline on both architectures. Strict mode defaults to Linux 6.12+ with Landlock ABI 6+, MDWE, mseal, procfs, synchronized seccomp filters and protected password storage. Probe runtime capabilities and use supported newer rights. A kernel version string alone is insufficient.
 - Drop client capabilities before reading the profile. Prepare trusted resources, pin the profile, load selected certificate material and start any ident worker before confinement. Apply policy before IRC connections. Explicit Compatibility mode can warn about missing features. Both modes require no_new_privs, disabled dumps and syscall filtering. Never ignore failure to apply a detected Landlock policy.

@@ -1,6 +1,7 @@
 #!/bin/sh
 set -eu
 [ "$1" = purge ] || exit 0
+[ -z "${DPKG_ROOT:-}" ] || exit 0
 
 # dpkg purges the conffiles. Never unload a running session's policy or
 # remove administrator-authored rules in local/. Only discard our cache.

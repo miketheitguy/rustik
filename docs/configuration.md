@@ -14,6 +14,8 @@ Rustik reads one complete profile. An invalid selected profile stops startup. Ru
 | Windows MSIX | AppContainer registry value `RustikProfile` → existing `HKCU\Software\rustik` → `LocalState\config.json` → first-run setup |
 | Linux | `RUSTIK_CONFIG` → `$XDG_CONFIG_HOME/rustik/config.json` or `~/.config/rustik/config.json` → first-run setup |
 
+If you use a custom Linux path, check the [Ubuntu AppArmor rules](security/linux.md#allow-a-custom-file) before upgrading or changing the profile location.
+
 On unpackaged builds, `RUSTIK_CONFIG` must name an existing file by absolute path. MSIX uses the package state directory under `%LOCALAPPDATA%\Packages\PACKAGE_FAMILY_NAME\LocalState`. Find the family name with `Get-AppxPackage Rustik.Client | Select-Object PackageFamilyName`.
 
 Windows setup defaults to the registry. The AppContainer stores the complete JSON document in one string value. The desktop registry uses individual named values. See [Windows profile access](security/windows.md#profile-access) for the difference.

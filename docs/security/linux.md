@@ -4,6 +4,49 @@ If a malicious IRC message gives someone control of Rustik, **they can read your
 
 [Landlock](#what-landlock-protects) · [Files](#file-access) · [Seccomp](#what-seccomp-blocks) · [Network](#network-access) · [Ident](#why-ident-runs-separately) · [Memory](#memory-and-system-calls) · [Sandbox modes](#strict-and-compatibility-modes)
 
+## AppArmor on Ubuntu
+
+On a host with AppArmor enabled, the packaged profiles protect the client and the ident worker as soon as Linux starts each executable. This covers the period when Rustik reads the profile and loads key providers, before it applies Landlock and seccomp. Both built-in protections keep their existing settings. Switching to Compatibility mode cannot override AppArmor.
+
+| Installed program | What the profile allows |
+| --- | --- |
+| `/usr/bin/rustik` | Terminal access, DNS and IRC sockets, default settings, themes, the server list and managed certificates. The only program it can start is the ident worker, under a separate profile. |
+| `/usr/bin/rustik-ident` | The inherited control stream, socket operations, selected kernel information and use of an existing low-port capability. It has no rule for the client profile, passwords, keys or terminal. |
+
+AppArmor applies by executable path. A binary in a build directory has different coverage. The package never enables AppArmor system-wide, grants a capability or opens a firewall port. Rustik still limits ports and verifies peers. For USB authentication, normal device permissions apply, and Rustik checks the vendor and FIDO report descriptor before opening a device. AppArmor's device path rule alone cannot distinguish YubiKeys from other HID devices.
+
+### Check enforcement
+
+Run these commands after installing the package and starting a fresh session.
+
+```sh
+sudo aa-status
+sudo journalctl -k -b --grep='apparmor="DENIED".*profile="rustik(-ident)?"'
+```
+
+Look for `rustik` and `rustik-ident` in the list of **enforced** profiles. The worker runs only when ident is enabled. A loaded profile in complain mode reports missing permissions without enforcing the usual implicit denials. If AppArmor is disabled, the built-in Rustik sandbox still applies.
+
+### Allow a custom file
+
+The client expects `~/.config/rustik/config.json` and `~/.rustik/` by default. Before upgrading, check any custom `RUSTIK_CONFIG`, `XDG_CONFIG_HOME`, password files, certificates, PIN files and PKCS#11 providers. A file can be readable by your account and still be blocked by AppArmor. You may need an administrator to add rules for its exact path.
+
+For example, to edit an existing custom profile and read a private CA file, add the following rules to `/etc/apparmor.d/local/usr.bin.rustik`. Replace the paths with the actual locations. The `owner` qualifier requires files owned by the user running Rustik. The `k` permission allows the editor to lock the profile.
+
+```text
+owner @{HOME}/.config/chat/work.json rwk,
+owner @{HOME}/.config/chat/network-ca.pem r,
+```
+
+Create the `local` directory if needed. Keep overrides under administrator control. For managed enrollment, review the certificate directory rules in the [client profile](../../packaging/linux/apparmor/usr.bin.rustik) and adapt them to the directory beside your profile. For a trusted token provider, grant `mr` only on the exact module and required libraries. A PIN file needs read access only. Never put PINs or passwords in policy files. Keep private paths out of public diagnostics.
+
+Reload the client policy and restart Rustik. The worker has its own optional override at `/etc/apparmor.d/local/usr.bin.rustik-ident`. Keep credentials out of that profile.
+
+```sh
+sudo apparmor_parser -r -T -W /etc/apparmor.d/usr.bin.rustik
+```
+
+See [package behavior](../../packaging/linux/README.md#apparmor) and [Ubuntu's AppArmor guide](https://ubuntu.com/server/docs/how-to/security/apparmor/) for installation and diagnostics.
+
 ## What Landlock protects
 
 Sam can read both `~/.rustik/servers.json` and `~/.ssh/id_ed25519`. Rustik runs as Sam and uses the same Linux operation to open either file. **Why does only the first read work?**

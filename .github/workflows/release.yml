@@ -40,14 +40,14 @@ jobs:
       - name: Install native build and packaging tools
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends build-essential binutils cmake dpkg-dev pkg-config python3
+          sudo apt-get install -y --no-install-recommends apparmor build-essential binutils cmake dpkg-dev pkg-config python3
           if ! command -v rustup >/dev/null; then
             sudo apt-get install -y --no-install-recommends rustup
           fi
           rustup toolchain install "$RUSTIK_NIGHTLY" --profile minimal --component rust-src
           test "$(dpkg --print-architecture)" = "${{ matrix.arch }}"
           bash packaging/linux/build-deb.sh --check
-      - name: Build both executables and verify ELF, CFI and package contents
+      - name: Build both executables and verify ELF, CFI, AppArmor and package contents
         run: bash packaging/linux/build-deb.sh
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
