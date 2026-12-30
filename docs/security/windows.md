@@ -16,9 +16,15 @@ Sam opens `C:\Users\Sam\Documents\budget.xlsx` in a spreadsheet program. If Rust
 
 ### How Windows checks access
 
-**AppContainer limits what Rustik can open.** Windows checks [both Sam's permissions and the app's permissions](https://learn.microsoft.com/en-us/windows/win32/secauthz/implementing-an-appcontainer) for a direct read. Sam has permission to read the spreadsheet. Rustik doesn't. Both can read `LocalState`, the folder where Windows stores Rustik's app data.
+Windows checks [both Sam's permissions and the app's permissions](https://learn.microsoft.com/en-us/windows/win32/secauthz/implementing-an-appcontainer). Each layer limits a different kind of damage.
 
-**The app silo can change where a write goes.** It builds on AppContainer. Windows can [redirect a write or perform an operation on the app's behalf](https://learn.microsoft.com/en-us/windows/apps/get-started/intro-pack-dep-proc#win32-app-isolation). For example, [a save can leave the original registry value untouched](#where-a-registry-write-goes).
+| Protection | What it guards against | Why it helps |
+| --- | --- | --- |
+| AppContainer | Rustik opening a private file just because you can. | You can work on a spreadsheet while keeping it and your SSH key out of the chat client's reach. |
+| [App silo](https://learn.microsoft.com/en-us/windows/apps/get-started/intro-pack-dep-proc#win32-app-isolation) | Changing a shared setting for every app. | When Windows [redirects a write](#where-a-registry-write-goes), other apps keep the original setting. |
+| [Low integrity](#processes-services-and-devices) | Rustik writing directly into a standard desktop app's memory. | A bug in chat can't use that route to change unsaved work in your editor. |
+| Limited device permissions | Rustik opening the camera or microphone through Windows. | Using chat doesn't give the app permission to record you. |
+| Standard account permissions | Installing a driver or creating a system service. | Taking over the client doesn't give someone administrator rights on your PC. |
 
 <details>
 <summary>Compare the Windows process tokens</summary>
@@ -39,11 +45,18 @@ Windows records the [integrity label](https://learn.microsoft.com/en-us/windows/
 
 ## Files and folders
 
-**What if Sam copies the spreadsheet into `LocalState`?** If the copy inherits the folder's permissions, Rustik can read it there. Keep unrelated secrets out of `LocalState`. Run `/theme path` to find your themes inside that folder.
+Windows gives Rustik a place to save its own data. The location of a file affects whether Rustik can open it.
 
-**Where should I start Rustik?** Use a folder that contains no secrets. [Windows console aliases can affect access to the launch folder](https://learn.microsoft.com/en-us/windows/uwp/launch-resume/console-uwp#uwp-console-app-behavior).
+| Protection | What it guards against | Why it helps |
+| --- | --- | --- |
+| App storage (`LocalState`) | Giving Rustik access to your whole home folder to save a theme. | The app can update its files while your unrelated documents stay private. |
+| [Private registry](#profile-access) | Giving Rustik broad access to your Windows settings to save its profile. | Rustik can save its settings together in one value without changing other apps' settings. |
+| [Profile checks](#profile-access) | Connecting with a different identity when the selected profile is damaged or unreadable. | Startup stops so you can fix the profile before signing in. |
+| [Windows Downloads broker](https://learn.microsoft.com/en-us/windows/uwp/files/file-access-permissions) | Browsing Downloads or overwriting an existing file when saving a new one. | Windows can reserve one new name without exposing the rest of the folder. |
 
-**Can Rustik browse Downloads?** By default, Windows blocks Rustik from listing the folder. DCC transfers are disabled. The [save code](../../packaging/windows/README.md#attachment-handling-for-future-dcc-receives) can ask a [Windows broker](https://learn.microsoft.com/en-us/windows/uwp/files/file-access-permissions) to reserve one new file. If `photo.jpg` already exists, the request fails. Rustik gets no permission to read the existing photo.
+**Keep secrets out of `LocalState`.** If Sam copies the spreadsheet there and it inherits the folder's permissions, Rustik can read the copy. Run `/theme path` to find your themes inside that folder. Start Rustik in a folder without secrets because [Windows console aliases can affect access to the launch folder](https://learn.microsoft.com/en-us/windows/uwp/launch-resume/console-uwp#uwp-console-app-behavior).
+
+**DCC transfers are disabled.** The [save code](../../packaging/windows/README.md#attachment-handling-for-future-dcc-receives) asks Windows to reserve one new file. If `photo.jpg` exists, the request fails.
 
 <details>
 <summary>Compare file and folder permissions</summary>
@@ -139,7 +152,16 @@ Two permissions let Rustik use public and private networks. The third lets you s
 
 *The arrows show who starts each connection. Only the solid line uses TLS.*
 
-Ident sends your chosen alias in cleartext, potentially before TLS verifies the server. Rustik [checks the peer and both IRC ports](ident.md#minimize-listener-exposure) and closes the listener when the last registration ends. Auto mode can request a [temporary router mapping or pinhole](ident.md#router-trust). Rustik never edits Windows Firewall rules.
+Ident sends your chosen alias in cleartext, potentially before TLS verifies the server. Windows sets the network boundary. Rustik adds checks during normal use.
+
+| Protection | What it guards against | Why it helps |
+| --- | --- | --- |
+| [Windows loopback restriction](https://learn.microsoft.com/en-us/windows/apps/develop/communication/interprocess-communication) | Rustik connecting directly to a local server on `127.0.0.1` by default. | Services that trust connections from your own PC are harder to reach from chat. |
+| [TLS server checks](transport.md) | A different server posing as your IRC server on a TLS connection. | Rustik checks the server's identity before sending login details. |
+| [Ident query checks](ident.md#minimize-listener-exposure) | Disclosing your alias to an unrelated computer. | Rustik answers only when the address and ports match a live registration. |
+| Temporary ident listener | Accepting new queries after registration. | The port closes after the last registration, even if you stay in chat for hours. |
+
+Auto mode can request a [temporary router mapping or pinhole](ident.md#router-trust). Rustik never edits Windows Firewall rules.
 
 To disable ident, run `/set IdentEnabled off` and restart. That stops Rustik from listening for ident. **Windows still permits the process to listen.** A compromised client could use other ports or contact hosts outside your server list, subject to firewall rules.
 
@@ -148,6 +170,14 @@ To disable ident, run `/set IdentEnabled off` and restart. That stops Rustik fro
 **Yes, if Windows and the key provider allow it.** Suppose you [assign a certificate](credentials.md#endpoint-selection) to `irc.example.org:6697` for [SASL EXTERNAL](../authentication.md). Rustik follows that assignment during login. Windows doesn't limit certificate access to that host or fingerprint.
 
 A compromised client could request signatures with other [shared user certificates](https://learn.microsoft.com/en-us/windows/apps/develop/security/certificates), including eligible smart cards. **A key can sign without leaving its provider.** The [key provider](credentials.md#windows-providers) controls consent and export.
+
+These checks protect your identity at different points during login.
+
+| Protection | What it guards against | Why it helps |
+| --- | --- | --- |
+| Certificate assignment | Offering your chosen identity to an unrelated IRC server during normal login. | You choose which server and port receive that identity. |
+| Provider consent, when required | Using a key without your approval. | You can decline an unexpected signing request. |
+| Non-exportable key | Copying the private key through the provider's export function. | It's harder to impersonate you later from another computer. |
 
 Run `/cert show 1` with the certificate's number to check its protection and export policy. A certificate created inside the package may be absent from the desktop certificate manager.
 
@@ -174,9 +204,18 @@ Windows [restricts loopback by default](https://learn.microsoft.com/en-us/window
 
 ## Process protections
 
-Before reading your profile, Rustik [requests four protections](../../src/windows_security.rs). They control which memory can run as code, where Windows searches for libraries, which libraries it can load, and how it handles invalid references.
+Before reading your profile, Rustik [requests four protections](../../src/windows_security.rs). The image load policy has three rules for loading code libraries (DLLs).
 
-**Startup continues if a request fails.** Rustik still tries the remaining protections. The examples below assume the relevant policies are active.
+**Startup continues if a request fails.** Rustik still tries the remaining protections. This table assumes Windows applied the relevant policy.
+
+| Protection | What it guards against | Why it helps |
+| --- | --- | --- |
+| [Arbitrary Code Guard](#can-someone-run-a-chat-message-as-code) | Turning received data into instructions the processor can run. | An attacker needs more than the ability to write new instructions into memory. |
+| [Restricted DLL search](#which-copy-of-a-dll-can-load) | Picking up a fake library from the folder where you started Rustik. | Starting Rustik in Downloads doesn't make that folder a source of code. |
+| Prefer `System32` | A copy in the app folder taking the place of a Windows library with the same name. | Windows looks in its system folder first when choosing between those copies. |
+| Block remote libraries | Loading code directly from a network share. | Someone who controls the share can't supply code to Rustik that way. |
+| Block low-integrity libraries | Loading a library that Windows marks as low integrity. | A restricted app can't supply code to Rustik through a DLL with that label. |
+| [Strict handle checks](#what-happens-if-rustik-closes-a-file-twice) | Ignoring an invalid reference, such as a second close of the same file. | Windows raises an error immediately so a file-handling bug is harder to miss. |
 
 ### Can someone run a chat message as code?
 
@@ -190,7 +229,7 @@ Existing code can still read messages and send data. Rustik asks Windows to prev
 
 ### Which copy of a DLL can load?
 
-A DLL is a library of code that a program can load. Suppose Sam starts Rustik in `Downloads`. Both that folder and `System32` contain `example.dll`. Which copy does Windows find when Rustik asks for the library by name?
+Suppose Sam starts Rustik in `Downloads`. Both that folder and `System32` contain `example.dll`. Which copy does Windows find when Rustik asks for the library by name?
 
 ![System32 is preferred. Rustik's restricted search skips the current folder. Windows blocks libraries on remote shares and those marked Low integrity.](windows-library-loading.drawio.png)
 

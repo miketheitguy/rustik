@@ -12,8 +12,13 @@ Sam can read both `~/.rustik/servers.json` and `~/.ssh/id_ed25519`. Rustik runs 
 
 *The two reads use the same system call. The file they target changes the result.*
 
-- **[Seccomp](https://docs.kernel.org/userspace-api/seccomp_filter.html) checks the operation.** A system call is a request to the Linux kernel. Rustik needs `openat` to open files. Its filter rejects `execve`, the request to run a program such as `/bin/sh`.
-- **[Landlock](https://docs.kernel.org/userspace-api/landlock.html) checks the resource.** For a new file open, Linux checks whether Rustik may use that file in the requested way. Rustik can read its server list. No rule lets it read Sam's SSH key.
+A system call is a request to the Linux kernel. [Seccomp](https://docs.kernel.org/userspace-api/seccomp_filter.html) checks the operation. [Landlock](https://docs.kernel.org/userspace-api/landlock.html) checks which resources Rustik can use.
+
+| Protection | What it guards against | Why it helps |
+| --- | --- | --- |
+| Landlock file reads | Opening unrelated files such as `~/.ssh/id_ed25519`. | Rustik can load your server list without getting the key you use to sign in to other computers. |
+| Landlock file changes | Replacing files outside the allowed folders, such as `~/.bashrc`. | Someone who takes over chat can't add a command there to run the next time you open a shell. |
+| Seccomp system call filter | Starting another program with `execve`. | Even if Rustik can read a file, it can't launch a shell to run it. |
 
 For operations covered by Landlock, Linux requires both your usual permissions and a matching sandbox rule. The examples assume **Strict** mode, default folders, and no extra files passed to Rustik at launch. The optional [ident helper](#why-ident-runs-separately) has its own rules.
 
@@ -25,7 +30,15 @@ For operations covered by Landlock, Linux requires both your usual permissions a
 
 *Keeping the profile open doesn't give Rustik permission to create a neighboring file.*
 
-Run `/config` to see [which profile Rustik loaded](../configuration.md#profile-lookup). A read-only profile works for startup. To save changes, the [settings editor](../../src/config/editor.rs) needs a writable regular file with one link. It checks for replacement and competing edits. An interrupted save can leave a partial file.
+Run `/config` to see [which profile Rustik loaded](../configuration.md#profile-lookup). The [settings editor](../../src/config/editor.rs) checks the file again before saving.
+
+| Protection | What it guards against | Why it helps |
+| --- | --- | --- |
+| Keeping the profile open | Granting write access to every file beside the profile. | You can save a nickname without letting Rustik create `notes.txt` in the same folder. |
+| File identity and link checks | Saving to a replacement file or one shared under several names. | Rustik stops the save if another file took the profile's place or someone added a link to it. |
+| Check for competing edits | Overwriting a change another editor made since startup. | Rustik asks you to restart so you can review the newer settings. |
+
+A read-only profile works for startup. Saving requires a writable regular file with one link. An interrupted save can leave a partial file.
 
 **Keep unrelated secrets out of `~/.rustik`.** Rustik needs to update its themes and server list. The file permissions cover that whole tree, including encrypted YubiKey files. A private key copied there could be readable even if Rustik couldn't open the original in `~/.ssh`.
 
@@ -54,10 +67,16 @@ The [client rules](../../src/linux.rs) also allow selected network settings such
 <details>
 <summary>Check access to certificates, signing keys, and USB devices</summary>
 
-- **Managed certificates.** For `/cert create`, Rustik may create directories and files and write in its private certificate folder beside the profile. The directory rule grants no general read, listing, removal, or truncation rights. Keep this folder separate from `~/.rustik`.
-- **Selected files.** Individual read rules cover checked managed keys for export, configured PEM certificates and keys, and a custom `CaFile`. Restart after replacing a file. The grant can stay with the old file even when the name stays the same.
-- **PKCS#11.** Rustik loads the provider before confinement. Use only [trusted modules](../../packaging/linux/README.md#certificate-access). If the provider must reopen its files, `RUSTIK_PKCS11_STORE` allows reading and listing a dedicated private directory.
-- **USB authenticators.** Connect your [YubiKey](../yubikey.md) before launch. Rustik opens eligible devices before confinement. It has no general permission to open new USB devices afterward. Restart after changing keys.
+Rustik prepares selected keys and devices before it applies the sandbox.
+
+| Protection | What it guards against | Why it helps |
+| --- | --- | --- |
+| Private certificate folder | Reading or deleting every existing key just to create a certificate. | `/cert create` can create folders and write files without general permission to read, list, delete, or truncate them. Keep this folder separate from `~/.rustik`. |
+| Individual file permissions | Giving Rustik access to a whole folder of keys or trusted certificates. | Rustik can read checked managed keys for export, selected PEM files for login, and a custom `CaFile`. |
+| Dedicated PKCS#11 store | Letting a token provider browse unrelated files when it reopens its data. | `RUSTIK_PKCS11_STORE` grants read and listing access to one private directory. |
+| USB devices selected at startup | Opening arbitrary USB devices after sandbox setup. | You can sign in with a connected [YubiKey](../yubikey.md) without granting general device access. |
+
+Use only [trusted modules](../../packaging/linux/README.md#certificate-access). Rustik loads the provider before confinement. Restart after changing USB keys or replacing a file. A file permission can stay with the old file even when the name stays the same.
 
 </details>
 
@@ -69,7 +88,14 @@ The [client rules](../../src/linux.rs) also allow selected network settings such
 
 *Rustik can ask how many rows fit. Its filter blocks the request to set that number.*
 
-The [seccomp filter](../../src/linux/filter.rs) checks the call number and selected arguments, even for a terminal Rustik already had open. It can see the memory address of a filename, but it can't read the name stored there. That's why Rustik also needs Landlock.
+The [seccomp filter](../../src/linux/filter.rs) checks the call number and selected arguments. It can see the memory address of a filename, but it can't read the name stored there. That's why Rustik also needs Landlock.
+
+| Protection | What it guards against | Why it helps |
+| --- | --- | --- |
+| Terminal command limits | Changing the window size through `ioctl`. | Even on an open terminal, permission to read the size doesn't let Rustik set it. |
+| Process tracing block | Attaching to another program with `ptrace`. | A compromised client can't use debugger access to read or change another app's memory. |
+| Thread creation limits | Using `clone` to start a separate process with different isolation settings. | Rustik can start background work while keeping it inside the sandbox. |
+| Filters on every thread | A background task running without the main thread's restrictions. | The same rules apply while Rustik looks up a server or signs you in. |
 
 <details>
 <summary>Compare system calls in the client and helper</summary>
@@ -87,7 +113,7 @@ Both processes apply their filters to all threads. When a call or its arguments 
 | Start another program or trace a process | No | No |
 | Request executable memory with `mmap` or `mprotect` | No | No |
 
-The client can read and write `/dev/tty`. Landlock also checks device controls on newly opened devices from ABI 5. The client allows `wait4` only for its known helper and limits each `mlock` request to 16 KiB.
+The client can read and write `/dev/tty`. Landlock also checks device controls on newly opened devices from [ABI 5](#strict-and-compatibility-modes). The client allows `wait4` only for its known helper and limits each `mlock` request to 16 KiB.
 
 </details>
 
@@ -99,9 +125,17 @@ The client can read and write `/dev/tty`. Landlock also checks device controls o
 
 *Linux lets Rustik try either host on port 6697. The server can still refuse the connection.*
 
-A compromised client could send data to another host on an allowed port. When you connect over [TLS](transport.md), Rustik also checks the server's identity. A port grant alone says nothing about who operates a server.
+These rules limit where the client can send data. The [Landlock feature level](#strict-and-compatibility-modes), called the ABI, determines which rules Linux can enforce.
 
-**Need another IRC port?** [Add it to `LinuxSandbox.ExtraPorts`](../configuration.md#linux-sandbox-settings) and restart. You can keep Strict mode. Editing the server directory while Rustik runs can't expand the active port list.
+| Protection | What it guards against | Why it helps |
+| --- | --- | --- |
+| Fixed TCP port list | Connecting to services on unlisted ports. | Editing the server list can't give a running client access to a new port. |
+| UDP port rules (ABI 10+) | Sending packets to arbitrary UDP ports. | Rustik can look up server names on port 53 while other UDP destinations stay blocked. |
+| [TLS server checks](transport.md) | An impostor answering on an allowed port during a TLS connection. | Rustik checks the server's identity before sending login details. |
+
+A compromised client can still send data to another host on an allowed port. Before ABI 10, Landlock leaves UDP ports unrestricted.
+
+**Need another IRC port?** [Add it to `LinuxSandbox.ExtraPorts`](../configuration.md#linux-sandbox-settings) and restart. You can keep Strict mode.
 
 <details>
 <summary>See how Rustik builds the port list and looks up names</summary>
@@ -120,7 +154,15 @@ A compromised client could send data to another host on an allowed port. When yo
 
 *The IRC client starts the chat connection. Only the helper accepts the ident connection.*
 
-The client sends connection details and your chosen alias over a [private stream](../../src/ident/protocol.rs). The helper can't open your profile or signing keys. Its listener closes when the last registration ends. The ident reply carries your alias in cleartext, outside IRC's TLS connection.
+The client sends connection details and your chosen alias over a [private stream](../../src/ident/protocol.rs). The ident reply carries the alias in cleartext, outside IRC's TLS connection.
+
+| Protection | What it guards against | Why it helps |
+| --- | --- | --- |
+| Separate ident helper | A bug in the listener exposing your profile or signing keys. | The helper gets the details it needs and can't open those files. |
+| No listening calls in the client | Turning the chat client into a TCP server. | Enabling ident leaves the client's own restrictions in place. |
+| One listening port for the helper | Opening additional TCP services on other ports. | Only the configured ident port is available to the helper. |
+| [Registration checks](ident.md#minimize-listener-exposure) | Disclosing your alias to an unrelated computer. | The helper checks the peer and ports and closes the listener after the last registration. |
+| [Router checks](ident.md#router-trust) in Auto mode | Sending setup requests to an unrelated device on an allowed port. | The helper checks the gateway address before asking for a temporary mapping. |
 
 **Never run Rustik as root or give the client `CAP_NET_BIND_SERVICE`.** If Linux requires that privilege for TCP 113, only the [installed helper](../../packaging/linux/README.md#ident) may retain it. If the helper can't start, Rustik reports the problem and you can still use IRC.
 
@@ -150,9 +192,18 @@ Auto reads `/proc/net/route`, `/proc/net/ipv6_route`, and `/proc/net/if_inet6` w
 
 *Linux checks the requested memory permissions. It doesn't scan the text for malicious content.*
 
-Strict mode adds two independent [memory protections](../../src/linux/kernel.rs). [Memory-deny-write-execute (MDWE)](https://man7.org/linux/man-pages/man2/PR_SET_MDWE.2const.html) prevents data pages from gaining execute permission. [Memory sealing](https://docs.kernel.org/userspace-api/mseal.html) protects selected read-only and executable regions of Rustik itself against changes.
+In Strict mode, Linux applies several [memory protections](../../src/linux/kernel.rs) even if Rustik has a bug.
 
-**What about passwords?** Rustik disables process dumps and wipes retained passwords on normal cleanup. It prefers [secret memory](../../src/linux/secret.rs) (`memfd_secret`) and falls back to locked pages excluded from dumps. This protects retained passwords. Temporary copies, environment variables, and private keys can have different protections.
+| Protection | What it guards against | Why it helps |
+| --- | --- | --- |
+| Seccomp memory rules | Requests to allocate executable memory or add execute permission. | A message can sit in memory for display without becoming runnable code. |
+| [Memory-deny-write-execute (MDWE)](https://man7.org/linux/man-pages/man2/PR_SET_MDWE.2const.html) | Making a data page executable or creating a page that allows both writing and execution. | Even if the filter misses a request, Linux still checks the memory permissions. |
+| [Memory sealing](https://docs.kernel.org/userspace-api/mseal.html) (`mseal`) | Removing or changing the permissions of protected parts of the running program. | It's harder to replace Rustik's own code in memory. |
+| Disabled crash dumps | Saving a copy of the process's memory after a crash. | Chats and credentials are less likely to end up in a crash file. |
+| [Protected password storage](../../src/linux/secret.rs) | Linux writing a retained password to disk when it needs more memory. | Secret memory or [locked pages](https://man7.org/linux/man-pages/man2/mlock.2.html) keep that copy in RAM. |
+| Password cleanup | Leaving a password in memory after Rustik releases it. | Rustik wipes its retained copy during normal cleanup. |
+
+Rustik prefers `memfd_secret` and falls back to locked pages excluded from dumps. Temporary copies, environment variables, and private keys can have different protections.
 
 ## Strict and Compatibility modes
 
@@ -169,22 +220,34 @@ Run `./rustik` as your regular user. Look for the sandbox mode and Landlock feat
 | Protected storage for a configured password | Stops | Warns and can use unlocked memory |
 | A working seccomp filter across all threads | Stops | Stops |
 
-Both modes require the client to [drop capabilities](../../src/linux/capabilities.rs), set `no_new_privs` to prevent privilege gains on program execution, and disable dumps. **If Rustik detects Landlock but can't apply its rules, startup stops in either mode.** The ident helper always requires ABI 6 or later, MDWE, and executable seals.
+Both modes require the client to give up special privileges, disable crash dumps, and filter system calls across all threads.
+
+| Protection | What it guards against | Why it helps |
+| --- | --- | --- |
+| [Dropping capabilities](../../src/linux/capabilities.rs) | Keeping special Linux permissions inherited at launch. | The client can chat without keeping the special permission some systems require to listen on port 113. |
+| [No new privileges](https://docs.kernel.org/userspace-api/no_new_privs.html) (`no_new_privs`) | Gaining extra permissions by running a privileged program. | Linux blocks that way of gaining privileges even before seccomp blocks program launches. |
+| Landlock setup checks | Continuing after Linux detects Landlock but fails to apply Rustik's rules. | Startup stops in either mode so you don't connect with a partially installed policy. |
+
+The ident helper always requires ABI 6 or later, MDWE, and executable seals.
 
 <details>
 <summary>Check which protections your Landlock ABI supports</summary>
 
 The [shared policy](../../src/linux/landlock_policy.rs) uses the rights Rustik understands. Each row adds to the earlier ones. A newer kernel can support rights Rustik hasn't requested.
 
-| ABI | What changes for Rustik |
-| --- | --- |
-| 1–3 | Restrict file opens, execution, listing, creation, and removal. Cross-directory moves and links stay blocked. ABI 3 adds truncation checks on new opens. |
-| 4–5 | Restrict TCP bind and destination ports, then device commands on newly opened devices. |
-| 6 | Block signals to unrelated processes, such as a request to stop Sam's editor. Restrict connections to abstract Unix sockets outside the sandbox. |
-| 8 | Apply Landlock across existing threads. On earlier ABIs, Rustik checks `/proc/self/task` and stops if a provider has already started another thread. |
-| 9 | Restrict connections to Unix sockets named by filesystem paths. |
-| 10 | Restrict UDP source and destination ports. |
-| 12 | Add a separate layer that restricts capability use and entry into new namespaces. Only the helper can retain a necessary low-port binding privilege. |
+| Landlock protection | What it guards against | Why it helps |
+| --- | --- | --- |
+| File rules (ABI 1–3) | Unapproved reads, writes, program launches, folder listings, file creation, and deletion. | Rustik can't move files between folders or link them across folders. ABI 3 also blocks emptying a file when opening it. |
+| TCP ports (ABI 4) | Connecting or listening on unapproved ports. | Rustik can reach IRC servers while unrelated services on other ports stay out of reach. |
+| Device controls (ABI 5) | Sending commands to newly opened devices without permission. | Reading random bytes from a device doesn't grant control over it. |
+| Signals (ABI 6) | Sending commands to stop unrelated programs. | Your editor can keep running even if someone takes over Rustik. |
+| Local sockets (ABI 6) | Contacting other apps through private connections named outside the filesystem. | Rustik can't use those connections to control an unrelated app. |
+| All threads (ABI 8) | Leaving a background thread outside the sandbox. | A thread started by a key provider gets the same restrictions. Earlier versions require a single thread when the rules take effect. |
+| Socket paths (ABI 9) | Connecting to other programs through files such as local control sockets. | Rustik can use approved name lookup services without access to every local service. |
+| UDP ports (ABI 10) | Sending packets to unapproved ports or choosing a fixed source port. | The client can look up names. Only the helper in Auto mode gets extra ports for router setup. |
+| Capabilities and namespaces (ABI 12) | Using special permissions or switching to a different view of system resources. | Linux checks these powers again. Only the helper can retain permission to bind a privileged port when needed. |
+
+Before ABI 8, Rustik checks `/proc/self/task` and stops if a provider has already started another thread.
 
 Rustik uses `procfs` to identify memory regions to seal. Watch for startup warnings about unavailable checks. For example, a warning about UDP port filtering doesn't mean the TCP rules failed.
 
