@@ -1,0 +1,61 @@
+abi <abi/4.0>,
+include <tunables/global>
+
+profile rustik /usr/bin/rustik {
+  include <abstractions/rustik-runtime>
+  /usr/bin/rustik mr,
+  /usr/bin/rustik-ident Px -> rustik-ident,
+  signal (receive) peer=rustik-ident,
+  signal (send) peer=rustik-ident,
+
+  # PTY, local console and the inherited ident socket pair.
+  /dev/tty rw,
+  owner /dev/pts/[0-9]* rw,
+  owner /dev/tty[0-9]* rw,
+  unix (create, getattr, getopt, setopt, shutdown) type=stream,
+  unix (send, receive) type=stream peer=(label=rustik),
+  unix (send, receive) type=stream peer=(label=rustik-ident),
+
+  # DNS, IRC and time. Landlock freezes allowed ports at startup.
+  network inet stream,
+  network inet6 stream,
+  network inet dgram,
+  network inet6 dgram,
+  network netlink raw,
+  /etc/{hosts,host.conf,resolv.conf,nsswitch.conf,gai.conf,services,localtime} r,
+  /run/{NetworkManager,resolvconf,systemd/resolve}/{stub-,}resolv.conf r,
+  /run/{nscd/socket,systemd/resolve/io.systemd.Resolve} rw,
+  /usr/share/zoneinfo/** r,
+  /{usr/,}lib/@{multiarch}/libnss_*.so.* mr,
+
+  # Startup, pinned editor, advisory locks and atomic server updates.
+  owner @{HOME}/.config/ w,
+  owner @{HOME}/.config/rustik/ rw,
+  owner @{HOME}/.config/rustik/config.json rwk,
+  owner @{HOME}/.rustik/ rw,
+  owner @{HOME}/.rustik/servers.json rw,
+  owner @{HOME}/.rustik/servers.json.lock wk,
+  owner @{HOME}/.rustik/servers.[0-9]*.tmp rw,
+  owner @{HOME}/.rustik/themes/ rw,
+  owner @{HOME}/.rustik/themes/*.json rw,
+  owner @{HOME}/.rustik/yubikey-[0-9]*.json rw,
+
+  # Certificates and transactional recovery under the default profile.
+  owner @{HOME}/.config/rustik/certificates/ rw,
+  owner @{HOME}/.config/rustik/certificates/.enroll.lock wk,
+  owner @{HOME}/.config/rustik/certificates/*/ rw,
+  owner @{HOME}/.config/rustik/certificates/*/{certificate.pem,private-key.pem,.rustik-pending,.rustik-complete} rw,
+  owner @{HOME}/.config/rustik/*.{pem,crt,key} r,
+  /etc/ssl/certs/{*.crt,*.pem} r,
+
+  # libfido2 is loaded before Landlock. The client checks USB vendor and
+  # FIDO usage before opening a hidraw node. DAC/udev still control access.
+  /sys/class/hidraw/ r,
+  /sys/devices/**/0003:00001050:*/{uevent,report_descriptor} r,
+  /dev/hidraw[0-9]* rw,
+  /{usr/,}lib/@{multiarch}/lib{fido2,cbor,crypto,udev,z}.so.* mr,
+  /etc/ssl/openssl.cnf r,
+
+  # Exact custom configuration, CA, password, token module and PIN paths.
+  include if exists <local/usr.bin.rustik>
+}

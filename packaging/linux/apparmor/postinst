@@ -1,0 +1,22 @@
+#!/bin/sh
+set -eu
+[ "$1" = configure ] || exit 0
+
+# Hosts without AppArmor still run Rustik's built-in sandbox. Do not
+# enable the system service or touch policy outside the installed root.
+if ! command -v apparmor_parser >/dev/null || ! aa-enabled --quiet 2>/dev/null; then
+    exit 0
+fi
+cd /etc/apparmor.d
+if [ ! -r abi/4.0 ]; then
+    echo "rustik: AppArmor ABI 4.0 unavailable, skipped policy reload" >&2
+    exit 0
+fi
+
+# Reload the worker before the client's required Px transition. Respect
+# admin-disabled or removed conffiles and the parser's force-complain links.
+for name in usr.bin.rustik-ident usr.bin.rustik; do
+    if [ -f "$name" ] && [ ! -e "disable/$name" ] && [ ! -L "disable/$name" ]; then
+        apparmor_parser -r -T -W "/etc/apparmor.d/$name"
+    fi
+done

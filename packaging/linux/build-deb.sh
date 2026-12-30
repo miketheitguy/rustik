@@ -3,6 +3,11 @@
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 root=$PWD
+apparmor=${RUSTIK_APPARMOR:-0}
+case "$apparmor" in
+    0|1) ;;
+    *) echo 'RUSTIK_APPARMOR must be 0 or 1' >&2; exit 1 ;;
+esac
 all=false
 check=false
 for arg in "$@"; do
@@ -101,6 +106,16 @@ for name in rustik rustik-ident; do
     fi
     install -m 0755 "$release/$name" "$stage/usr/bin/$name"
 done
+if [[ $apparmor == 1 ]]; then
+    policy=packaging/linux/apparmor
+    for path in abstractions/rustik-runtime usr.bin.rustik usr.bin.rustik-ident; do
+        install -Dm644 "$policy/${path##*/}" "$stage/etc/apparmor.d/$path"
+        echo "/etc/apparmor.d/$path" >> "$stage/DEBIAN/conffiles"
+    done
+    for script in postinst postrm; do
+        install -m 0755 "$policy/$script" "$stage/DEBIAN/$script"
+    done
+fi
 # Compute runtime dependencies from the ELF pair and the target libraries.
 cat > "$work/debian/control" <<'EOF'
 Source: rustik
@@ -149,6 +164,9 @@ dpkg-deb --extract "$work/$file" "$work/verify"
 for name in rustik rustik-ident; do
     cmp "$release/$name" "$work/verify/usr/bin/$name"
 done
+if [[ $apparmor == 1 ]]; then
+    python3 tests/apparmor_package.py "$work/$file"
+fi
 out="$root/target/deb"
 mkdir -p "$out"
 install -m 0644 "$work/$file" "$out/$file"

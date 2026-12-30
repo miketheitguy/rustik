@@ -12,10 +12,12 @@ import termios
 from terminal import expect_screen, type_line
 
 
-def run(binary, home, port):
-    config = home / "config/rustik/config.json"
-    env = dict(HOME=str(home), XDG_CONFIG_HOME=str(home / "config"),
-               TERM="xterm-256color", LANG="C.UTF-8", PATH=os.defpath)
+def run(binary, home, port, *, default_path=False):
+    base = home / (".config" if default_path else "config")
+    config = base / "rustik/config.json"
+    env = dict(HOME=str(home), TERM="xterm-256color", LANG="C.UTF-8", PATH=os.defpath)
+    if not default_path:
+        env["XDG_CONFIG_HOME"] = str(base)
     master, slave = pty.openpty()
     try:
         termios.tcsetwinsize(slave, (24, 100))

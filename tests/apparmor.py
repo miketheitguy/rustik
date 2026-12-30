@@ -1,0 +1,107 @@
+"""Run as a regular user with a fresh, disposable /home directory."""
+import ctypes
+import json
+import os
+from pathlib import Path
+import pty
+import socket
+import subprocess
+import sys
+import termios
+
+import linux_setup
+from terminal import expect_screen, type_line
+
+
+CLIENT = "/usr/bin/rustik"
+
+
+def check_label(pid, name, mode):
+    label = Path(f"/proc/{pid}/attr/current").read_text().strip()
+    assert label == f"{name} ({mode})", (pid, label)
+
+
+def check_pair(home, config, mode):
+    # Observe exec attachment and the real Px transition, not just loaded names.
+    profile = json.loads(config.read_text())
+    profile.update(IdentEnabled=True, IdentUser="fixture", IdentLocalPort=9113)
+    config.write_text(json.dumps(profile))
+    master, slave = pty.openpty()
+    try:
+        termios.tcsetwinsize(slave, (24, 100))
+        with subprocess.Popen([CLIENT], stdin=slave, stdout=slave, stderr=slave,
+                              env=dict(HOME=str(home), TERM="xterm-256color", LANG="C.UTF-8")) as proc:
+            try:
+                expect_screen(master, b"offline")
+                check_label(proc.pid, "rustik", mode)
+                children = Path(f"/proc/{proc.pid}/task/{proc.pid}/children")
+                worker, = children.read_text().split()
+                check_label(int(worker), "rustik-ident", mode)
+                type_line(master, "/quit")
+                assert proc.wait(timeout=10) == 0
+            finally:
+                if proc.poll() is None:
+                    proc.kill()
+    finally:
+        os.close(master)
+        os.close(slave)
+    print(f"PASS installed client and ident worker labels ({mode})", flush=True)
+
+
+def denied(operation, *args):
+    try:
+        operation(*args)
+    except PermissionError:
+        return
+    raise AssertionError(f"Unexpected AppArmor permission for {args}")
+
+
+def probe(name, config, unrelated, mode):
+    # Use a short-lived child without Landlock or seccomp to attribute each
+    # denial to AppArmor. No access to actual user secrets is attempted.
+    lib = ctypes.CDLL("libapparmor.so.1", use_errno=True)
+    lib.aa_change_profile.argtypes = [ctypes.c_char_p]
+    if lib.aa_change_profile(name.encode()) != 0:
+        raise OSError(ctypes.get_errno(), "aa_change_profile")
+    assert Path("/usr/bin/" + name).read_bytes()[:4] == b"\x7fELF"
+    if mode == "complain":
+        assert unrelated.read_bytes() == b"fixture"
+        return
+    if name == "rustik":
+        assert config.read_bytes()
+    else:
+        denied(os.open, config, os.O_RDONLY)
+    denied(os.open, unrelated, os.O_RDONLY)
+    denied(os.open, unrelated, os.O_WRONLY)
+    denied(os.execv, "/bin/sh", ["sh", "-c", "exit 99"])
+
+
+def run(home, mode):
+    assert os.getuid() != 0 and mode in ("complain", "enforce")
+    assert home.parent == Path("/home") and home.name.startswith("rustik-test.")
+    assert not any(home.iterdir()), "Expected a dedicated empty guest home"
+    config = home / ".config/rustik/config.json"
+    with socket.socket() as unused:
+        unused.bind(("127.0.0.1", 0))
+        linux_setup.run(CLIENT, home, unused.getsockname()[1], default_path=True)
+        check_pair(home, config, mode)
+    unrelated = home / "unrelated"
+    unrelated.write_bytes(b"fixture")
+    for name in ("rustik", "rustik-ident"):
+        child = os.fork()
+        if child == 0:
+            try:
+                probe(name, config, unrelated, mode)
+            except Exception:
+                import traceback
+                traceback.print_exc()
+                os._exit(1)
+            os._exit(0)
+        assert os.waitpid(child, 0)[1] == 0, name
+    print(f"PASS isolated AppArmor file and execution probes ({mode})")
+
+
+if __name__ == "__main__":
+    if not __debug__:
+        raise RuntimeError("Run with assertions enabled")
+    run(Path(sys.argv[1]), sys.argv[2])

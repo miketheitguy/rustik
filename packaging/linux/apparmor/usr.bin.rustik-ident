@@ -1,0 +1,23 @@
+abi <abi/4.0>,
+include <tunables/global>
+
+profile rustik-ident /usr/bin/rustik-ident {
+  include <abstractions/rustik-runtime>
+  /usr/bin/rustik-ident mr,
+  signal peer=rustik,
+  unix (getattr, getopt, setopt, shutdown) type=stream,
+  unix (send, receive) type=stream peer=(label=rustik),
+
+  # Permit use of an existing low-port capability only in the worker.
+  # No file capability is installed. Direct and Auto have different
+  # Landlock rights for TCP and UDP, selected separately for each launch.
+  capability net_bind_service,
+  @{PROC}/sys/net/ipv4/ip_unprivileged_port_start r,
+  @{PROC}/@{pid}/net/{route,ipv6_route,if_inet6} r,
+  network inet stream,
+  network inet6 stream,
+  network inet dgram,
+  network inet6 dgram,
+
+  include if exists <local/usr.bin.rustik-ident>
+}

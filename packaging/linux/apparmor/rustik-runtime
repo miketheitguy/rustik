@@ -1,0 +1,18 @@
+# Shared loader and self-inspection. Keep home, terminal and network rules
+# out of this abstraction. The worker must never inherit client access.
+  /etc/ld.so.{cache,preload} r,
+  /{usr/,}lib{,64}/ld-linux-*.so.* mr,
+  /{usr/,}lib/@{multiarch}/ld-linux-*.so.* mr,
+  /{usr/,}lib/@{multiarch}/lib{c,gcc_s,m,pthread,dl,rt}.so.* mr,
+  /usr/lib/locale/** r,
+  /usr/share/locale/** r,
+  /dev/{null,zero} rw,
+  /dev/{u,}random r,
+
+  # mmap inspection for mseal and the Landlock single-thread check.
+  @{PROC}/@{pid}/{maps,status,auxv,task/} r,
+  @{PROC}/sys/kernel/cap_last_cap r,
+  ptrace (read) peer=@{profile_name},
+  ptrace (readby) peer=unconfined,
+  signal peer=@{profile_name},
+  signal (receive) peer=unconfined,

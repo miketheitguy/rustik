@@ -75,7 +75,11 @@ From Windows PowerShell, use a WSL2 distribution with those same Linux prerequis
 
 The optional wrapper passes the checkout path to WSL and propagates build failures. Omit `-All` for the host architecture only. Windows Rustup and Python installations are separate from the Linux tools. WSL defaults to a Linux cache under `~/.cache/rustik/target/linux` for build intermediates. Set `CARGO_TARGET_DIR` inside Linux to override it. The finished packages appear in the Windows checkout under `target\deb`.
 
-The package installs only `/usr/bin/rustik` and `/usr/bin/rustik-ident`, both mode 0755. The build compares extracted files to the hardened binaries and prints package information. It does not install the package, add file capabilities or configure a service. See [ident](#ident) for low-port requirements and [policy](#policy) for runtime checks. A successful build on WSL does not establish Strict mode support on the deployment machine.
+The package installs `/usr/bin/rustik` and `/usr/bin/rustik-ident`, both mode 0755. The build compares extracted files to the hardened binaries and prints package information. It does not install the package, add file capabilities or configure a service. See [ident](#ident) for low-port requirements and [policy](#policy) for runtime checks. A successful build on WSL does not establish Strict mode support on the deployment machine.
+
+### AppArmor
+
+Build a trial package with `RUSTIK_APPARMOR=1 bash packaging/linux/build-deb.sh`. On Ubuntu with AppArmor enabled and the 4.0 policy ABI installed, the package loads separate enforcing profiles for both binaries. Before installation, review the default paths and prepare local rules for custom profiles and key providers. Run the [installed package tests](../../tests/README.md#installed-apparmor-profiles) in a fresh guest.
 
 ### Certificate access
 
