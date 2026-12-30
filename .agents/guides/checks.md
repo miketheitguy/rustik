@@ -9,6 +9,7 @@ Follow the [repository instructions](../../AGENTS.md). Code paths and commands s
 cargo fmt --check
 cargo clippy --locked --all-targets -- -D warnings
 cargo test --locked
+python tests/documentation.py
 git diff --check
 ```
 

@@ -8,7 +8,10 @@ Run these commands from the repository root.
 cargo fmt --check
 cargo clippy --locked --all-targets -- -D warnings
 cargo test --locked
+python tests/documentation.py
 ```
+
+The documentation check resolves local Markdown links and headings, parses JSON examples, and compares the documented downloads with the release workflow.
 
 Before running terminal tests, build the release binaries with [the Windows release script](../docs/development.md#windows-desktop) or [the Linux release script](../packaging/linux/README.md).
 

@@ -54,6 +54,7 @@ Use a Rust toolchain compatible with [Cargo.toml](../Cargo.toml). Start with the
 cargo fmt --check
 cargo clippy --locked --all-targets -- -D warnings
 cargo test --locked
+python tests/documentation.py
 git diff --check
 ```
 
