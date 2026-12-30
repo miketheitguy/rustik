@@ -11,6 +11,20 @@ use std::env;
 type Password = Zeroizing<String>;
 use zeroize::Zeroizing;
 
+fn server_pass(secret: &str) -> Result<String> {
+    ensure!(!secret.is_empty(), "Empty server password");
+    // PASS cannot be split. Reserve six of the 510 body bytes for "PASS :".
+    ensure!(
+        secret.len() <= 504,
+        "Server password exceeds 504 UTF-8 bytes"
+    );
+    ensure!(
+        !secret.contains(['\r', '\n', '\0']),
+        "Invalid server password"
+    );
+    Ok(format!("PASS :{secret}"))
+}
+
 impl Config {
     pub fn validate_registration(&self) -> Result<()> {
         ensure!(
@@ -55,8 +69,7 @@ impl Config {
             let secret = Zeroizing::new(
                 env::var("RUSTIK_SERVER_PASSWORD").context("Set RUSTIK_SERVER_PASSWORD")?,
             );
-            ensure!(!secret.as_str().is_empty(), "Empty server password");
-            lines.push(format!("PASS :{}", secret.as_str()));
+            lines.push(server_pass(secret.as_str())?);
         }
         lines.push(format!("NICK {}", self.nick));
         lines.push(format!("USER {} 0 * :{}", self.user, self.real_name));
@@ -379,6 +392,23 @@ impl Login {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn pass_fits_one_irc_line() -> Result<()> {
+        for password in ["a".repeat(504), "é".repeat(252)] {
+            let line = server_pass(&password)?;
+            assert_eq!(line.len(), 510);
+            validate(&line)?;
+            let err = server_pass(&format!("{password}x")).unwrap_err();
+            assert!(err.to_string().contains("504"));
+            assert!(!err.to_string().contains(&password));
+        }
+        for invalid in ["", "one\rtwo", "one\ntwo", "one\0two"] {
+            assert!(server_pass(invalid).is_err());
+        }
+        Ok(())
+    }
+
     fn test_password(value: &str) -> Password {
         #[cfg(target_os = "linux")]
         return Password::new(value, false).unwrap();

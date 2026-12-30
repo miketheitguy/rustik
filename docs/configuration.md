@@ -6,7 +6,7 @@ Run `/config` to see which profile Rustik loaded. All sessions edit that same st
 
 ## Profile lookup
 
-Rustik reads one complete profile. An invalid selected profile stops startup. Rustik never merges sources.
+Rustik reads one complete profile. If it can’t read or parse the selected profile, startup stops. It never merges sources. Some errors, such as spaces in a username, surface when Rustik prepares to register. The session stays offline. Correct the setting and restart.
 
 | Build | Lookup order |
 | --- | --- |
@@ -35,7 +35,7 @@ See the [JSON example](../config.example.json) and [desktop registry example](..
 
 ## Edit settings in Rustik
 
-Rustik serializes saved edits across cooperating instances. If another instance is saving, retry after it finishes. Restart to reload a stale profile. Windows JSON files and the server directory use persistent empty lock files beside the data. External editors can ignore these locks.
+Rustik coordinates file edits through locks. Windows registry edits share a lock when both copies use the same data folder. If another copy is saving, wait and try again. Restart to reload a stale profile. Leave the empty lock files beside Windows JSON profiles and `servers.json` in place. External editors can ignore these locks.
 
 Use `/config Nick` to read a value. `/set` saves immediately. `/unset` removes an optional value or restores its default. Names are case-insensitive in the editor.
 
@@ -51,7 +51,7 @@ Use `/config Nick` to read a value. `/set` saves immediately. `/unset` removes a
 | `/set IdentLocalPort 113`, `/set IdentGatewayMode Auto`, `/set IdentTimeoutSeconds 30` | Configure ident. Both IPv4 and IPv6 need port 113 in Auto mode. |
 | `/set Thumbprint <hex>` | Select SASL EXTERNAL by SHA-256 or SHA-512 fingerprint. Windows also accepts 40-digit Personal store thumbprints. |
 | `/set SaslAuthzid jun` | Choose an optional EXTERNAL authorization identity. |
-| `/set Sasl PLAIN jun`, `/set Sasl NONE` | Select a PLAIN account or disable SASL. Switching methods clears incompatible identity settings. |
+| `/set Sasl PLAIN jun`, `/set Sasl NONE` | Select a PLAIN account or clear the direct login. [Certificate assignments](authentication.md#assign-certificates-to-networks) still apply. |
 | `/set UseServerPassword on` | Enable PASS using the configured password source. |
 
 Each edit must leave a valid profile. Disable ident before removing its alias. Restart after changing connection settings or editing the file externally. Reconnecting uses the running profile. On Linux, edit PEM paths and sandbox policy in JSON.

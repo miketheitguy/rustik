@@ -1025,6 +1025,20 @@ mod tests {
     }
 
     #[test]
+    fn registration_errors_are_distinct_from_invalid_profile_data() -> Result<()> {
+        for field in [
+            r#""Nick":"two words""#,
+            r#""Nick":"n","User":"two words""#,
+            r#""Nick":"n","Join":[""]"#,
+        ] {
+            let profile = parse(&format!(r#"{{"Server":"localhost",{field}}}"#))?;
+            assert!(profile.registration().is_err());
+        }
+        assert!(parse(r#"{"Server":"localhost","Nick":"n","Port":0}"#).is_err());
+        Ok(())
+    }
+
+    #[test]
     fn assignment_validation_and_network_drift() -> Result<()> {
         use serde_json::json;
         let row = json!({"Network":"Lab","Endpoint":"ircs://example.org",
@@ -1101,7 +1115,7 @@ mod tests {
         assert_eq!(
             valid
                 .ident
-                .for_target("ircs", "host", 6697, Some("test"), false)
+                .for_target("ircs", "host", 6697, Some(("test", "test")), false)
                 .user
                 .as_deref(),
             Some("elsewhere")

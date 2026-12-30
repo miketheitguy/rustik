@@ -82,7 +82,7 @@ impl Settings {
         scheme: &str,
         host: &str,
         port: u16,
-        network: Option<&str>,
+        network: Option<(&str, &str)>,
         same: bool,
     ) -> Self {
         let mut result = self.clone();
@@ -95,7 +95,13 @@ impl Settings {
         result.user = self.user.as_ref().and_then(|default| {
             self.overrides
                 .get(&url)
-                .or_else(|| network.and_then(|key| self.overrides.get(&key.to_lowercase())))
+                .or_else(|| {
+                    // Older profiles may use the shorthand typed in /connect.
+                    let (canonical, entered) = network?;
+                    self.overrides
+                        .get(&canonical.to_lowercase())
+                        .or_else(|| self.overrides.get(&entered.to_lowercase()))
+                })
                 .or_else(|| same.then_some(default))
                 .cloned()
         });

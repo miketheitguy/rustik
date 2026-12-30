@@ -129,4 +129,4 @@ See [reply limits](security/input.md#automatic-responses), [Modern CTCP](https:/
 - Status retains up to 256 MOTD lines or 64 KiB and the latest 16 SaslServ messages. A service message alone does not change the recorded SASL result.
 - **PONGs sent** counts successful replies to server PINGs. After a disconnect, the count and reason remain until the next attempt.
 
-Use `/go 0` for unassociated replies. For explicit protocol syntax, use `/raw COMMAND arguments` or `/quote COMMAND arguments`. For example, `/raw CONNECT` addresses the server operator command. Rustik still validates outbound lines.
+Use `/go 0` for unassociated replies. To send an IRC command directly, use `/raw COMMAND arguments` or `/quote COMMAND arguments`. For example, an IRC operator can use `/raw CONNECT hub 6697` to ask the server to connect to a server named `hub`. Rustik still validates outbound lines.

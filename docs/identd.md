@@ -30,10 +30,12 @@ Use `/config` to identify your [active profile](configuration.md#profile-lookup)
 | --- | --- | --- |
 | IdentEnabled | REG_DWORD | Boolean in JSON, 1 or 0 in the registry. Defaults to false. |
 | IdentUser | REG_SZ | Required when enabled. Applies to the configured TLS endpoint. |
-| IdentUsers | REG_SZ | Optional JSON object, stored as JSON text in the registry. An explicit URL including scheme and port takes priority over the network name used with `/connect`. Keys ignore case. |
+| IdentUsers | REG_SZ | Optional JSON object, stored as JSON text in the registry. Keys ignore case. |
 | IdentGatewayMode | REG_SZ | `Direct` by default. `Auto` permits temporary router mappings. |
 | IdentLocalPort | REG_DWORD | TCP 113 for both families. Only `Direct` accepts a manually forwarded port in the range 1024–65535. |
 | IdentTimeoutSeconds | REG_DWORD | 1–120 seconds per attempt, default 30, including gateway setup. |
+
+Rustik checks the full URL (including scheme and port) first. For a named connection it then checks the directory name, followed by the spelling you typed. For example, `/connect Libera` checks `Libera.Chat` before `Libera`. Use `Libera.Chat` to cover both spellings.
 
 Aliases must contain 1–32 ASCII letters, digits, dots, underscores or hyphens. Rustik keeps ident separate from IRC USER and SASL. Other destinations receive no ident service unless explicitly listed. A network alias follows the entry in the editable server directory. Use an explicit endpoint if you want to pin the destination.
 

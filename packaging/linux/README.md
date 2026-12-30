@@ -159,7 +159,9 @@ The [Landlock and seccomp guide](../../docs/security/linux.md) illustrates which
 
 ## Passwords
 
-For SASL PLAIN or server PASS, set `RUSTIK_SASL_PASSWORD_FILE` or `RUSTIK_SERVER_PASSWORD_FILE` to a private UTF-8 file outside the writable tree. Use mode 0600, up to 16 KiB per password, no NUL. One final LF or CRLF is removed. Set only one source per password. Existing password environment variables work, but the original environment may retain the plaintext.
+Set `RUSTIK_SASL_PASSWORD_FILE` or `RUSTIK_SERVER_PASSWORD_FILE` to a private UTF-8 file outside Rustik’s writable folders. Use mode 0600. When AppArmor enforces the packaged profile, [allow read access to each file](../../docs/security/linux.md#allow-a-custom-file).
+
+Rustik removes one final LF or CRLF. A SASL PLAIN password can use up to 16 KiB. A server PASS password can use up to 504 UTF-8 bytes because `PASS :` takes six bytes of the 510-byte IRC line. Neither password can contain a NUL. Choose one source per password. If you use an environment variable for the value, the original environment may retain the plaintext.
 
 Rustik prefers `memfd_secret` and falls back to dedicated pages with `mlock` and `MADV_DONTDUMP`. It reports the selected storage, retains passwords for reconnects and wipes the pages on final drop. This protection covers retained passwords. Temporary protocol buffers, TLS library internals and PEM private keys do not all reside in locked memory.
 

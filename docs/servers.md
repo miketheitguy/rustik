@@ -28,8 +28,8 @@ Connecting to another destination while online leaves the original session runni
 | Input | Selection |
 | --- | --- |
 | Network name | First TLS entry, or plaintext if the list contains only plaintext URLs |
-| Host with optional port | TLS, default port 6697 |
-| `ircs://irc.libera.chat:6697/%23rust` | TLS and an optional channel. `%23` encodes the leading `#` |
+| Host with optional port | TLS. If you omit the port, Rustik uses the saved port for your startup host and 6697 for other hosts. |
+| `ircs://irc.libera.chat:6697/%23rust` | TLS and an optional channel. An `ircs://` URL without a port always uses 6697. `%23` encodes the leading `#` |
 | `irc://irc.example.org` | Plaintext, default port 6667 |
 
 URLs accept bracketed IPv6 addresses and one UTF-8 channel. Rustik rejects embedded credentials. A failed TLS handshake never triggers a plaintext retry. Check **F2** before sending private information.

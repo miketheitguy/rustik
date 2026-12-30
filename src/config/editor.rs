@@ -383,7 +383,16 @@ impl Editor {
                 themes.current.name
             )])
         } else {
-            Ok(vec![format!("{status} {name} · restart Rustik to apply")])
+            let mut rows = vec![format!("{status} {name} · restart Rustik to apply")];
+            if matches!(name, "Sasl" | "Server" | "Port")
+                && candidate
+                    .assignments
+                    .lookup(&candidate.server, candidate.port)
+                    .is_some()
+            {
+                rows.push("A certificate assignment enables SASL EXTERNAL at startup. Use /cert assignments to review it and /cert unassign to remove it.".into());
+            }
+            Ok(rows)
         }
     }
 
@@ -589,10 +598,22 @@ mod tests {
                 slot(&load_file(&path)?.0.auth),
                 slot(saved.assignments.lookup("two.invalid", 7001).unwrap())
             );
+            let rows = editor.command("SET", "Sasl NONE", &mut themes)?;
+            assert!(rows.join(" ").contains("SASL EXTERNAL"));
+            assert!(rows.join(" ").contains("/cert unassign"));
+            assert!(matches!(
+                load_file(&path)?.0.auth,
+                Authentication::External { .. }
+            ));
+            let mut cmd = |args: &str| editor.certificate(args, &mut setup, &config, &mut themes);
             cmd("unassign ircs://one.invalid")?;
             assert!(matches!(load_file(&path)?.0.auth, Authentication::None));
             cmd("unassign ircs://TWO.invalid:7001")?;
             assert!(!fs::read_to_string(&path)?.contains("CertificateAssignments"));
+            editor.command("SET", "Sasl PLAIN guest", &mut themes)?;
+            let rows = editor.command("SET", "Sasl NONE", &mut themes)?;
+            assert!(!rows.join(" ").contains("EXTERNAL"));
+            assert!(matches!(load_file(&path)?.0.auth, Authentication::None));
             Ok(())
         })();
         fs::remove_file(path)?;
@@ -676,7 +697,13 @@ mod tests {
         assert_eq!(
             saved
                 .ident
-                .for_target("ircs", "irc.libera.chat", 6697, Some("libera.chat"), false)
+                .for_target(
+                    "ircs",
+                    "irc.libera.chat",
+                    6697,
+                    Some(("Libera.Chat", "libera")),
+                    false
+                )
                 .user
                 .as_deref(),
             Some("alias")

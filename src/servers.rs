@@ -138,6 +138,10 @@ impl Directory {
             fs::File::create_new(path)?.write_all(BUNDLED.as_bytes())?;
         }
         let data = crate::config::read_json(path)?;
+        Self::parse(path, data)
+    }
+
+    pub(crate) fn parse(path: &Path, data: String) -> Result<Self> {
         let mut networks: BTreeMap<String, Vec<String>> =
             serde_json::from_str(data.trim_start_matches('\u{feff}'))?;
         let mut keys = std::collections::BTreeSet::new();

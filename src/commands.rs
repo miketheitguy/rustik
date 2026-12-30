@@ -89,7 +89,7 @@ const HELP: &str = "\x02Connections\x02
 \x02Server commands\x02
 /help topic
 /raw HELP
-/raw CONNECT  (operator)
+/raw CONNECT hub 6697
 /raw COMMAND args
 \x02Chat\x02
 /join #room
@@ -1022,9 +1022,12 @@ mod tests {
             Action::Disconnect("QUIT :back later".into())
         );
         assert_eq!(c.dispatch("/reconnect").unwrap(), Action::Reconnect);
+        assert!(c.dispatch("/raw CONNECT").is_err());
+        let example = "/raw CONNECT hub 6697";
+        assert!(HELP.contains(example));
         assert_eq!(
-            c.dispatch("/raw CONNECT host 123").unwrap(),
-            Action::Send(vec!["CONNECT host 123".into()])
+            c.dispatch(example).unwrap(),
+            Action::Send(vec!["CONNECT hub 6697".into()])
         );
         assert_eq!(
             c.dispatch("/raw QUIT :bye").unwrap(),

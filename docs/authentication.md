@@ -22,9 +22,11 @@ Set passwords outside Rustik before launching it. The account name belongs in th
 | SASL PLAIN | `RUSTIK_SASL_PASSWORD` | `RUSTIK_SASL_PASSWORD_FILE` |
 | Server PASS | `RUSTIK_SERVER_PASSWORD` | `RUSTIK_SERVER_PASSWORD_FILE` |
 
-On Linux, use [private password files](../packaging/linux/README.md#passwords) outside writable state. Choose one source per password. On Windows, make the variable available to the process that launches Rustik. Avoid persistent plaintext values.
+Use one source per password. On Windows, set the variable in the process that launches Rustik. On Linux, keep [private password files](../packaging/linux/README.md#passwords) outside Rustik’s writable folders. If Ubuntu enforces AppArmor, [allow the client to read each password file](security/linux.md#allow-a-custom-file). A server PASS must fit on one IRC line, so the password can contain at most 504 UTF-8 bytes.
 
-For PLAIN, substitute your account for `jun` in `/set Sasl PLAIN jun`. Restart Rustik with the password available. Confirm **F2** shows successful SASL. Use `/set Sasl NONE` to disable account authentication in the startup profile.
+For PLAIN, substitute your account for `jun` in `/set Sasl PLAIN jun`. Restart Rustik with the password available. Check **F2** for the result.
+
+To sign in as a guest, run `/set Sasl NONE` and check `/cert assignments`. A certificate assigned to your startup host and port still enables EXTERNAL. Remove that binding with `/cert unassign` followed by the name or URL shown in the list. Restart Rustik.
 
 ## Set up SASL EXTERNAL
 

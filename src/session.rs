@@ -307,17 +307,28 @@ impl Session {
         let Some((name, port)) = address else {
             return Ok(self.profile.clone());
         };
-        let mut network = None;
+        let directory = if !name.contains("://") && port.is_none() {
+            Some(Directory::open()?)
+        } else {
+            None
+        };
+        self.resolve(&name, port, directory.as_ref())
+    }
+
+    fn resolve(
+        &self,
+        name: &str,
+        port: Option<u16>,
+        directory: Option<&Directory>,
+    ) -> Result<Rc<Config>> {
         let mut directory_name = None;
         let endpoint = if name.contains("://") {
             ensure!(port.is_none(), "Specify the port inside the URL");
-            Endpoint::parse(&name)?
-        } else if port.is_none()
-            && let directory = Directory::open()?
-            && let Some(endpoint) = directory.lookup(&name)?
+            Endpoint::parse(name)?
+        } else if let Some(directory) = directory
+            && let Some(endpoint) = directory.lookup(name)?
         {
-            network = Some(name.as_str());
-            directory_name = directory.key(&name).map(str::to_owned);
+            directory_name = directory.key(name);
             endpoint
         } else {
             let host = name.trim_start_matches('[').trim_end_matches(']');
@@ -337,10 +348,10 @@ impl Session {
         };
         #[cfg(target_os = "linux")]
         self.profile.linux.check_port(endpoint.port)?;
-        if !name.contains("://") && port.is_none() {
+        if directory.is_some() {
             self.profile
                 .assignments
-                .check_name(directory_name.as_deref().unwrap_or(&name), &endpoint)?;
+                .check_name(directory_name.unwrap_or(name), &endpoint)?;
         }
         let mut target = self.for_endpoint(endpoint);
         let same = target.tls
@@ -350,11 +361,11 @@ impl Session {
             if target.tls { "ircs" } else { "irc" },
             &target.server,
             target.port,
-            network,
+            directory_name.map(|key| (key, name)),
             same,
         );
         Rc::make_mut(&mut target).ident = ident;
-        Rc::make_mut(&mut target).network = directory_name;
+        Rc::make_mut(&mut target).network = directory_name.map(str::to_owned);
         Ok(target)
     }
 
@@ -1084,6 +1095,66 @@ mod tests {
         );
         assert!(
             matches!(&other.target.auth,Authentication::External{identity:crate::config::Identity::YubiKey(_),authzid} if authzid.is_empty())
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn directory_aliases_and_bare_hosts_resolve_consistently() -> Result<()> {
+        let directory = Directory::parse(
+            std::path::Path::new("unused"),
+            r#"{"Libera.Chat":["ircs://irc.libera.chat"]}"#.into(),
+        )?;
+        for (overrides, short, full) in [
+            (r#"{"Libera.Chat":"canonical"}"#, "canonical", "canonical"),
+            (r#"{"Libera":"legacy"}"#, "legacy", "default"),
+            (
+                r#"{"Libera":"legacy","Libera.Chat":"canonical"}"#,
+                "canonical",
+                "canonical",
+            ),
+            (
+                r#"{"Libera.Chat":"canonical","ircs://irc.libera.chat:6697":"url"}"#,
+                "url",
+                "url",
+            ),
+        ] {
+            let profile = crate::config::test_profile(&format!(
+                r#"{{
+                "Server":"irc.libera.chat","Nick":"n","IdentEnabled":true,
+                "IdentUser":"default","IdentUsers":{overrides}
+            }}"#
+            ));
+            let session = Session::new(profile, Err(anyhow::anyhow!("test")))?;
+            for (name, expected) in [("LiBeRa", short), ("LIBERA.CHAT", full)] {
+                let target = session.resolve(name, None, Some(&directory))?;
+                assert_eq!(target.ident.user.as_deref(), Some(expected));
+                assert_eq!(target.network.as_deref(), Some("Libera.Chat"));
+            }
+            assert!(
+                session
+                    .resolve("other.invalid", None, Some(&directory))?
+                    .ident
+                    .user
+                    .is_none()
+            );
+        }
+        let profile =
+            crate::config::test_profile(r#"{"Server":"chat.invalid","Port":7001,"Nick":"n"}"#);
+        let session = Session::new(profile, Err(anyhow::anyhow!("test")))?;
+        for (name, expected) in [("CHAT.invalid", 7001), ("other.invalid", 6697)] {
+            assert_eq!(
+                session.resolve(name, None, Some(&directory))?.port,
+                expected
+            );
+        }
+        assert_eq!(
+            session.resolve("ircs://chat.invalid", None, None)?.port,
+            6697
+        );
+        assert_eq!(
+            session.resolve("chat.invalid", Some(7002), None)?.port,
+            7002
         );
         Ok(())
     }
