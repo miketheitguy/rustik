@@ -55,12 +55,12 @@ The [bundle tests](../../tests/msix.py) inspect the x64 and ARM64 packages. To d
 
 Run `/config` before editing a file or registry value. It's easy to change the desktop profile while the package is reading its own settings.
 
-Rustik uses the first profile it finds. A missing entry lets it try the next one. An unreadable or damaged profile stops startup so you don't sign in under a different identity.
+Windows can let you open your desktop registry key while denying the MSIX app the same access. Both builds warn you if Windows denies the initial HKCU lookup. They check their own JSON file next and offer setup if it is missing. Errors reading the private profile, reading an already opened key or parsing a profile still stop startup.
 
 | Search order | Installed MSIX | Desktop |
 | --- | --- | --- |
 | 1 | Private registry value `RustikProfile` | Existing file named by `RUSTIK_CONFIG`, if set |
-| 2 | `HKCU\Software\rustik`, if accessible | `HKCU\Software\rustik` |
+| 2 | `HKCU\Software\rustik`, if accessible | `HKCU\Software\rustik`, if accessible |
 | 3 | `LocalState\config.json` | `%APPDATA%\rustik\config.json` |
 
 MSIX ignores `RUSTIK_CONFIG` and requires a working `LocalState` folder. On desktop, an explicit `RUSTIK_CONFIG` must be an absolute path. If that file is missing, startup fails.

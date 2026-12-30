@@ -455,13 +455,20 @@ mod registry {
         load_at(PATH, base, || setup::load_or_prompt(base, &json_path()?))
     }
 
+    fn open_at(path: &str) -> std::io::Result<RegKey> {
+        RegKey::predef(HKEY_CURRENT_USER).open_subkey_with_flags(path, KEY_QUERY_VALUE)
+    }
+
     fn read_at(path: &str) -> Result<Values> {
-        let key =
-            match RegKey::predef(HKEY_CURRENT_USER).open_subkey_with_flags(path, KEY_QUERY_VALUE) {
-                Ok(key) => key,
-                Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Values::new()),
-                Err(e) => return Err(e).with_context(|| format!(r"Opening HKCU\{path}")),
-            };
+        read_opened(path, open_at(path))
+    }
+
+    fn read_opened(path: &str, opened: std::io::Result<RegKey>) -> Result<Values> {
+        let key = match opened {
+            Ok(key) => key,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Values::new()),
+            Err(e) => return Err(e).with_context(|| format!(r"Opening HKCU\{path}")),
+        };
         from_key(&key).with_context(|| format!(r"Reading HKCU\{path}"))
     }
 
@@ -475,7 +482,27 @@ mod registry {
         base: &Path,
         fallback: impl FnOnce() -> Result<(Config, Editor)>,
     ) -> Result<(Config, Editor)> {
-        let values = read_at(path)?;
+        load_opened(path, base, open_at(path), fallback)
+    }
+
+    fn load_opened(
+        path: &str,
+        base: &Path,
+        opened: std::io::Result<RegKey>,
+        fallback: impl FnOnce() -> Result<(Config, Editor)>,
+    ) -> Result<(Config, Editor)> {
+        // Only the initial HKCU probe can be skipped. Setup must still check
+        // the key for existing settings before writing and verify the save.
+        if let Err(error) = &opened
+            && error.raw_os_error()
+                == Some(windows_sys::Win32::Foundation::ERROR_ACCESS_DENIED as i32)
+        {
+            eprintln!(
+                r"Opening HKCU\{path} failed ({error}). Checking for config.json before setup."
+            );
+            return fallback();
+        }
+        let values = read_opened(path, opened)?;
         if values.is_empty() {
             return fallback();
         }
@@ -484,6 +511,32 @@ mod registry {
             .validate()
             .with_context(|| format!(r"Reading HKCU\{path}"))?;
         Ok((config, editor))
+    }
+
+    #[test]
+    fn denied_hkcu_open_allows_fallback_only_at_startup() -> Result<()> {
+        use windows_sys::Win32::Foundation::{ERROR_ACCESS_DENIED, ERROR_INVALID_HANDLE};
+        let base = Path::new(r"C:\Test\LocalState");
+        let denied = || {
+            Err(std::io::Error::from_raw_os_error(
+                ERROR_ACCESS_DENIED as i32,
+            ))
+        };
+        let result = load_opened(PATH, base, denied(), || {
+            let data = r#"{"Server":"fallback.test","Nick":"fallback"}"#;
+            Ok((
+                json(data.as_bytes(), base)?,
+                Editor::file(&base.join("config.json"), data)?,
+            ))
+        });
+        assert_eq!(result?.0.server, "fallback.test");
+        // Reopening for verification must never treat a denial as an empty key.
+        assert!(read_opened(PATH, denied()).is_err());
+        let invalid = Err(std::io::Error::from_raw_os_error(
+            ERROR_INVALID_HANDLE as i32,
+        ));
+        assert!(load_opened(PATH, base, invalid, || panic!("Unexpected fallback")).is_err());
+        Ok(())
     }
 
     fn from_key(key: &RegKey) -> Result<Values> {
@@ -738,7 +791,12 @@ mod registry {
         );
         let result = (|| -> Result<()> {
             let mut answers = "irc.example.org\r\n6699\r\nÉtoile\r\n".as_bytes();
-            let (cfg, mut editor) = load_at(&path, &base, || {
+            // Simulate a denied startup lookup, then exercise actual HKCU
+            // creation, verification and reload under a disposable path.
+            let denied = std::io::Error::from_raw_os_error(
+                windows_sys::Win32::Foundation::ERROR_ACCESS_DENIED as i32,
+            );
+            let (cfg, mut editor) = load_opened(&path, &base, Err(denied), || {
                 setup::configure(&path, &base, &file, &mut answers, &mut Vec::new())
             })?;
             ensure!(

@@ -11,8 +11,13 @@ Rustik reads one complete profile. If it can’t read or parse the selected prof
 | Build | Lookup order |
 | --- | --- |
 | Windows desktop | `RUSTIK_CONFIG` → `HKCU\Software\rustik` → `%APPDATA%\rustik\config.json` → first-run setup |
-| Windows MSIX | AppContainer registry value `RustikProfile` → existing `HKCU\Software\rustik` → `LocalState\config.json` → first-run setup |
+| Windows MSIX | AppContainer registry value `RustikProfile` → accessible `HKCU\Software\rustik` → `LocalState\config.json` → first-run setup |
 | Linux | `RUSTIK_CONFIG` → `$XDG_CONFIG_HOME/rustik/config.json` or `~/.config/rustik/config.json` → first-run setup |
+
+If Windows denies access when Rustik first opens `HKCU\Software\rustik`, Rustik warns you and checks the JSON file listed for your build. If the file is missing, first-run setup opens.
+
+- **Desktop** tries to create the registry key when you save. It checks for existing settings before writing and reads back the saved profile before connecting.
+- **MSIX** saves a separate private profile. Your desktop settings stay where they are.
 
 If you use a custom Linux path, check the [Ubuntu AppArmor rules](security/linux.md#allow-a-custom-file) before upgrading or changing the profile location.
 
