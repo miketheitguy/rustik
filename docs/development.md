@@ -48,6 +48,8 @@ To build [both Debian architectures](../packaging/linux/README.md#build-a-debian
 
 ## Check a change
 
+Direct pushes to a branch skip CI. To run the full checks for a branch, choose **Actions → Check → Run workflow** on GitHub. Pull requests run the checks automatically when opened, reopened, or updated with new commits. The release workflow also runs them for new version tags.
+
 Use a Rust toolchain compatible with [Cargo.toml](../Cargo.toml). Start with the normal feature set.
 
 ```sh

@@ -2,6 +2,7 @@
 
 Follow the [repository instructions](../../AGENTS.md). Code paths and commands start at the repository root.
 
+- Run local checks before pushing. Direct branch pushes skip CI. Keep [Check](../../.github/workflows/check.yml) available for pull requests, manual runs and calls from the release workflow.
 - Keep `Cargo.lock` tracked and use `--locked`. Preserve the crate's unsafe, unwrap, expect and safety-comment lints. Isolate necessary FFI, document ownership and lifetimes, check return values and close handles exactly once. Preserve release overflow checks and abort-on-panic. Keep generated binaries, profiles, keys, PINs and real network transcripts out of Git.
 - For code changes start with the checks below. Run the relevant integration tests in [tests/README.md](../../tests/README.md) and compare with [.github/workflows/check.yml](../../.github/workflows/check.yml). For Windows changes repeat Clippy and tests with `--features msix`. Do not enable MSIX on Linux.
 
