@@ -21,7 +21,7 @@ Press **F2** to check the connection and account.
 | --- | --- |
 | Compare the desktop and sandboxed builds | [Security model](security/README.md) |
 | Check which files, networks, and Windows resources Rustik can use | [Windows MSIX permissions and limits](security/windows.md) |
-| See which files and ports each Linux process can use | [Linux Landlock diagram](security/linux.md) |
+| See which files, ports, and system calls each Linux process can use | [Linux Landlock and seccomp diagrams](security/linux.md) |
 | Add an IRC port or change the sandbox mode | [Linux sandbox settings](configuration.md#linux-sandbox-settings) |
 
 ## Manage identities

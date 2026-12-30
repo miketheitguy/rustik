@@ -25,7 +25,7 @@ Use **Tab** to switch conversations, **↑** to recall input, and `/help` to see
 | Change colors or add a palette | [Themes](docs/themes.md) |
 | Respond to ident checks | [Temporary ident service](docs/identd.md) |
 | Diagnose setup, sign-in, or terminal issues | [Troubleshooting](docs/troubleshooting.md) |
-| Check what Rustik can access on your computer | [Windows MSIX](docs/security/windows.md) · [Linux Landlock](docs/security/linux.md) |
+| Check what Rustik can access on your computer | [Windows MSIX](docs/security/windows.md) · [Linux Landlock and seccomp](docs/security/linux.md) |
 | Build, test, or change the client | [Development](docs/development.md) · [Architecture](docs/architecture.md) |
 
 ## Protocol coverage

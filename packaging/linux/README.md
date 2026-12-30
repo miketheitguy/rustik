@@ -129,7 +129,7 @@ To use a different IRC port, [edit `LinuxSandbox.ExtraPorts` and restart](../../
 
 ## Landlock policy and its limits
 
-The [Landlock diagram and permission guide](../../docs/security/linux.md) explains each exception for the client and the helper. When testing a deployment, compare the Landlock ABI shown at startup with the following implementation details.
+The [Landlock and seccomp guide](../../docs/security/linux.md) illustrates which operations Linux allows for the client and the helper. When testing a deployment, compare the Landlock ABI shown at startup with the following implementation details.
 
 | ABI | What to check |
 | --- | --- |
