@@ -1,0 +1,15 @@
+# Ident and connection scheduling
+
+Follow the [repository instructions](../../AGENTS.md). Code paths and commands start at the repository root.
+
+## Temporary ident service
+
+- Follow [docs/identd.md](../../docs/identd.md) and `src/ident/`. Ident is opt-in and exposes a pseudonym in cleartext, potentially before TLS. Use an explicit alias independent of IRC USER, SASL and the OS account. Match an explicit endpoint override before a directory alias. Do not expose the default alias to unrelated destinations.
+- Prepare a registration for an exact numeric peer before connecting. Confirm the actual peer and local socket before answering. Reject unrelated source IPs without reading or replying. Match both IRC ports, local and remote addresses and IPv6 scope where relevant. Require one live match. An accepted callback must never gain access to registrations created later.
+- Share listeners across concurrent registrations on the same local address. End a registration on reply, welcome 001, timeout, failure, cancellation or disconnect. Close the last listener and release temporary leases. Keep IRC usable with a visible diagnostic if ident cannot start. Never install a permanent service or change firewall rules.
+- Use external TCP 113 on IPv4 and IPv6. Direct is the default and permits a manually forwarded high local port. Auto requires 113 to 113 on both families. Prefer PCP, permit NAT-PMP on the IPv4 unsupported-version response, then use UPnP IGD mapping or IPv6 pinholes where applicable. Constrain discovery/control to the selected gateway. Reject unexpected ports and avoid deleting another application's mappings.
+- Windows runs ident in-process. Linux starts the matching adjacent `rustik-ident` worker over a private inherited stream before confinement. This keeps listening rights and any privileged port capability out of the main process. Send only connection data and aliases. The worker exits on control stream loss. Never grant the IRC client root or `CAP_NET_BIND_SERVICE`.
+
+## Happy Eyeballs v3 design
+
+- **Happy Eyeballs v3** remains a [design and scheduler evaluation](../../docs/happy-eyeballs.md). `src/session.rs` still uses Tokio TCP connect or sequential per-address attempts with ident. Plan an IRC-specific scheduler with Mozilla's implementation as a timing reference. Omit HTTP, QUIC and related discovery. TCP success establishes reachability only. Preserve original-host TLS verification, one client signing flow, bounded racing, cancellation of losing ident registrations and exactly one IRC registration. Never retry user cancellation or a rejected certificate as a transport failure.
