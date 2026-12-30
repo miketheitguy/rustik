@@ -29,7 +29,7 @@ The wheel scrolls three rows in the pane under the pointer. **Older** and **Newe
 
 Each server log, channel, and private conversation has its own input history. Press **↑**, edit the recalled line, then press Enter. **Esc** or **↓** past the newest entry restores the draft and cursor. Edits leave the original history entry intact.
 
-Rustik keeps up to 100 lines or 32 KiB per conversation in memory. It skips blank lines, consecutive duplicates, recognized credentials, keyed joins, raw commands, alias definitions, and `/set` changes. Ordinary messages can still contain secrets. Use `/clear` to clear history and scrollback.
+Rustik keeps up to 100 lines or 32 KiB per conversation in memory. It skips blank lines, consecutive duplicates, recognized credentials, keyed joins, raw commands, alias definitions, and `/set` changes. Rustik masks keyed JOIN and MODE input, refuses it in aliases and hides parameters of live channel key changes in scrollback. Ordinary messages can still contain secrets. Use `/clear` to clear history and scrollback.
 
 ### Copy and paste
 

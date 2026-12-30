@@ -33,6 +33,8 @@ See the [JSON example](../config.example.json) and [desktop registry example](..
 
 ## Edit settings in Rustik
 
+Rustik serializes saved edits across cooperating instances. If another instance is saving, retry after it finishes. Restart to reload a stale profile. Windows JSON files and the server directory use persistent empty lock files beside the data. External editors can ignore these locks.
+
 Use `/config Nick` to read a value. `/set` saves immediately. `/unset` removes an optional value or restores its default. Names are case-insensitive in the editor.
 
 | Example | Effect |
@@ -40,7 +42,7 @@ Use `/config Nick` to read a value. `/set` saves immediately. `/unset` removes a
 | `/set Nick Juniper` | Save the startup nickname. Use `/nick Juniper` separately to request a live change. |
 | `/set User jun`, `/set RealName Juniper Lee` | Set registration details. `Username` and `Nickname` also work. |
 | `/set Theme Dusk`, `/unset Theme` | Save and apply a theme in this session or restore Harbor. |
-| `/set Server irc.libera.chat`, `/set Port 6697` | Set the TLS endpoint. Clear authentication and custom CA settings before switching hosts. |
+| `/set Server irc.libera.chat`, `/set Port 6697` | Set the TLS endpoint. Clear authentication and custom CA settings before switching hosts or ports, including `/unset Port`. Use `/unset CaFile` to remove custom trust. |
 | `/set Join #rust,#help`, `/unset Join` | Replace or remove the autojoin list. |
 | `/set IdentUser jun`, then `/set IdentEnabled on` | Configure the alias before enabling ident. |
 | `/set IdentUsers {"Libera.Chat":"work"}` | Replace the JSON object of per-network or per-URL aliases. |

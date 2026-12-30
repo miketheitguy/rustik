@@ -38,6 +38,7 @@ const FIELDS: &[&str] = &[
     "Theme",
     "Server",
     "Port",
+    "CaFile",
     "Join",
     "IdentUser",
     "IdentEnabled",
@@ -93,6 +94,7 @@ fn clear_auth(values: &mut Values) {
 
 fn change(values: &mut Values, name: &str, input: &str) -> Result<()> {
     let value = match name {
+        "CaFile" => bail!("Use /unset CaFile to remove custom trust or edit the profile to set it"),
         "Port" | "IdentLocalPort" | "IdentTimeoutSeconds" => Value::from(
             input
                 .parse::<u16>()
@@ -126,18 +128,6 @@ fn change(values: &mut Values, name: &str, input: &str) -> Result<()> {
         "Server" => {
             tokio_rustls::rustls::pki_types::ServerName::try_from(input)
                 .context("Expected a server hostname or IP address")?;
-            if !values
-                .get("Server")
-                .and_then(Value::as_str)
-                .is_some_and(|old| old.eq_ignore_ascii_case(input))
-            {
-                ensure!(
-                    values.get("Sasl").and_then(Value::as_str).unwrap_or("NONE") == "NONE"
-                        && values.get("UseServerPassword") != Some(&Value::Bool(true))
-                        && values.get("CaFile").is_none_or(Value::is_null),
-                    "Remove authentication and custom CA settings before changing servers"
-                );
-            }
             input.into()
         }
         "Sasl" => {
@@ -345,6 +335,26 @@ impl Editor {
             }
             _ => bail!("Use /config name, /set name value or /unset name"),
         }
+        let port = |v: &Values| {
+            v.get("Port")
+                .and_then(Value::as_u64)
+                .unwrap_or_else(|| super::default_port().into())
+        };
+        if !self
+            .values
+            .get("Server")
+            .and_then(Value::as_str)
+            .zip(next.get("Server").and_then(Value::as_str))
+            .is_some_and(|(old, new)| old.eq_ignore_ascii_case(new))
+            || port(&self.values) != port(&next)
+        {
+            ensure!(
+                next.get("Sasl").and_then(Value::as_str).unwrap_or("NONE") == "NONE"
+                    && next.get("UseServerPassword") != Some(&Value::Bool(true))
+                    && next.get("CaFile").is_none_or(Value::is_null),
+                "Remove authentication and custom CA settings before changing servers or ports"
+            );
+        }
         let candidate = validate(&next, &self.base)?;
         #[cfg(target_os = "linux")]
         if op == "SET"
@@ -405,6 +415,7 @@ impl Editor {
     #[cfg(windows)]
     fn save_file(&self, path: &Path, data: Vec<u8>) -> Result<()> {
         use std::io::Write;
+        let _lock = super::lock_store(path)?;
         let meta = path.symlink_metadata()?;
         ensure!(
             meta.is_file() && !meta.permissions().readonly(),
@@ -433,6 +444,16 @@ impl Editor {
         let file = handle
             .as_ref()
             .map_err(|e| anyhow::anyhow!("Profile is read-only · {e}"))?;
+        // Linux updates the pinned inode in place. Release this lock even on early return.
+        struct Held<'a>(&'a fs::File);
+        impl Drop for Held<'_> {
+            fn drop(&mut self) {
+                let _ = self.0.unlock();
+            }
+        }
+        file.try_lock()
+            .context("Profile is being edited by another instance")?;
+        let _lock = Held(file);
         let meta = file.metadata()?;
         let now = path.symlink_metadata()?;
         ensure!(
@@ -584,15 +605,33 @@ mod tests {
         let mut file = fs::File::create_new(&path)?;
         use std::io::Write;
         file.write_all(
-            "\u{feff}{\"Server\":\"localhost\",\"Nick\":\"old\",\"CaFile\":\"ca.pem\"}".as_bytes(),
+            "\u{feff}{\"Server\":\"localhost\",\"Nick\":\"old\",\"Port\":7000,\"CaFile\":\"ca.pem\"}".as_bytes(),
         )?;
         drop(file);
         let result = check_edits(&path);
+        #[cfg(windows)]
+        fs::remove_file(path.with_extension("json.lock"))?;
         fs::remove_file(path)?;
         result
     }
 
     fn check_edits(path: &Path) -> Result<()> {
+        #[cfg(windows)]
+        let held = super::super::lock_store(path)?;
+        #[cfg(target_os = "linux")]
+        let held = {
+            let file = fs::File::open(path)?;
+            file.try_lock()?;
+            file
+        };
+        let (_, mut other) = load_file(path)?;
+        let (mut palette, _) = Themes::open(Err(anyhow::anyhow!("test")), "Harbor")?;
+        assert!(
+            other
+                .command("SET", "Nick competing", &mut palette)
+                .is_err()
+        );
+        drop(held);
         let (_, mut editor) = load_file(path)?;
         let (mut themes, _) = Themes::open(Err(anyhow::anyhow!("test")), "Harbor")?;
         assert!(
@@ -619,6 +658,7 @@ mod tests {
         ] {
             editor.command("SET", cmd, &mut themes)?;
         }
+        assert!(other.command("SET", "Nick stale", &mut palette).is_err());
         let (saved, _) = load_file(path)?;
         assert_eq!(saved.nick, "Étoile");
         assert_eq!(saved.user, "guest");
@@ -647,6 +687,8 @@ mod tests {
         for (op, cmd) in [
             ("SET", "Nick #bad"),
             ("SET", "User two words"),
+            ("SET", "Port 7001"),
+            ("UNSET", "Port"),
             ("SET", "Port 0"),
             ("SET", "Port 65536"),
             ("SET", "IdentLocalPort 1113"),
@@ -673,6 +715,11 @@ mod tests {
             [r#"Nick = "Étoile""#]
         );
         editor.command("UNSET", "Sasl", &mut themes)?;
+        assert!(editor.command("UNSET", "Port", &mut themes).is_err());
+        editor.command("UNSET", "CaFile", &mut themes)?;
+        editor.command("SET", "UseServerPassword on", &mut themes)?;
+        assert!(editor.command("SET", "Port 7002", &mut themes).is_err());
+        editor.command("UNSET", "UseServerPassword", &mut themes)?;
         editor.command("UNSET", "Port", &mut themes)?;
         assert_eq!(load_file(path)?.0.port, 6697);
         assert!(matches!(load_file(path)?.0.auth, Authentication::None));

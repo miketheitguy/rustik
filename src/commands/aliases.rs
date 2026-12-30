@@ -97,7 +97,7 @@ impl Chat {
             let template = format!("/{body}");
             ensure!(
                 !self.sensitive_input(&template),
-                "Do not store service credentials in aliases"
+                "Do not store credentials or channel keys in aliases"
             );
             self.aliases.insert(key.clone(), template);
             self.info(format!("Defined /{key}"));

@@ -314,6 +314,37 @@ fn load_file(path: &Path) -> Result<(Config, Editor)> {
     Ok((config, Editor::file(path, &data)?))
 }
 
+// Keep this sidecar stable across atomic replacements. Unlinking it could
+// let another instance lock a different file while this one is still held.
+pub(crate) fn lock_store(path: &Path) -> Result<fs::File> {
+    let mut name = path.as_os_str().to_owned();
+    name.push(".lock");
+    let mut options = fs::OpenOptions::new();
+    options.read(true).write(true).create(true).truncate(false);
+    #[cfg(target_os = "linux")]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options
+            .mode(0o600)
+            .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK);
+    }
+    let file = options.open(name).context("Opening the Rustik edit lock")?;
+    ensure!(file.metadata()?.is_file(), "Invalid edit lock");
+    file.try_lock()
+        .context("Another instance is editing this store. Retry the command")?;
+    Ok(file)
+}
+
+#[cfg(windows)]
+fn registry_lock() -> Result<fs::File> {
+    #[cfg(test)]
+    let root = std::env::temp_dir();
+    #[cfg(not(test))]
+    let root = data_dir()?;
+    fs::create_dir_all(&root)?;
+    lock_store(&root.join("rustik-registry"))
+}
+
 pub fn data_dir() -> Result<PathBuf> {
     #[cfg(all(windows, feature = "msix"))]
     {
@@ -529,6 +560,7 @@ mod registry {
     const ACCESS: u32 = KEY_QUERY_VALUE | KEY_SET_VALUE;
 
     fn persist(path: &str, before: &Values, after: &Values, create: bool) -> Result<()> {
+        let _lock = super::registry_lock()?;
         let parent = RegKey::predef(HKEY_CURRENT_USER);
         let changes: Vec<_> = NAMES
             .iter()
@@ -891,6 +923,11 @@ mod registry {
                 "Registry assignment missing"
             );
             save(&path, &after, &before)?;
+            ensure!(
+                editor.command("SET", "Port 7000", &mut themes).is_err(),
+                "Authenticated endpoint was changed"
+            );
+            editor.command("UNSET", "Sasl", &mut themes)?;
             for command in [
                 "Nick Étoile",
                 "Port 7000",

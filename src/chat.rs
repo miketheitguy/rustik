@@ -193,7 +193,14 @@ impl Buffer {
                 self.masks.change(mode, value, plus);
             } else {
                 if plus {
-                    self.modes.insert(mode, value.into());
+                    self.modes.insert(
+                        mode,
+                        if mode == 'k' {
+                            String::new()
+                        } else {
+                            value.into()
+                        },
+                    );
                 } else {
                     self.modes.remove(&mode);
                 }
@@ -705,7 +712,12 @@ impl Chat {
                         m.params.get(start + 2..).unwrap_or_default(),
                     )?;
                     if start == 0 {
-                        self.log(i, "mode", format!("{nick} {}", m.params.join(" ")), time);
+                        let detail = if flags.contains('k') {
+                            format!("{nick} {target} {flags} [parameters hidden]")
+                        } else {
+                            format!("{nick} {}", m.params.join(" "))
+                        };
+                        self.log(i, "mode", detail, time);
                     } else if let Some(requester) = destination {
                         self.log(requester, "·", format!("{target}  Modes {flags}"), time);
                     }

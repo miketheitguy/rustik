@@ -226,6 +226,11 @@ impl Chat {
             "MSG" | "PRIVMSG" | "NOTICE" | "SQUERY" => {
                 self.services.matches(&self.features, target) && services::sensitive(body)
             }
+            "JOIN" => !body.is_empty(),
+            "MODE" => {
+                let (flags, values) = split(body);
+                flags.contains('k') && !values.is_empty()
+            }
             "PASS" | "OPER" | "AUTHENTICATE" => !args.is_empty(),
             _ => services::index(name).is_some() && services::sensitive(args),
         }
@@ -891,6 +896,28 @@ mod tests {
         let mut c = Chat::new("me", Login::default());
         c.login.ready = true;
         c
+    }
+
+    #[test]
+    fn channel_keys_are_never_aliases_or_visible_drafts() {
+        let mut c = chat();
+        for line in [
+            "/join #room key",
+            "/mode #room +ok nick key",
+            "/raw JOIN #room key",
+            "/quote @label=x MODE #room -k key",
+        ] {
+            assert!(c.sensitive_input(line));
+            assert!(!c.recallable(line));
+            assert!(c.dispatch(&format!("/alias private {line}")).is_err());
+        }
+        assert!(c.aliases.is_empty());
+        c.receive(&Message::parse(":me JOIN #room").unwrap())
+            .unwrap();
+        c.receive(&Message::parse(":op MODE #room +ok me secret-key").unwrap())
+            .unwrap();
+        assert!(!c.current().log.back().unwrap().body.contains("secret-key"));
+        assert_eq!(c.current().modes[&'k'], "");
     }
 
     #[test]

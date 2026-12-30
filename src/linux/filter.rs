@@ -113,6 +113,14 @@ pub fn install(worker: bool, child: Option<u32>) -> Result<()> {
     .collect();
 
     if !worker {
+        // Only nonblocking exclusive edit locks and explicit unlocks.
+        calls.insert(
+            SYS_flock,
+            [LOCK_EX | LOCK_NB, LOCK_UN]
+                .into_iter()
+                .map(|op| Rule::new(vec![Cond::new(1, Len::Dword, Op::Eq, op as u64)?]))
+                .collect::<Result<Vec<_>, _>>()?,
+        );
         // Lock individual secret mappings for same-session PEM export.
         calls.insert(
             SYS_mlock,

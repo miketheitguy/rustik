@@ -111,6 +111,7 @@ fn decode_channel(path: &str) -> Result<String> {
 #[derive(Debug)]
 pub struct Directory {
     path: PathBuf,
+    original: String,
     networks: BTreeMap<String, Vec<String>>,
 }
 
@@ -151,6 +152,7 @@ impl Directory {
         }
         Ok(Self {
             path: path.into(),
+            original: data,
             networks,
         })
     }
@@ -197,6 +199,11 @@ impl Directory {
     }
 
     fn save(&self) -> Result<()> {
+        let _lock = crate::config::lock_store(&self.path)?;
+        ensure!(
+            crate::config::read_json(&self.path)? == self.original,
+            "Server directory changed externally. Retry /servers"
+        );
         let tmp = self
             .path
             .with_extension(format!("{}.tmp", std::process::id()));
@@ -357,7 +364,9 @@ mod tests {
                 Some(Endpoint::parse("ircs://irc.libera.chat:6697").unwrap())
             );
         }
+        let stale = Directory::load(&path).unwrap();
         directory.command("add Démo irc://plain.example").unwrap();
+        assert!(stale.command("remove Libera.Chat").is_err());
         Directory::load(&path)
             .unwrap()
             .command("add démo ircs://secure.example")
@@ -379,6 +388,7 @@ mod tests {
         fs::write(&path, "bad json").unwrap();
         assert!(Directory::load(&path).is_err());
         assert_eq!(fs::read_to_string(&path).unwrap(), "bad json");
+        fs::remove_file(path.with_extension("json.lock")).unwrap();
         fs::remove_file(path).unwrap();
     }
 }

@@ -88,11 +88,13 @@ fn verify(after: &Values) -> Result<()> {
 }
 
 pub(super) fn initialize(values: &Values) -> Result<()> {
+    let _lock = super::registry_lock()?;
     write(&open(KEY_QUERY_VALUE | KEY_SET_VALUE)?, None, values)?;
     verify(values)
 }
 
 pub(super) fn save(before: &Values, after: &Values) -> Result<()> {
+    let _lock = super::registry_lock()?;
     write(&open(KEY_QUERY_VALUE | KEY_SET_VALUE)?, Some(before), after)?;
     verify(after)
 }
