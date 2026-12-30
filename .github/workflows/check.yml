@@ -1,5 +1,9 @@
 name: Check
-on: [push, pull_request]
+on:
+  push:
+    tags-ignore: ['v[0-9]+.[0-9]+.[0-9]+']
+  pull_request:
+  workflow_call:
 permissions:
   contents: read
 
@@ -10,10 +14,12 @@ jobs:
       matrix:
         os: [windows-latest, ubuntu-latest]
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 25
+    timeout-minutes: 45
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.13"
       - run: rustup component add rustfmt clippy
@@ -25,8 +31,11 @@ jobs:
         run: |
           rustup toolchain install nightly-2026-10-01 --profile minimal --component rust-src
           bash packaging/linux/release.sh
-          cargo test --locked --bin rustik -- --ignored --exact linux::tests::strict_policy --nocapture
-          cargo test --locked --bin rustik-ident -- --ignored --exact helper_policy --nocapture
+          # Landlock before ABI 8 requires a single thread at installation.
+          # Run each irreversible policy test in its own process.
+          export RUSTFLAGS="-Cpanic=abort -Zpanic-abort-tests"
+          cargo +nightly-2026-10-01 test --locked -Zpanic-abort-tests --bin rustik -- --ignored --exact linux::tests::strict_policy --nocapture
+          cargo +nightly-2026-10-01 test --locked -Zpanic-abort-tests --bin rustik-ident -- --ignored --exact helper_policy --nocapture
       - name: Build stack-protected Windows releases
         if: runner.os == 'Windows'
         shell: pwsh

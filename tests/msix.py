@@ -13,6 +13,49 @@ UAP10 = "{" + NS + "10}"
 UAP18 = "{" + NS + "18}"
 
 
+def check_cet(image, opt, size, sections):
+    # IMAGE_DEBUG_TYPE_EX_DLLCHARACTERISTICS carries the CET compatibility bit.
+    debug, length = struct.unpack_from("<II", image, opt + 112 + 6*8)
+    assert length and length % 28 == 0, "Missing or invalid PE debug directory"
+    for i in range(sections):
+        rva, count, raw = struct.unpack_from("<III", image, opt + size + 40*i + 12)
+        if rva <= debug and debug + length <= rva + count:
+            start = raw + debug - rva
+            for pos in range(start, start + length, 28):
+                kind, n, data_rva, offset = struct.unpack_from("<IIII", image, pos + 12)
+                if kind == 20:
+                    assert data_rva and offset and n >= 2 and offset + n <= len(image)
+                    flags, = struct.unpack_from("<H", image, offset)
+                    assert flags & 1, "Missing x64 CET compatibility"
+                    return
+    raise AssertionError("Missing extended DLL characteristics")
+
+
+def check_platform(root):
+    family, = root.findall("./{*}Dependencies/{*}TargetDeviceFamily")
+    assert family.get("Name") == "Windows.Desktop"
+    assert family.get("MinVersion") == "10.0.26100.2161", "Unexpected Windows minimum version"
+
+
+def check_negative_fixtures():
+    image = bytearray(512)
+    struct.pack_into("<II", image, 112 + 6*8, 4096, 28)
+    struct.pack_into("<III", image, 240 + 12, 4096, 128, 320)
+    struct.pack_into("<IIII", image, 320 + 12, 20, 4, 4124, 348)
+    struct.pack_into("<I", image, 348, 1)
+    check_cet(image, 0, 240, 1)
+    image[348] = 0
+    manifest = ET.parse(TARGET.parent / "packaging/windows/AppxManifest.xml").getroot()
+    check_platform(manifest)
+    manifest.find("./{*}Dependencies/{*}TargetDeviceFamily").set("MinVersion", "10.0.19041.0")
+    for check, args in [(check_cet, (image, 0, 240, 1)), (check_platform, (manifest,))]:
+        try:
+            check(*args)
+        except AssertionError:
+            continue
+        raise AssertionError(f"{check.__name__} accepted invalid package metadata")
+
+
 def check_image(path, arch):
     image = path.read_bytes()
     pe, = struct.unpack_from("<I", image, 0x3c)
@@ -25,6 +68,8 @@ def check_image(path, arch):
     assert struct.unpack_from("<H", image, opt)[0] == 0x20B, "Expected PE32+"
     dll_flags, = struct.unpack_from("<H", image, opt+70)
     assert dll_flags & 0x4160 == 0x4160, "Expected high entropy, ASLR, NX and CFG"
+    if arch == "x64":
+        check_cet(image, opt, size, sections)
     # PE32+ load configuration (directory 10). A CFG header bit alone
     # doesn't establish instrumentation or a populated indirect target table.
     config, length = struct.unpack_from("<II", image, opt + 112 + 10*8)
@@ -91,6 +136,7 @@ def check_package(bundle, identity, entry):
             assert api + b"\x00" not in image, f"Transactional registry API in {package}"
         root = ET.fromstring(z.read("AppxManifest.xml"))
         assert not root.findall(".//{*}RegistryWriteVirtualization")
+    check_platform(root)
     inner, = root.findall("./{*}Identity")
     assert inner.attrib == {**identity.attrib, "ProcessorArchitecture": arch}
     dependency, = root.findall("./{*}Dependencies/{*}PackageDependency")
@@ -144,6 +190,7 @@ def check_bundle(path, publisher):
 if __name__ == "__main__":
     if not __debug__:
         raise RuntimeError("Run Python with assertions enabled")
+    check_negative_fixtures()
     parser = argparse.ArgumentParser()
     parser.add_argument("--bundle", type=Path, default=TARGET / "msix" / "rustik.msixbundle")
     parser.add_argument("--publisher", help="require this exact publisher in the bundle and both packages")

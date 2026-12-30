@@ -376,9 +376,11 @@ impl Chat {
     // Called synchronously after the whole validated batch enters the output
     // queue. Nothing can close, rename or claim a preflighted buffer between.
     pub(crate) fn admitted(&mut self, command: &str, data: &str) {
-        let op = split(command).0.to_ascii_uppercase();
+        let op = split(command).0;
         let echo = !self.login.enabled.contains("echo-message")
-            && !matches!(op.as_str(), "/RAW" | "/QUOTE" | "/CTCPREPLY");
+            && !["/RAW", "/QUOTE", "/CTCPREPLY"]
+                .iter()
+                .any(|s| op.eq_ignore_ascii_case(s));
         let now = std::time::Instant::now();
         for line in data.lines() {
             let Some(sent) = Message::parse(line) else {
@@ -390,7 +392,7 @@ impl Chat {
             }
             let text = sent.arg(1);
             let action = text.starts_with("\x01ACTION ");
-            if op == "/CTCP" && !action {
+            if op.eq_ignore_ascii_case("/CTCP") && !action {
                 continue;
             }
             let body = if self.services.matches(&self.features, sent.arg(0))

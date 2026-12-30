@@ -16,6 +16,10 @@ env:
   RUSTIK_NIGHTLY: nightly-2026-10-01
 
 jobs:
+  checks:
+    if: github.event_name == 'push' && github.event.created
+    uses: ./.github/workflows/check.yml
+
   linux:
     if: github.event_name == 'workflow_dispatch' || github.event.created
     name: Debian ${{ matrix.arch }}
@@ -111,7 +115,7 @@ jobs:
 
   publish:
     name: Publish GitHub Release
-    needs: assemble
+    needs: [assemble, checks]
     if: github.event_name == 'push' && github.ref_type == 'tag' && github.event.created
     runs-on: ubuntu-24.04
     timeout-minutes: 10

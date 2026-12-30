@@ -605,7 +605,7 @@ impl Chat {
                     if joining {
                         b.change(&self.features, Change::Join(who.into()))?;
                         if own {
-                            b.rejoin =
+                            b.rejoin |=
                                 self.features.channel(target) || target.starts_with(['!', '+']);
                             b.joined = true;
                             b.join_names = true;

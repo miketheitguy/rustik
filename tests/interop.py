@@ -87,7 +87,8 @@ def scenario(binary, home, peer, port):
         # the daemon using explicit plaintext on loopback with no secrets.
         with socket.socket() as closed:
             closed.bind(("127.0.0.1", 0))
-            profile = dict(Server="127.0.0.1", Port=closed.getsockname()[1], Nick="Tester")
+            profile = dict(Server="127.0.0.1", Port=closed.getsockname()[1], Nick="Tester",
+                           LinuxSandbox={"ExtraPorts": [port]})
 
             def exercise(terminal):
                 expect_screen(terminal, b"offline")

@@ -34,8 +34,12 @@ def client_auth(binary, home, profile, identity, version, assign=False):
                 expect_screen(term, b"offline")
                 type_line(term, "/cert assign labnet 1")
                 expect_screen(term, b"Assigned")
+                # A cursor-show escape can still belong to the assignment
+                # frame. Wait for a response drawn after clearing so the
+                # terminal cannot reuse individual letters of the network name.
                 type_line(term, "/clear")
-                expect_screen(term, b"\x1b[?25h")
+                type_line(term, "/alias")
+                expect_screen(term, b"No aliases")
                 type_line(term, "/cert assignments")
                 expect_screen(term, b"LabNet")
                 type_line(term, "/quit")

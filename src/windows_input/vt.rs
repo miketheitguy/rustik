@@ -103,10 +103,11 @@ impl Decoder {
                 self.since = None;
                 return None;
             }
-            self.since = None;
             if self.seq.len() == 2 || !('@'..='~').contains(&ch) {
+                self.since = Some(Instant::now());
                 return None;
             }
+            self.since = None;
             let event = match &self.seq[2..] {
                 "200~" => {
                     self.paste = Some(Paste {
@@ -192,6 +193,17 @@ mod tests {
     use super::*;
     fn feed(d: &mut Decoder, s: &str) -> Vec<Event> {
         s.encode_utf16().filter_map(|u| d.unit(u)).collect()
+    }
+    #[test]
+    fn incomplete_navigation_expires_without_swallowing_input() {
+        for prefix in ["\x1b[", "\x1bO", "\x1b[1;"] {
+            let mut d = Decoder::default();
+            assert!(feed(&mut d, prefix).is_empty());
+            assert!(d.since.is_some());
+            d.since = Some(Instant::now() - ESC_WAIT);
+            assert_eq!(d.idle(), None);
+            assert_eq!(feed(&mut d, "x"), [key(KeyCode::Char('x'))]);
+        }
     }
     #[test]
     fn fragmented_paste_keeps_controls_as_data() {

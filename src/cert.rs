@@ -372,6 +372,11 @@ impl Catalog {
                     notices.push(format!("Enrollment in progress or locked · {label}"));
                     continue;
                 };
+                // A second scanner may have preserved this directory while
+                // we waited. Never move a replacement or an unmarked directory.
+                if !path.join(".rustik-pending").try_exists()? {
+                    continue;
+                }
                 if !path.join(".rustik-complete").try_exists()? {
                     let mut nonce = [0u8; 16];
                     getrandom::fill(&mut nonce)
@@ -389,6 +394,9 @@ impl Catalog {
             let cert = path.join("certificate.pem");
             let key = path.join("private-key.pem");
             if private_file(&key).is_err() || !cert.symlink_metadata().is_ok_and(|m| m.is_file()) {
+                notices.push(format!(
+                    "Unusable certificate directory · {label} · inspect it or choose a new name"
+                ));
                 continue;
             }
             if let Ok(der) = read_cert(&cert) {
@@ -479,8 +487,9 @@ impl Catalog {
         };
         let key = dir.join("private-key.pem");
         let path = dir.join("certificate.pem");
+        write(&dir.join(".rustik-pending"), "")
+            .context("Could not mark the new directory · inspect it or choose a new name")?;
         let save = || -> Result<()> {
-            write(&dir.join(".rustik-pending"), "")?;
             write(&path, &cert.pem())?;
             write(&key, &pem)?;
             write(&dir.join(".rustik-complete"), "")
@@ -823,7 +832,17 @@ fn unfinished_enrollment_is_preserved_and_retryable() -> Result<()> {
         fs::read_to_string(saved.path().join("certificate.pem"))?,
         "interrupted"
     );
+    // An interruption before the marker leaves an empty directory. It is
+    // indistinguishable from a user-created one, so report it and leave it alone.
     fs::DirBuilder::new().mode(0o700).create(&dir)?;
+    notices.clear();
+    Catalog::default().scan(&root, &mut notices)?;
+    assert!(dir.is_dir());
+    assert!(
+        notices
+            .iter()
+            .any(|s| s.contains("Lab") && s.contains("inspect"))
+    );
     fs::remove_dir_all(root)?;
     Ok(())
 }

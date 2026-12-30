@@ -30,7 +30,7 @@ struct Batch {
     data: zeroize::Zeroizing<String>,
     offset: usize,
     pong: bool,
-    deadline: Instant,
+    deadline: Pin<Box<tokio::time::Sleep>>,
 }
 
 type Close = Pin<Box<dyn Future<Output = ()>>>;
@@ -85,7 +85,7 @@ impl Connection {
             data,
             offset: 0,
             pong,
-            deadline: Instant::now() + Duration::from_secs(10),
+            deadline: Box::pin(tokio::time::sleep(Duration::from_secs(10))),
         });
         Ok(())
     }
@@ -96,7 +96,7 @@ impl Connection {
         let Some(batch) = self.queue.front_mut() else {
             return Ok(false);
         };
-        tokio::time::timeout_at(batch.deadline, async {
+        let write = async {
             while batch.offset < batch.data.len() {
                 let n = self
                     .stream
@@ -107,9 +107,14 @@ impl Connection {
             }
             self.stream.flush().await?;
             Ok::<_, anyhow::Error>(())
-        })
-        .await
-        .context("IRC write timed out")??;
+        };
+        // read_any drops its temporary read future after each poll. Keep the
+        // timer and its waker on the batch even when no other event arrives.
+        tokio::select! {
+            biased;
+            _ = &mut batch.deadline => bail!("IRC write timed out"),
+            result = write => result?,
+        }
         self.queued -= batch.data.len();
         let pong = batch.pong;
         self.queue.pop_front();
@@ -852,10 +857,27 @@ mod tests {
         Ok(())
     }
 
+    #[tokio::test(start_paused = true)]
+    async fn stalled_write_wakes_the_shared_poller_without_ui_ticks() -> Result<()> {
+        let (mut s, _peer) = online(1)?;
+        s.receive(b"PING :slow\r\n").await?;
+        let mut buf = [0; 64];
+        let start = Instant::now();
+        let (_, result) = tokio::time::timeout(
+            Duration::from_secs(11),
+            crate::read_any(std::slice::from_mut(&mut s), 0, &mut buf),
+        )
+        .await?;
+        assert_eq!(result.unwrap_err().to_string(), "IRC write timed out");
+        assert_eq!(start.elapsed(), Duration::from_secs(10));
+        assert_eq!(s.chat.status.pongs_sent, 0);
+        Ok(())
+    }
+
     #[tokio::test]
     async fn interrupted_rejoin_keeps_intent_until_part() -> Result<()> {
         let (mut s, _peer) = online(1024)?;
-        s.receive(b":irc 001 Tester :hi\r\n:Tester JOIN !ABCDEroom\r\n:Tester JOIN #manual\r\n")
+        s.receive(b":irc 001 Tester :hi\r\n:irc 005 Tester CHANTYPES=#~ :supported\r\n:Tester JOIN !ABCDEroom\r\n:Tester JOIN #manual\r\n:Tester JOIN ~custom\r\n")
             .await?;
         for _ in 0..2 {
             s.offline();
@@ -866,12 +888,14 @@ mod tests {
             let State::Online(c) = &s.state else { panic!() };
             assert_eq!(
                 c.queue[0].data.as_str(),
-                "JOIN !ABCDEroom\r\nJOIN #manual\r\n"
+                "JOIN !ABCDEroom\r\nJOIN #manual\r\nJOIN ~custom\r\n"
             );
+            // Rejoin confirmation can arrive before a fresh 005.
+            s.receive(b":Tester JOIN ~custom\r\n").await?;
         }
         s.receive(b":Tester JOIN #manual\r\n:Tester PART #manual\r\n")
             .await?;
-        assert_eq!(s.chat.rejoin_targets(), ["!ABCDEroom"]);
+        assert_eq!(s.chat.rejoin_targets(), ["!ABCDEroom", "~custom"]);
         Ok(())
     }
 

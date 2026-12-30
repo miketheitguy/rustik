@@ -45,7 +45,7 @@ For a managed identity, choose a unique name and run a command such as the follo
 /cert create Libera alg=P-384 cn="IRC pseudonym" o=Example c=US
 ```
 
-Rustik creates `certificates/Libera/certificate.pem` and `certificates/Libera/private-key.pem` beside the profile. The private key is **unencrypted**. Keep the directory private and protect backups. Creation refuses to replace existing files. Wait for the completion message before quitting. If creation is interrupted, Rustik preserves an unfinished, marked directory under a unique .incomplete- name on the next startup. Retry creation after recovery. Review any preserved files as private material.
+Rustik creates `certificates/Libera/certificate.pem` and `certificates/Libera/private-key.pem` beside the profile. The private key is **unencrypted**. Keep the directory private and protect backups. Creation refuses to replace existing files. Wait for the completion message before quitting. If creation is interrupted, Rustik preserves an unfinished, marked directory under a unique .incomplete- name on the next startup. Retry creation after recovery. If even the marker could not be written, inspect the unmarked directory or choose a different name. Rustik leaves unmarked directories in place. Review any preserved files as private material.
 
 For a managed PEM identity, `/cert select` stores `Sasl` as `EXTERNAL`, `ClientCertProvider` as `PEM`, and the SHA-512 digest of the leaf certificate DER in `ClientCertThumbprint`. Existing `ClientCert` and `ClientKey` paths still work for external files and chains. Choose one method per profile. Restart after adding files or inserting a token.
 
