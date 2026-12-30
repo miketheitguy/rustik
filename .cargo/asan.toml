@@ -1,3 +1,4 @@
 [target.x86_64-pc-windows-msvc]
+runner = ["python", "-I", "tools/windows_asan.py"]
 rustflags = ["-Z", "sanitizer=address"]
 rustdocflags = ["-Z", "sanitizer=address"]

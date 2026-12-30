@@ -190,13 +190,13 @@ Save the unmodified [Modern IRC HTML](https://modern.ircdocs.horse/) as `target/
 
 ### Security checks
 
-Run `python tools/security.py` on Windows x64 and `python3 tools/security.py` on Linux x86-64 from the repository root. These local checks work independently of GitHub Actions. Install `cargo-deny`, the pinned `nightly-2026-10-01` toolchain with `rust-src` and `miri`, and the normal platform build tools. Windows needs the MSVC ASan runtime on PATH. Linux needs `cargo-fuzz` and a C++ compiler.
+Run `python tools/security.py` on Windows x64 and `python3 tools/security.py` on Linux x86-64 from the repository root. These local checks work independently of GitHub Actions. Install `cargo-deny`, the pinned `nightly-2026-10-01` toolchain with `rust-src` and `miri`, and the normal platform build tools. On Windows, install the C++ AddressSanitizer component in Visual Studio Installer. Linux needs `cargo-fuzz` and a C++ compiler.
 
 The runner checks the application and fuzz lockfiles against RustSec and source policy, runs parser mutations, and executes the wire tests under Miri. Windows additionally runs the AddressSanitizer suite. Linux runs 10,000 coverage-guided libFuzzer cases with AddressSanitizer against the actual wire and ISUPPORT parsers. The seeds are tracked. Generated corpus entries and crash files stay local. Reproduce a failure with `cargo +nightly-2026-10-01 fuzz run irc <artifact>` and add a minimized regression case.
 
 A Windows unit test simulates policy read and write failures and checks that Rustik still tries later protections. A disposable child tests the effective policy bits after two startup attempts. The opt-in temporary AppContainer tests also request these protections before Passport preflight and Downloads review. The Linux strict sandbox test checks the startup notice and exercises allowed and denied operations in a child process.
 
-Run `cargo deny --locked check advisories`, `cargo clippy --locked --all-targets -- -D warnings` and `cargo test --locked`. For Windows releases use an x64 Visual Studio developer shell with the Windows SDK and the pinned nightly with rust-src. The optional ASan test also needs the MSVC AddressSanitizer runtime on PATH.
+Run `cargo deny --locked check advisories`, `cargo clippy --locked --all-targets -- -D warnings` and `cargo test --locked`. For Windows releases use an x64 Visual Studio developer shell with the Windows SDK and the pinned nightly with rust-src. Run the optional AddressSanitizer (ASan) test from the repository root with Python 3 on `PATH`.
 
 ```powershell
 cargo test-release
@@ -204,5 +204,7 @@ cargo test-release
 cargo +nightly-2026-10-01 --config .cargo/windows-nightly.toml --config .cargo/asan.toml test --locked --profile asan --target-dir target/asan
 dumpbin /headers /loadconfig target\release\rustik.exe
 ```
+
+The [Windows ASan runner](../tools/windows_asan.py) uses an existing x64 runtime on `PATH` or finds it with Visual Studio's `vswhere.exe`. It adds the compiler folder only to the test process's environment. If the [MSVC runtime DLL](https://learn.microsoft.com/en-us/cpp/sanitizers/asan-known-issues?view=msvc-170) is missing, the runner stops in the terminal before Windows can display a missing-DLL dialog. Run ASan tests through Cargo with the configuration shown above. Launching the test executable directly skips this check.
 
 Inspect both executable headers for high entropy ASLR, dynamic base, NX compatibility, CET compatibility and populated Guard CF tables. The Windows release scripts rebuild the Rust standard library and request stack protectors on all functions. The `hardened` feature checks the effective target flags in `build.rs`. PE headers alone cannot establish stack canary coverage. EH continuation guard is omitted because the AWS-LC assembly objects lack the required metadata. No linker override suppresses that diagnostic. ASan covers instrumented Rust code and the rebuilt standard library. Native dependencies use their own compiler settings.

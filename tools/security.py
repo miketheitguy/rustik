@@ -20,7 +20,7 @@ def main():
     run("cargo", "test", "--locked", "--", "mutated_", "pcp_peer_rejects_spoofed_replies")
     run("cargo", NIGHTLY, "miri", "test", "--locked", "--bin", "rustik", "wire::tests")
     if sys.platform == "win32":
-        # The MSVC AddressSanitizer runtime must be on PATH.
+        # The Cargo runner in .cargo/asan.toml locates the MSVC runtime.
         run("cargo", NIGHTLY, "--config", ".cargo/windows-nightly.toml",
             "--config", ".cargo/asan.toml", "test", "--locked", "--profile", "asan",
             "--target-dir", "target/asan", "--bin", "rustik")

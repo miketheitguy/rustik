@@ -111,7 +111,7 @@ The [local skills](.agents/skills/) are self-contained snapshots. Follow Rustik'
 ## Security checks introduced in 0.1.17
 
 - Before configuration or worker startup, both Windows builds request ACG without opt-outs, strict handles, image load restrictions and restricted DLL search. Treat each request independently. Continue startup on failure and preserve unrelated policy bits. Test irreversible settings in a fresh process. ARM64 PAC-RET includes leaf functions.
-- Run `tools/security.py` on both hosts for RustSec, Miri, sanitizers and fuzz coverage. Keep checks runnable locally alongside GitHub Actions.
+- Run `tools/security.py` on both hosts for RustSec, Miri, sanitizers and fuzz coverage. Keep checks runnable locally alongside GitHub Actions. On Windows, run AddressSanitizer tests through Cargo with [the ASan configuration](.cargo/asan.toml) so the [runner](tools/windows_asan.py) locates the MSVC runtime before launching the test. Running the test executable directly skips this check.
 - [Release packages](.github/workflows/release.yml) supports a build-only manual run and publication on a new matching `vMAJOR.MINOR.PATCH` tag when Actions is enabled. Keep build jobs read-only and grant release write access only to the publish job. Preserve both native Linux builds, both unsigned Windows packages, the bundle and checksums. See [release instructions](docs/development.md#publish-a-github-release).
 - `packaging/windows/build-signed.ps1` requires a trusted code-signing identity and timestamp service. Keep its output separate from the existing unsigned upgrade line. Never use an IRC identity or change machine trust to sign a build.
 
