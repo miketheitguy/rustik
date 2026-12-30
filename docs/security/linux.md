@@ -1,6 +1,6 @@
 # Linux isolation
 
-Run `./rustik` as your regular user. Type `/security` to see the sandbox mode, the Landlock feature level (ABI), and the memory protections Rustik applied at startup. Keep **Strict** for normal use. You can [add an IRC port](../configuration.md#linux-sandbox-settings) without changing modes.
+Run `./rustik` as your regular user. The startup messages show the sandbox mode and the Landlock feature level (ABI). Keep **Strict** for normal use. You can [add an IRC port](../configuration.md#linux-sandbox-settings) without changing modes.
 
 [Security guide](README.md) · [Linux installation](../../packaging/linux/README.md) · [Ident setup](../identd.md)
 
@@ -56,7 +56,7 @@ The client fixes its list of IRC ports at startup. Restart after adding a port t
 
 ## Protection from other processes
 
-The ABI in `/security` tells you which additional checks the kernel supports. Rustik explicitly enables the rights it understands. A kernel upgrade alone doesn't add every future restriction.
+The Landlock ABI tells you which additional checks the kernel supports. Rustik explicitly enables the rights it understands. A kernel upgrade alone doesn't add every future restriction.
 
 **File changes (ABI 1–3).** The first level covers file opens, execution, listing, creation, and removal. Rustik leaves cross-directory moves and links blocked and, from ABI 3, denies in-place truncation through new file opens. These checks limit where a compromised process can move or erase data.
 

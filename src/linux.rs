@@ -184,23 +184,14 @@ fn client_policy(options: &Config, root: &Path, version: i32) -> Result<()> {
     landlock_policy::enforce(rules, version, false)
 }
 
-// Capture successful enforcement, including failures tolerated in compatibility
-// mode. Reopening procfs after confinement would require extra privileges.
-static SECURITY: std::sync::OnceLock<Vec<String>> = std::sync::OnceLock::new();
-
-pub fn security_report() -> &'static [String] {
-    SECURITY.get().map_or(&[], Vec::as_slice)
-}
-
-fn apply(label: &str, result: Result<()>, strict: bool, notices: &mut Vec<String>) -> Result<bool> {
+fn apply(label: &str, result: Result<()>, strict: bool, notices: &mut Vec<String>) -> Result<()> {
     if let Err(e) = result {
         if strict {
             return Err(e).with_context(|| format!("Linux sandbox requires {label}"));
         }
         notices.push(format!("WARNING · {label} unavailable · {e}"));
-        return Ok(false);
     }
-    Ok(true)
+    Ok(())
 }
 
 pub fn prepare(
@@ -209,20 +200,19 @@ pub fn prepare(
     child: Option<u32>,
 ) -> Result<(Config, Vec<String>)> {
     let strict = options.linux.policy.mode == Mode::Strict;
-    let hardware = kernel::hardware_status();
-    let mut notices = vec![hardware.clone()];
+    let mut notices = vec![kernel::hardware_status()];
     kernel::set(libc::PR_SET_NO_NEW_PRIVS, 1).context("Setting no_new_privs")?;
     kernel::set(libc::PR_SET_DUMPABLE, 0).context("Disabling process dumps")?;
     if let Err(e) = crate::vault::linux::prepare() {
         notices.push(format!("YubiKey unavailable · {e}"));
     }
-    let mdwe = apply(
+    apply(
         "MDWE",
         kernel::set(libc::PR_SET_MDWE, libc::PR_MDWE_REFUSE_EXEC_GAIN.into()).map_err(Into::into),
         strict,
         &mut notices,
     )?;
-    let sealed = apply("mseal", kernel::seal_executable(), strict, &mut notices)?;
+    apply("mseal", kernel::seal_executable(), strict, &mut notices)?;
     if options.use_server_password {
         options.linux.server = Some(Password::load(
             "RUSTIK_SERVER_PASSWORD",
@@ -286,18 +276,8 @@ pub fn prepare(
     }
     filter::install(false, child).context("Installing seccomp filter")?;
     let mode = if strict { "strict" } else { "compatibility" };
-    let summary = format!("Linux sandbox · {mode} · Landlock ABI {version} · seccomp");
-    let state = |ok| if ok { "on" } else { "unavailable" };
-    let _ = SECURITY.set(vec![
-        summary.clone(),
-        "At startup · no_new_privs on · dumps off · capabilities cleared".into(),
-        format!(
-            "MDWE · {} · executable mseal · {}",
-            state(mdwe),
-            state(sealed)
-        ),
-        hardware,
-    ]);
-    notices.push(summary);
+    notices.push(format!(
+        "Linux sandbox · {mode} · Landlock ABI {version} · seccomp"
+    ));
     Ok((options, notices))
 }

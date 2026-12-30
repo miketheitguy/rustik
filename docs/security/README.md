@@ -1,6 +1,6 @@
 # Security model
 
-A sandbox limits what Rustik can do on your computer if a bug gives someone control of the client. Type `/security` to see the Windows build and process policies or the Linux sandbox settings, even while offline. For the connection and login result, press **F2**.
+A sandbox limits what Rustik can do on your computer if a bug gives someone control of the client. For the connection and login result, press **F2**.
 
 [Documentation](../README.md) · [Configuration](../configuration.md) · [Troubleshooting](../troubleshooting.md)
 
@@ -19,9 +19,8 @@ Use the guide for the build you run. Each diagram opens in draw.io if you downlo
 Use these local checks to find out which settings took effect.
 
 1. Run `/config` to find the profile Rustik loaded.
-2. Run `/security` to check the Windows build and process policies or the Linux sandbox at startup.
-3. Press **F2** to check the server, TLS version, key exchange, SASL result, and account.
-4. If you use certificates, run `/cert assignments` to check which servers can use them. For certificate details, use `/cert show 1` with your certificate's number.
+2. Press **F2** to check the server, TLS version, key exchange, SASL result, and account.
+3. If you use certificates, run `/cert assignments` to check which servers can use them. For certificate details, use `/cert show 1` with your certificate's number.
 
 ## What the sandbox can't protect
 

@@ -54,7 +54,7 @@ Each edit must leave a valid profile. Disable ident before removing its alias. R
 
 ## Sandbox settings
 
-**Windows.** Run `/security` to identify the [MSIX](security/windows.md) or desktop build. You can't change package permissions in your profile. To stop answering ident requests, run `/set IdentEnabled off` and restart Rustik.
+**Windows.** Your profile can't change [MSIX package permissions](security/windows.md). To stop answering ident requests, run `/set IdentEnabled off` and restart Rustik.
 
 ### Linux sandbox settings
 
@@ -75,7 +75,7 @@ Keep `Strict` unless you've reviewed [what Compatibility gives up](security/linu
    }
    ```
 
-4. Restart Rustik. Run `/security` to check the mode, then retry the connection on the port you added.
+4. Restart Rustik. Check the sandbox mode in the startup messages, then retry the connection on the port you added.
 
 The names and mode values are case-sensitive. Each list applies to a different process.
 

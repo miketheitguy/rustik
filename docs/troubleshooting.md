@@ -1,6 +1,6 @@
 # Troubleshooting
 
-Start with the failing stage. If Rustik opens, use `/config` for the active profile, **F2** for connection and account state, `/go 0` for server replies, and `/security` for process protections. Record the exact operation and error code. Remove personal information and secrets before sharing output.
+Start with the failing stage. If Rustik opens, use `/config` for the active profile, **F2** for connection and account state, and `/go 0` for server replies. Record the exact operation and error code. Remove personal information and secrets before sharing output.
 
 [Documentation](README.md) · [First connection](getting-started.md) · [Security model](security/README.md)
 

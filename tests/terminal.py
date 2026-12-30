@@ -89,9 +89,6 @@ def exchange(listener, terminal, context, version, group):
                 expect_screen(terminal, '"Café'.encode())
                 type_line(terminal, "/servers show Libera")
                 expect_screen(terminal, b"irc.libera.chat")
-                type_line(terminal, "/security")
-                # Windows Terminal may advance across spaces with cursor escapes.
-                expect_screen(terminal, b"Arbitrary" if os.name == "nt" else b"MDWE")
                 type_line(terminal, "/servers add TestNet irc://127.0.0.1:1")
                 type_line(terminal, f"/servers add TestNet ircs://127.0.0.1:{port}")
                 type_line(terminal, "/connect testNET")

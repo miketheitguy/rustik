@@ -21,7 +21,6 @@ const HELP: &str = "\x02Connections\x02
 /switch number
 /dropserver  (offline)
 /status  (SASL and MOTD)
-/security
 /features
 /quit [reason]
 \x02Server list\x02
@@ -453,27 +452,6 @@ impl Chat {
             );
         }
         let output = match cmd.as_str() {
-            "SECURITY" => {
-                ensure!(args.is_empty(), "Use /security without arguments");
-                self.info(format!(
-                    "Process security · {} · {}",
-                    std::env::consts::ARCH,
-                    if cfg!(feature = "hardened") {
-                        "hardened build"
-                    } else {
-                        "development build"
-                    }
-                ));
-                #[cfg(windows)]
-                for line in crate::windows_security::report() {
-                    self.info(line);
-                }
-                #[cfg(target_os = "linux")]
-                for line in crate::linux::security_report() {
-                    self.info(line.clone());
-                }
-                return Ok(vec![]);
-            }
             "SERVICES" => {
                 ensure!(args.is_empty(), "Use /services or /config ServiceAliases");
                 for row in self.services.list() {
@@ -913,23 +891,6 @@ mod tests {
         let mut c = Chat::new("me", Login::default());
         c.login.ready = true;
         c
-    }
-
-    #[test]
-    fn security_is_local_offline_and_cannot_be_shadowed() {
-        let mut c = Chat::new("me", Login::default());
-        for ready in [false, true] {
-            c.login.ready = ready;
-            assert_eq!(c.dispatch("/SECURITY").unwrap(), Action::Send(vec![]));
-            assert!(c.dispatch("/security anything").is_err());
-            assert!(c.dispatch("/alias security /msg victim $*").is_err());
-        }
-        assert!(
-            c.current()
-                .log
-                .iter()
-                .any(|row| row.body.contains("Process security"))
-        );
     }
 
     #[test]

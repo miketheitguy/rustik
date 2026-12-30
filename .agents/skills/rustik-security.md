@@ -7,7 +7,7 @@ Use this checklist with either Rustik platform skill. Paths start at the reposit
 - Preserve Rust 2024, tracked lockfiles, `--locked`, release overflow checks, stripped symbols and panic abort. Keep the `Cargo.toml` denies for unsafe code, unsafe operations in unsafe functions, undocumented unsafe blocks, unwrap and expect. Audit narrow exceptions. Abort skips destructors, so handle recoverable failures with `Result`.
 - At each FFI call check ABI, structure version and size, alignment, initialized fields, lengths, pointer ranges, ownership and error returns. Document safety locally. Match allocators and close owned handles exactly once, including on partial failure. Retain buffers, callbacks and provider state through native completion even after future cancellation. Keep panics inside Rust.
 - Keep the current-thread Tokio loop responsive. Bound work, poll sessions fairly, retain connection futures across cancellation and restore the terminal on exit. Run slow setup, device work and attachment review off the loop. Exercise synchronous providers interactively for blocking.
-- Keep `/security` local, reserved and available offline. F2 reports negotiated properties, SASL status, account and disconnect reason. Never log passwords, PINs, credential IDs, PRF outputs, seeds, real profiles or transcripts. Clear sensitive buffers promptly and zeroize on drop, including outbound batches. Preserve dependency zeroization features.
+- F2 reports negotiated properties, SASL status, account and disconnect reason. Never log passwords, PINs, credential IDs, PRF outputs, seeds, real profiles or transcripts. Clear sensitive buffers promptly and zeroize on drop, including outbound batches. Preserve dependency zeroization features.
 
 ## Profile, endpoint and transport
 

@@ -2,9 +2,9 @@
 
 If someone takes control of [Rustik MSIX](../../packaging/windows/README.md) through a malicious IRC message, **they can read your chats, change Rustik's settings, and use the network**. Windows still blocks direct access to private files like your SSH key by default.
 
-The sandbox limits what Rustik can reach. Process protections limit what can run inside Rustik. Type `/security` to check them, even offline.
+The sandbox limits what Rustik can reach. Process protections limit what can run inside Rustik.
 
-[Files](#files-and-folders) · [Registry](#registry-access) · [Other apps](#processes-services-and-devices) · [Network and certificates](#why-the-package-asks-for-three-permissions) · [Process protections](#process-protections) · [Check your build](#check-your-build)
+[Files](#files-and-folders) · [Registry](#registry-access) · [Other apps](#processes-services-and-devices) · [Network and certificates](#why-the-package-asks-for-three-permissions) · [Process protections](#process-protections)
 
 ## What Windows keeps separate
 
@@ -176,7 +176,7 @@ Windows [restricts loopback by default](https://learn.microsoft.com/en-us/window
 
 Before reading your profile, Rustik [requests four protections](../../src/windows_security.rs). They control which memory can run as code, where Windows searches for libraries, which libraries it can load, and how it handles invalid references.
 
-**Startup continues if a request fails.** Rustik still tries the remaining protections. The examples below assume the relevant policies are active. [Check your build](#check-your-build) to see which ones took effect.
+**Startup continues if a request fails.** Rustik still tries the remaining protections. The examples below assume the relevant policies are active.
 
 ### Can someone run a chat message as code?
 
@@ -227,34 +227,9 @@ The MSIX column shows what happens when each protection takes effect. The standa
 
 </details>
 
-## Check your build
+## Running the isolated build
 
-1. On Windows 11 24H2 (build 26100.2161 or later), run `rustik` through the installed alias in Windows Terminal.
-2. Type `/security` and look for **Windows · MSIX build**. This identifies the executable. Rustik leaves AppContainer and app silo enforcement to Windows and doesn't query either token flag.
-3. Read each result separately. If you see `Block remote images · on` alongside `Restricted DLL search · setup failed`, Windows still blocks remote DLLs. The attempt to narrow the search path failed.
-
-| Result | What it means |
-| --- | --- |
-| `set at startup` or `setup failed` | Windows accepted or rejected the DLL search request at launch. |
-| `on` | The current policy matches the setting Rustik checks. |
-| `off` | The current policy doesn't fully match that setting. |
-| `unknown` | Rustik couldn't determine the state. |
-
-<details>
-<summary>Match each /security result to the examples</summary>
-
-| Look for | Effect when active |
-| --- | --- |
-| `Arbitrary Code Guard (no opt-out)` | Prevents [turning message data into executable code](#can-someone-run-a-chat-message-as-code). |
-| `Restricted DLL search` | Skips [folders included only through the current directory or PATH](#which-copy-of-a-dll-can-load). |
-| `Block remote images` | Rejects libraries on network shares. |
-| `Block low-integrity images` | Rejects libraries marked Low integrity. |
-| `Prefer System32` | Searches `System32` before the app folder. |
-| `Strict handles` | Raises an exception on [invalid handle use](#what-happens-if-rustik-closes-a-file-twice). |
-
-The report also shows Control Flow Guard, Strict CFG, and either the x64 user shadow stack or ARM64 user pointer authentication. Rustik reports these separately from its four startup requests.
-
-</details>
+On Windows 11 24H2 (build 26100.2161 or later), run `rustik` through the [installed alias](../../packaging/windows/README.md) in Windows Terminal. Windows enforces AppContainer and app silo isolation when it launches the package.
 
 The sandbox can't hide messages from your terminal, the IRC server, or privileged software on your PC. See the [security model](README.md#what-the-sandbox-cant-protect) for other limits.
 

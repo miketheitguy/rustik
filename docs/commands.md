@@ -62,7 +62,6 @@ If a touchscreen scrolls the host terminal, use the on-screen paging controls or
 | `/ignore Ada`, `/ignore *!*@*.example.org` | Hide matching messages, notices, tag messages and invitations |
 | `/ignore`, `/unignore Ada` | List masks or remove a mask |
 | `/clear`, `/clear -all` | Clear scrollback, input history and unread counts for this conversation or all conversations on this server |
-| `/security` | Show [local process protections](security/README.md#check-a-running-client) without sending IRC traffic |
 | `/help`, `/help topic`, `/raw HELP` | Read local help or ask the server for help |
 
 The topic stays above chat. The nicklist uses the server’s highest prefix rank first, then its nickname ordering. Below 24 columns Rustik hides the list to preserve chat space. Server timestamps use UTC.

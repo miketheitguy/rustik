@@ -40,7 +40,7 @@ x86-64 requests branch and return protection. ARM64 requests branch protection. 
 
 1. Run the [Rust checks](../development.md#check-a-change) for the target platform and feature set.
 2. Build with the release scripts. Inspect the actual PE or ELF files and test the packaged paths.
-3. Run a loopback TLS session, verify `/security`, and compare **F2** with the server-side result.
+3. Run a loopback TLS session and compare **F2** with the server-side result.
 4. Record which checks used a guest, an installed package, a native CPU, and a physical authenticator. Keep skipped hardware checks separate from passed tests.
 
 See [test procedures](../../tests/README.md) for the exact commands and prerequisites.

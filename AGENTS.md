@@ -89,7 +89,7 @@ The [local skills](.agents/skills/) are self-contained snapshots. Follow Rustik'
 ### Windows
 
 - See [packaging/windows/README.md](packaging/windows/README.md). Build one MSIX bundle containing native x64 and ARM64 packages with the same functionality, identity and version. Keep the `rustik.exe` console app execution alias and Windows 11 24H2 app silo requirements in `packaging/windows/AppxManifest.xml`.
-- Windows applies AppContainer trust and the app silo runtime through the MSIX manifest. Keep these declarations in package tests. Rustik does not query either token flag at startup. `/security` identifies the build and reports process policies. `src/config.rs` requires an absolute package-local folder before profile access. Never add a full-trust fallback.
+- Windows applies AppContainer trust and the app silo runtime through the MSIX manifest. Keep these declarations in package tests. Rustik does not query either token flag at startup. `src/config.rs` requires an absolute package-local folder before profile access. Never add a full-trust fallback.
 - Preserve `internetClientServer` for IRC and inbound ident, `privateNetworkClientServer` for local network and router access, and `sharedUserCertificates` for user certificates. Keep profile-relative files inside LocalState. Use the Downloads broker for files the user agrees to receive. Avoid broad filesystem grants.
 - An isolated certificate can appear in Rustik but be absent from the desktop certificate manager. Preserve the existing store behavior. A Windows Hello prompt depends on OS and provider policy. Reproduce package-specific issues under the installed alias and distinguish them from ordinary desktop or temporary AppContainer results.
 
@@ -110,8 +110,7 @@ The [local skills](.agents/skills/) are self-contained snapshots. Follow Rustik'
 
 ## Security checks introduced in 0.1.17
 
-- Keep `/security` local, reserved and usable offline. Windows reads current process policy through `src/windows_security.rs`. Linux records the results of sandbox installation before the terminal starts. Avoid opening new procfs paths or granting extra syscalls for status reporting.
-- Before configuration or worker startup, both Windows builds request ACG without opt-outs, strict handles, image load restrictions and restricted DLL search. Treat each request independently. Continue startup on failure and preserve unrelated policy bits. Report DLL search setup and query current mitigation policies on demand with `/security`. Test irreversible settings in a fresh process. ARM64 PAC-RET includes leaf functions.
+- Before configuration or worker startup, both Windows builds request ACG without opt-outs, strict handles, image load restrictions and restricted DLL search. Treat each request independently. Continue startup on failure and preserve unrelated policy bits. Test irreversible settings in a fresh process. ARM64 PAC-RET includes leaf functions.
 - Run `tools/security.py` on both hosts for RustSec, Miri, sanitizers and fuzz coverage. Keep checks runnable locally alongside GitHub Actions.
 - [Release packages](.github/workflows/release.yml) supports a build-only manual run and publication on a new matching `vMAJOR.MINOR.PATCH` tag when Actions is enabled. Keep build jobs read-only and grant release write access only to the publish job. Preserve both native Linux builds, both unsigned Windows packages, the bundle and checksums. See [release instructions](docs/development.md#publish-a-github-release).
 - `packaging/windows/build-signed.ps1` requires a trusted code-signing identity and timestamp service. Keep its output separate from the existing unsigned upgrade line. Never use an IRC identity or change machine trust to sign a build.

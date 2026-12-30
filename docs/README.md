@@ -15,7 +15,7 @@
 
 ## Check your security settings
 
-Type `/security` to see the Windows build and process protections or the Linux sandbox settings. Press **F2** to check the connection and account.
+Press **F2** to check the connection and account.
 
 | I want to… | Guide |
 | --- | --- |

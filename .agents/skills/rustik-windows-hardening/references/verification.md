@@ -13,7 +13,7 @@ cargo test --locked --features msix
 git diff --check
 ```
 
-- `windows_security::tests::isolation_in_disposable_process` checks initialization twice and effective policy bits in a child. It also checks the `/security` build label. Rustik leaves AppContainer and app silo enforcement to Windows.
+- `windows_security::tests::isolation_in_disposable_process` checks initialization twice and effective policy bits in a child. Rustik leaves AppContainer and app silo enforcement to Windows.
 - Run `python tools/security.py` on Windows x64 with cargo-deny, pinned nightly, rust-src, Miri and the MSVC ASan runtime. It checks both lockfiles for advisories and sources, parser mutations, spoofed PCP replies, Miri wire tests and the separate ASan profile. `cargo test-release` uses unwind for tests. Keep ASan and unwind tests separate from production evidence.
 - Run `python tests/terminal.py target/release/rustik.exe` and the equivalent `tests/certificates.py`, `tests/conformance.py` and `tests/ident.py` commands for relevant desktop paths. Use pywinpty and OpenSSL per the test guide. Check F2 against the loopback peer and test continued PING service during prompts. Loopback skips real gateway discovery.
 - For pinning and deferred signing run `cargo test --locked --bin rustik assign` and `cargo test --locked --bin rustik vault`. Test real USB recovery and cancellation separately.

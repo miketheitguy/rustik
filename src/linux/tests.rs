@@ -42,6 +42,22 @@ fn validate_policy() {
 }
 
 #[test]
+fn memory_protection_failures_follow_sandbox_mode() -> Result<()> {
+    let mut notices = Vec::new();
+    for label in ["MDWE", "mseal"] {
+        let unavailable = || Err(anyhow::anyhow!("unsupported"));
+        assert!(apply(label, unavailable(), true, &mut notices).is_err());
+        assert!(notices.is_empty());
+        apply(label, unavailable(), false, &mut notices)?;
+        assert_eq!(
+            notices.pop(),
+            Some(format!("WARNING · {label} unavailable · unsupported"))
+        );
+    }
+    Ok(())
+}
+
+#[test]
 fn credentials_are_bounded_and_preserve_utf8() {
     assert!(Password::new("", false).is_err());
     assert!(Password::new("x\0y", false).is_err());
@@ -153,11 +169,9 @@ fn strict_policy() -> Result<()> {
         return Ok(());
     }
     let (config, notices) = prepare(profile, &root, None)?;
-    assert!(
-        security_report()
-            .iter()
-            .any(|row| row.contains("MDWE · on · executable mseal · on"))
-    );
+    assert!(notices.contains(&format!(
+        "Linux sandbox · strict · Landlock ABI {abi} · seccomp"
+    )));
     println!("{notices:?}");
     assert_eq!(config.linux.sasl.as_ref().unwrap().as_str(), "café");
     config.linux.check_port(7001)?;

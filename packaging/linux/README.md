@@ -123,13 +123,13 @@ The list replaces the defaults and accepts up to 16 nonzero ports. An empty list
 
 Run Rustik as a regular user with a trusted profile and no unrelated open files. The client prepares the profile, certificate providers, and optional helper before installing its sandbox. It starts IRC connections only after setup succeeds. You don't need to install a policy file.
 
-Strict mode requires Linux 6.12 or later, Landlock ABI 6 or higher, procfs, synchronized seccomp filters, memory-deny-write-execute (MDWE), `mseal`, and enough locked memory for configured passwords. Check `/security` for the startup result. See [mode requirements](../../docs/security/linux.md#strict-and-compatibility-modes) before choosing Compatibility.
+Strict mode requires Linux 6.12 or later, Landlock ABI 6 or higher, procfs, synchronized seccomp filters, memory-deny-write-execute (MDWE), `mseal`, and enough locked memory for configured passwords. See [mode requirements](../../docs/security/linux.md#strict-and-compatibility-modes) before choosing Compatibility.
 
 To use a different IRC port, [edit `LinuxSandbox.ExtraPorts` and restart](../../docs/configuration.md#linux-sandbox-settings). Keep Strict mode. Use `IdentGatewayPorts` only for the helper's router connections.
 
 ## Landlock policy and its limits
 
-The [Landlock diagram and permission guide](../../docs/security/linux.md) explains each exception for the client and the helper. When testing a deployment, check the kernel ABI in `/security` against the following implementation details.
+The [Landlock diagram and permission guide](../../docs/security/linux.md) explains each exception for the client and the helper. When testing a deployment, compare the Landlock ABI shown at startup with the following implementation details.
 
 | ABI | What to check |
 | --- | --- |
