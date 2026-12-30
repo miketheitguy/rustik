@@ -111,7 +111,7 @@ The [server list](../../src/servers.rs) uses a different save method. Rustik loc
 
 Keep unrelated secrets out of this directory. Landlock lets Rustik read, write, create, and remove regular files throughout the tree. It can list `themes/` but can't list the top-level folder. Knowing a filename can be enough to open it.
 
-The packaged AppArmor profile narrows access to the server list, its lock and temporary files, JSON themes, and encrypted YubiKey records. Both policies must allow a file operation. Neither protects a secret you put in a file Rustik can already read.
+The packaged AppArmor profile narrows access to the server list, its lock and temporary files, JSON themes, and encrypted YubiKey records. Theme extensions can use any mix of upper and lower case. Keep the original `yubikey-<hash>.json` filename, including all 64 lowercase hexadecimal digits. Both policies must allow a file operation.
 
 ### Certificates and USB keys
 

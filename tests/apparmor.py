@@ -72,6 +72,27 @@ def check_hid_policy(name):
             assert allowed & (read | write) == expected, (name, path, result)
 
 
+def check_data_files(name, root):
+    # Use the normal home layout, outside the integration fixtures' overrides.
+    for first in "0123456789abcdef":
+        path = root / f"yubikey-{first}{'0' * 63}.json"
+        if name == "rustik":
+            with path.open("xb") as output:
+                output.write(b"fixture")
+            assert path.read_bytes() == b"fixture"
+        else:
+            denied(os.open, path, os.O_RDONLY)
+            denied(os.open, path, os.O_WRONLY)
+    if name == "rustik":
+        for suffix in ("json", "JSON", "JsOn"):
+            path = root / "themes" / f"Example.{suffix}"
+            path.write_bytes(b"fixture")
+            assert path.read_bytes() == b"fixture"
+        for slot in ("a" * 63, "a" * 65, "0" * 63 + "g", "A" * 64):
+            denied(os.open, root / f"yubikey-{slot}.json", os.O_CREAT | os.O_WRONLY)
+        denied(os.open, root / "themes/Example.txt", os.O_CREAT | os.O_WRONLY)
+
+
 def probe(name, config, unrelated, mode):
     # Use a short-lived child without Landlock or seccomp to attribute each
     # denial to AppArmor. No access to actual user secrets is attempted.
@@ -86,6 +107,7 @@ def probe(name, config, unrelated, mode):
     if mode == "complain":
         assert unrelated.read_bytes() == b"fixture"
         return
+    check_data_files(name, unrelated.parent / ".rustik")
     if name == "rustik":
         assert config.read_bytes()
         # Include the provider's dependencies even on runners without USB.

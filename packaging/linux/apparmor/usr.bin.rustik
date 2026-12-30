@@ -1,6 +1,9 @@
 abi <abi/4.0>,
 include <tunables/global>
 
+# Eight lowercase hexadecimal digits. A vault slot contains eight such groups.
+@{rustik_hex8}=[0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f]
+
 profile rustik /usr/bin/rustik {
   include <abstractions/rustik-runtime>
   /usr/bin/rustik mr,
@@ -37,8 +40,8 @@ profile rustik /usr/bin/rustik {
   owner @{HOME}/.rustik/servers.json.lock wk,
   owner @{HOME}/.rustik/servers.[0-9]*.tmp rw,
   owner @{HOME}/.rustik/themes/ rw,
-  owner @{HOME}/.rustik/themes/*.json rw,
-  owner @{HOME}/.rustik/yubikey-[0-9]*.json rw,
+  owner @{HOME}/.rustik/themes/*.[jJ][sS][oO][nN] rw,
+  owner @{HOME}/.rustik/yubikey-@{rustik_hex8}@{rustik_hex8}@{rustik_hex8}@{rustik_hex8}@{rustik_hex8}@{rustik_hex8}@{rustik_hex8}@{rustik_hex8}.json rw,
 
   # Certificates and transactional recovery under the default profile.
   owner @{HOME}/.config/rustik/certificates/ rw,
