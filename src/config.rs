@@ -491,15 +491,12 @@ mod registry {
         opened: std::io::Result<RegKey>,
         fallback: impl FnOnce() -> Result<(Config, Editor)>,
     ) -> Result<(Config, Editor)> {
-        // Only the initial HKCU probe can be skipped. Setup must still check
+        // Skip a denied initial HKCU probe silently. Setup must still check
         // the key for existing settings before writing and verify the save.
         if let Err(error) = &opened
             && error.raw_os_error()
                 == Some(windows_sys::Win32::Foundation::ERROR_ACCESS_DENIED as i32)
         {
-            eprintln!(
-                r"Opening HKCU\{path} failed ({error}). Checking for config.json before setup."
-            );
             return fallback();
         }
         let values = read_opened(path, opened)?;

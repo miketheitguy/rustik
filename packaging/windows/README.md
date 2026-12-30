@@ -116,7 +116,7 @@ The unpackaged Windows client uses `HKCU\Software\rustik` by default. [Windows m
 
 ### Diagnosing a registry denial
 
-Starting in 0.1.28, error 5 on the initial open of `HKCU\Software\rustik` triggers a warning. MSIX checks `LocalState\config.json` and desktop checks `%APPDATA%\rustik\config.json`. If the file is absent, setup opens. Desktop setup tries to create the key and verifies the saved settings. MSIX setup uses the private registry. Leave the key's permissions unchanged. Errors accessing `RustikProfile` or reading values after the key opens still stop startup.
+Starting in 0.1.29, Rustik silently skips `HKCU\Software\rustik` if Windows denies the initial open with error 5. MSIX checks `LocalState\config.json` and desktop checks `%APPDATA%\rustik\config.json`. If the file is absent, setup opens. Desktop setup tries to create the key and verifies the saved settings. MSIX setup uses the private registry. Leave the key's permissions unchanged. Errors accessing `RustikProfile` or reading values after the key opens still stop startup.
 
 If setup reports a denial, record the operation and Windows error code shown before the JSON prompt. Version 0.1.3.0 could combine two errors in a single message. Error 6801 on `RegCreateKeyTransactedW` means the transaction resource manager is inactive. The ordinary `RegCreateKeyExW` retry can fail independently. Starting in 0.1.4.0, the isolated build skips the transacted call entirely.
 

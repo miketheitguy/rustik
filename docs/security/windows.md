@@ -55,7 +55,7 @@ The [bundle tests](../../tests/msix.py) inspect the x64 and ARM64 packages. To d
 
 Run `/config` before editing a file or registry value. It's easy to change the desktop profile while the package is reading its own settings.
 
-Windows can let you open your desktop registry key while denying the MSIX app the same access. Both builds warn you if Windows denies the initial HKCU lookup. They check their own JSON file next and offer setup if it is missing. Errors reading the private profile, reading an already opened key or parsing a profile still stop startup.
+Windows can let you open your desktop registry key while denying the MSIX app the same access. If Windows denies the initial HKCU lookup, both builds check their own JSON file without displaying a warning. If the file is missing, setup opens. Errors reading the private profile, reading an already opened key or parsing a profile still stop startup.
 
 | Search order | Installed MSIX | Desktop |
 | --- | --- | --- |
