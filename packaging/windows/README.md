@@ -76,10 +76,10 @@ $publisher = 'CN=Rustik Development, OID.2.25.3117293689139843176544077305949569
 ./packaging/windows/build.ps1 -Publisher $publisher
 ```
 
-Only install an unsigned executable bundle you built or independently verified. Windows requires elevation for unsigned executable packages. On the test machine, close Rustik and run the following from the repository root in elevated PowerShell.
+Install an unsigned executable bundle only if you built it or independently verified it. Close Rustik and open elevated PowerShell in the folder containing `rustik.msixbundle`. For a local build, that folder is `target\msix`.
 
 ```powershell
-Add-AppxPackage -Path .\target\msix\rustik.msixbundle -AllowUnsigned
+Add-AppxPackage -Path .\rustik.msixbundle -AllowUnsigned
 Get-AppxPackage -Name Rustik.Client | Select-Object Version, Architecture, Publisher
 ```
 

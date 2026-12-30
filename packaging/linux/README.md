@@ -4,9 +4,18 @@
 
 ## Start a packaged build
 
-Use the GNU/Linux archive matching your architecture. Check the target system for compatible glibc and libgcc_s versions. The default strict sandbox requires Linux 6.12 or later with the [required kernel features](#policy). No capabilities are required for the IRC client. Only the optional [ident worker](#ident) may need permission to bind TCP 113.
+Run `dpkg --print-architecture` to choose `rustik_<version>_amd64.deb` or `rustik_<version>_arm64.deb`. Check the [kernel requirements](#policy) first. Strict mode requires Linux 6.12 or later and the listed kernel features.
 
-Extract the archive for your architecture and run `./rustik` as your regular user in a UTF-8 terminal. Keep `rustik-ident` next to it if you use ident. The first launch asks for your server, TLS port and nickname. The defaults connect to Libera.Chat with a generated guest nickname. Type `/quit` to cancel before saving. The new JSON profile uses mode 0600 under `$XDG_CONFIG_HOME/rustik` or `~/.config/rustik`. New configuration directories use mode 0700. Existing profiles and explicitly configured paths keep their current behavior.
+In the folder containing the verified package, replace `VERSION` with the version you downloaded and run the following commands.
+
+```sh
+sudo apt install ./rustik_VERSION_$(dpkg --print-architecture).deb
+rustik
+```
+
+Only installation needs administrator privileges. The package installs both programs in `/usr/bin` and includes [AppArmor profiles](#apparmor). If you keep settings or keys in custom locations, [check file access](../../docs/security/linux.md#allow-a-custom-file) before upgrading. Only the optional [ident worker](#ident) may need permission to bind TCP 113.
+
+The first launch asks for your server, TLS port and nickname. The defaults connect to Libera.Chat with a generated guest nickname. Type `/quit` to cancel before saving. The new JSON profile uses mode 0600 under `$XDG_CONFIG_HOME/rustik` or `~/.config/rustik`. New configuration directories use mode 0700. Existing profiles and explicitly configured paths keep their current behavior.
 
 Use `/help` for commands, F2 for server status and F3 to release the mouse for text selection. On a server advertising SASL EXTERNAL, run `/cert setup` to view Linux certificate options. Register the public SHA-512 fingerprint with your network before using `/cert use` to switch the saved login. Linux supports managed PEM keys and existing PKCS#11 identities.
 
@@ -135,7 +144,7 @@ The list replaces the defaults and accepts up to 16 nonzero ports. An empty list
 
 ## Policy
 
-Run Rustik as a regular user with a trusted profile and no unrelated open files. The client prepares the profile, certificate providers, and optional helper before installing its sandbox. It starts IRC connections only after setup succeeds. You don't need to install a policy file.
+Run Rustik as a regular user with a trusted profile and no unrelated open files. When AppArmor enforces the packaged profiles, it restricts each program from launch. Rustik opens the profile, prepares certificate providers and starts the optional ident worker before applying Landlock and seccomp to the client. It starts IRC connections after setup succeeds.
 
 Strict mode requires Linux 6.12 or later, Landlock ABI 6 or higher, procfs, synchronized seccomp filters, memory-deny-write-execute (MDWE), `mseal`, and enough locked memory for configured passwords. See [mode requirements](../../docs/security/linux.md#strict-and-compatibility-modes) before choosing Compatibility.
 

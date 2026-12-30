@@ -6,15 +6,15 @@ Connect to Libera.Chat and join a channel using a guest nickname. You need a UTF
 
 ## Choose a build
 
-Use the x64 or ARM64 build matching your system. If you have the source tree, follow [Build Rustik](development.md#build-rustik) first.
+Choose the build for your system. The [release workflow](development.md#publish-a-github-release) produces unsigned Windows packages, Ubuntu packages, and `SHA256SUMS`. If you’re building from source, follow [Build Rustik](development.md#build-rustik).
 
 | Build | Before launch | Start |
 | --- | --- | --- |
-| Windows desktop ZIP | Extract the archive. Install the matching Visual C++ runtime if needed. | In PowerShell, open the extracted folder and run `.\rustik.exe` |
-| Windows isolated MSIX bundle | Use Windows 11 24H2 with app silo support and the matching VCLibs framework. Follow the [package installation guide](../packaging/windows/README.md#sign-and-verify-on-a-test-system). | Open Windows Terminal as the installing user and run `rustik` |
-| GNU/Linux archive | Extract the archive. Keep `rustik-ident` beside the client if you use ident. Check [kernel requirements](../packaging/linux/README.md#policy). | Run `./rustik` as your regular user |
+| Windows desktop, built locally | Install the Visual C++ runtime for x64 or ARM64 if needed. | Open the folder containing the [desktop build](development.md#build-rustik) in PowerShell and run `.\rustik.exe` |
+| Windows MSIX | Use Windows 11 24H2 with app silo support and the matching VCLibs framework. Install the [unsigned development bundle](../packaging/windows/README.md#unsigned-development-bundle) only if you have verified it. | Open Windows Terminal as the installing user and run `rustik` |
+| Ubuntu | [Install the Debian package](../packaging/linux/README.md#start-a-packaged-build) for amd64 or arm64. It includes the ident worker and both AppArmor profiles. | Run `rustik` as your regular user |
 
-The MSIX bundle contains both Windows architectures. An [unsigned development bundle](../packaging/windows/README.md#unsigned-development-bundle) needs a separate deployment procedure. Use a verified signed bundle for the standard installation steps. Use the installed `rustik` alias so Windows can apply the package settings and provide access to local app data.
+On Windows, use `rustik.msixbundle` for upgrades. It contains both architectures. If you have a [signed bundle](../packaging/windows/README.md#sign-and-verify-on-a-test-system), follow the instructions for that publisher. Back up your profile before changing package families.
 
 ## Create a profile
 

@@ -69,7 +69,7 @@ First-run setup defaults to the registry. If the package can't save `RustikProfi
 
 ### When two windows save settings
 
-If you change your nickname in one window, an older copy of your profile might still be open in another. Rustik refuses to save over the newer settings. Restart the second copy of Rustik and try the edit again.
+If you change your nickname in one window, another window might still have the old profile open. Rustik checks for changes before saving. If it reports a conflict, restart the second copy and try the edit again.
 
 If the store is busy, wait for the other save to finish and retry. For a changed server list, review the entry with a command such as `/servers show Libera` before repeating the edit.
 

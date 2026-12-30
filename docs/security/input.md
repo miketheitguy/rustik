@@ -37,4 +37,4 @@ See [chat state](../../src/chat.rs), [input history](../../src/chat/recall.rs), 
 
 [CTCP](../../src/chat/ctcp.rs) responds privately, including to requests in joined channels. Six replies per ten seconds per connection limit amplification. FINGER and USERINFO return `Private`. VERSION identifies the client, TIME reports UTC, and PING echoes its payload. Unknown commands and notices receive no automatic reply. DCC offers initiate no transfer.
 
-IRC server PING is separate from CTCP. A client must keep answering server probes during scrolling, selection, or a YubiKey prompt. The [terminal test](../../tests/terminal.py) exercises this behavior with a local server.
+IRC server PING is separate from CTCP. The [terminal test](../../tests/terminal.py) checks that Rustik answers a local server while you scroll or select text. The [handshake test](../../src/vault/tests/handshake.rs) simulates a slow YubiKey prompt and checks that the runtime can still handle `/status` and generate a PONG.

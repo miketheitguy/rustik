@@ -98,7 +98,7 @@ The [client](../../src/main.rs) drops inherited capabilities before it reads you
 
 Rustik keeps `config.json` open. That's why `/set` can save a nickname even though Rustik can't create `notes.txt` beside the profile.
 
-![An open file descriptor lets Rustik update config.json after Landlock takes effect. Other files in the folder stay out of reach.](linux-profile.drawio.png)
+![AppArmor can restrict access from launch. Rustik opens config.json before applying Landlock and keeps the file open so /set can save changes.](linux-profile.drawio.png)
 
 Run `/config` to find the active profile. A read-only profile works at startup. To save changes, the [editor](../../src/config/editor.rs) needs a writable regular file with one link.
 

@@ -1,4 +1,4 @@
-//! First launch runs before sandboxing, terminal raw mode or networking.
+//! First launch runs before client Landlock, seccomp, terminal raw mode or networking. AppArmor may already apply.
 #[cfg(all(windows, feature = "msix"))]
 use super::package_registry;
 #[cfg(all(windows, not(feature = "msix")))]

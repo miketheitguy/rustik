@@ -45,7 +45,7 @@ With multiple credentials, specify `reuse=NUMBER` or `new`. The number refers to
 1. Attach a separate PIN-configured USB key. On Linux, attach both keys before starting Rustik.
 2. Run `/cert yubikey add-backup 1 new` for a fresh backup credential. To reuse a credential already on the backup key, replace `new` with `reuse=2` using its catalogue number.
 3. Unlock the source, then approve the backup on the other device. Verify both entries have the same certificate fingerprint and different credential labels.
-4. Select and test the backup with the original key disconnected. Restart after changing devices on Linux.
+4. Select the backup, close Rustik, and disconnect the original key. Restart Rustik with the backup attached and verify that you can sign in.
 
 Keep each `yubikey-<SHA-256>.json` file byte-for-byte intact. Desktop Windows uses `%USERPROFILE%\.rustik`, MSIX uses package LocalState, and Linux uses `~/.rustik`. Copy the files to protected storage. Reformatting JSON changes its hash. Losing every usable file and hardware pair loses access. Private-key export is disabled.
 
