@@ -16,8 +16,10 @@ rustflags = [
 ]
 
 [profile.release]
-rustflags = ["-C", "link-arg=/DEBUG:NONE"]
+trim-paths = "object"
+rustflags = ["-C", "link-arg=/DEBUG:NONE", "-Z", "ub-checks=yes", "-C", "link-arg=/WX"]
 
 [unstable]
+trim-paths = true
 profile-rustflags = true
 build-std = ["std", "panic_unwind"]

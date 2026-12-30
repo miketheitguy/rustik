@@ -81,6 +81,8 @@ The Linux helper policy test uses fresh subprocesses for Direct, Auto and Auto w
 
 On Linux, `tests/ident.py` also starts the release worker with a private socket pair and checks its effective, permitted, inherited and ambient capability sets in procfs. It checks that seccomp filtering and `no_new_privs` are active while the listener is open. Run on a host with the default procfs visibility or in a disposable guest.
 
+The [ELF](elf.py) and [PE](msix.py) checks reject known build paths, writable executable sections or segments, and missing Rust safety diagnostics. The Windows checks distinguish the desktop startup DLL search policy from MSIX package resolution. The diagnostics are a smoke test for the pinned compiler. Recheck them when updating Rust.
+
 The CFI probe runs separately with the client's release flags. It checks that a matching indirect call succeeds and a mismatched pointer type triggers a trap. For the GNU ld fallback, run the probe from that build with `disabled` and expect both calls to return. Run cross-built binaries on the target architecture.
 
 The harness launches rustik without arguments and supplies a temporary UTF-8 JSON profile through `RUSTIK_CONFIG`. It leaves normal profiles untouched.

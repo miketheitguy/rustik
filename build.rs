@@ -17,7 +17,7 @@ fn main() {
         println!("cargo:rerun-if-env-changed=RUSTIK_CFI");
         let branch = match env::var("CARGO_CFG_TARGET_ARCH").as_deref() {
             Ok("x86_64") => "cf-protection=full",
-            Ok("aarch64") => "branch-protection=bti,pac-ret,gcs",
+            Ok("aarch64") => "branch-protection=bti,pac-ret,leaf,gcs",
             _ => panic!("Unsupported hardened Linux architecture"),
         };
         let cfi = match env::var("RUSTIK_CFI").as_deref() {
@@ -34,6 +34,8 @@ fn main() {
             );
         }
         for pair in [
+            ["-Z", "ub-checks=yes"],
+            ["-C", "link-arg=-Wl,--fatal-warnings"],
             ["-Z", "stack-protector=all"],
             ["-Z", branch],
             ["-C", "relocation-model=pic"],
@@ -64,6 +66,11 @@ fn main() {
             "cargo:warning=For stack-protected Windows releases run ./packaging/windows/release.ps1"
         );
         return;
+    }
+    // Use LOAD_LIBRARY_SEARCH_DEFAULT_DIRS even before main. Packaged apps
+    // need the Windows package dependency graph to resolve VCLibs.
+    if env::var_os("CARGO_FEATURE_MSIX").is_none() {
+        println!("cargo:rustc-link-arg-bin=rustik=/DEPENDENTLOADFLAG:0x1000");
     }
     for pair in [
         ["-Z", "stack-protector=all"],

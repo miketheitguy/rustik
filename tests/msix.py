@@ -2,9 +2,13 @@
 import argparse
 from io import BytesIO
 from pathlib import Path
+import runpy
 import struct
 import xml.etree.ElementTree as ET
 from zipfile import ZipFile
+
+# The packaging script runs Python in isolated mode, without the script directory.
+check_paths = runpy.run_path(str(Path(__file__).with_name("build_paths.py")))["check_paths"]
 
 TARGET = Path(__file__).resolve().parents[1] / "target"
 ARCHES = {"x64": ("x86_64", 0x8664), "arm64": ("aarch64", 0xAA64)}
@@ -38,6 +42,15 @@ def check_platform(root):
 
 
 def check_negative_fixtures():
+    check_paths(b"src/main.rs\0/cargo/registry/src/example.c", "relative paths")
+    for sample in (rb"C:\Users\Sam\CARGO~1\example.c", b"/home/sam/crate/src/lib.rs",
+                   str(TARGET / "rustik.pdb").encode("utf-16-le")):
+        try:
+            check_paths(sample, "fixture")
+        except RuntimeError:
+            continue
+        raise AssertionError("Accepted embedded build path")
+
     image = bytearray(512)
     struct.pack_into("<II", image, 112 + 6*8, 4096, 28)
     struct.pack_into("<III", image, 240 + 12, 4096, 128, 320)
@@ -56,8 +69,11 @@ def check_negative_fixtures():
         raise AssertionError(f"{check.__name__} accepted invalid package metadata")
 
 
-def check_image(path, arch):
+def check_image(path, arch, *, packaged):
     image = path.read_bytes()
+    check_paths(image, path.name)
+    # Smoke check for the pinned standard library's UB diagnostics.
+    assert b"unsafe precondition(s) violated" in image, "Missing Rust UB check diagnostics"
     pe, = struct.unpack_from("<I", image, 0x3c)
     assert image[pe:pe+4] == b"PE\0\0"
     machine, sections = struct.unpack_from("<HH", image, pe+4)
@@ -76,9 +92,17 @@ def check_image(path, arch):
     assert length >= 148, "Missing load configuration"
     for i in range(sections):
         header = opt + size + 40*i
+        characteristics, = struct.unpack_from("<I", image, header + 36)
+        assert characteristics & 0xa0000000 != 0xa0000000, "Writable executable section"
+    for i in range(sections):
+        header = opt + size + 40*i
         rva, length, raw = struct.unpack_from("<III", image, header + 12)
         if rva <= config and config + 148 <= rva + length:
             base = raw + config - rva
+            # IMAGE_LOAD_CONFIG_DIRECTORY64.DependentLoadFlags. Packaged
+            # imports use the package graph, desktop uses DEFAULT_DIRS.
+            load_flags, = struct.unpack_from("<H", image, base + 78)
+            assert load_flags == (0 if packaged else 0x1000), "Unexpected DLL search flags"
             cookie, = struct.unpack_from("<Q", image, base + 88)
             table, count, guard = struct.unpack_from("<QQI", image, base + 128)
             assert cookie and table and count and guard & 0x500 == 0x500, "Missing security cookie or CFG table"
@@ -121,7 +145,7 @@ def check_package(bundle, identity, entry):
     assert int(entry.attrib["Size"]) == bundle.getinfo(package).file_size
     target = ARCHES[arch][0] + "-pc-windows-msvc"
     binary = TARGET / "msix-build" / target / "release/rustik.exe"
-    check_image(binary, arch)
+    check_image(binary, arch, packaged=True)
     with ZipFile(BytesIO(bundle.read(package))) as z:
         assert sorted(z.namelist()) == sorted([
             "rustik.exe", "Assets/StoreLogo.png", "Assets/Square44.png",
@@ -201,5 +225,5 @@ if __name__ == "__main__":
             desktop = TARGET / "release"
             if arch == "arm64":
                 desktop /= "arm64"
-            check_image(desktop / "rustik.exe", arch)
+            check_image(desktop / "rustik.exe", arch, packaged=False)
     check_bundle(args.bundle, args.publisher)

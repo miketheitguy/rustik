@@ -238,7 +238,7 @@ Suppose Sam starts Rustik in `Downloads`. Both that folder and `System32` contai
 - **[Restricted DLL search](https://learn.microsoft.com/en-us/windows/win32/dlls/dynamic-link-library-security)** keeps the app directory, explicitly registered directories, and `System32`. Windows skips a folder included only because it's the current directory or on `PATH`.
 - **Image loading** prefers `System32` over the app folder. It blocks [remote libraries](https://learn.microsoft.com/en-us/defender-endpoint/exploit-protection-reference#block-remote-images) and [low-integrity libraries](https://learn.microsoft.com/en-us/defender-endpoint/exploit-protection-reference#block-low-integrity-images). These blocks apply even when a program supplies a full path. Windows calls executable files such as DLLs *images*.
 
-Windows loads initial dependencies before Rustik can change these settings.
+Windows loads initial dependencies before Rustik can change these settings. The MSIX build keeps the package dependency graph available for the Visual C++ runtime.
 
 ### What happens if Rustik closes a file twice?
 
@@ -265,6 +265,18 @@ The MSIX column shows what happens when each protection takes effect. The standa
 | Make data pages executable | — | Possible | Blocked | Arbitrary Code Guard |
 
 </details>
+
+### Protections built into the executable
+
+The [release build](builds.md#windows) adds checks before you install the package. Some protections also need support from Windows and your processor.
+
+| Protection | What it guards against | Why it helps |
+| --- | --- | --- |
+| Build path removal | Including the builder's personal folders in error messages. | You can report a source location without sharing the builder's account name. |
+| Rust safety checks | Some invalid memory operations, such as using a pointer with the wrong alignment. | The client can stop at the mistake before it corrupts other data. |
+| Native C checks | Some buffer overruns on x64 and uninitialized data on ARM64. | Stricter stack checks on x64 help catch overwrites. On ARM64, Clang clears eligible local variables before use. |
+| Control Flow Guard | A damaged function pointer sending execution to an unexpected address. | Windows checks indirect calls against allowed destinations. |
+| Return protection | A change to the address where a function resumes its caller. | Compatible x64 systems can check a second copy of that address. ARM64 builds sign return addresses, even in functions that call no others. |
 
 ## Running the isolated build
 

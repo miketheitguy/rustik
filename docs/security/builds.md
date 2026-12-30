@@ -10,6 +10,18 @@ Use this page to review a release candidate. The build scripts, executable metad
 - Release overflow checks catch arithmetic errors. Panic abort stops execution after a failed invariant, at the cost of skipping normal destructor cleanup. Zeroization on drop cannot cover an abort.
 - The release scripts rebuild the Rust standard library with the pinned nightly and stack protection. [Build checks](../../build.rs) reject missing required options in hardened builds. An ordinary release profile build lacks this evidence.
 
+### What the release build adds
+
+These protections apply to the distributed executables. They complement the permissions Windows and Linux enforce when Rustik runs.
+
+| Protection | What it guards against | Why it helps |
+| --- | --- | --- |
+| [Source path remapping](https://doc.rust-lang.org/rustc/remap-source-paths.html) | A panic message or native source reference revealing the builder's account and directory names. | A report can still identify the source file and line without exposing a personal folder. |
+| [Rust safety checks](https://doc.rust-lang.org/unstable-book/compiler-flags/ub-checks.html) | Some invalid uses of unsafe operations, such as a misaligned pointer. | The program can stop before using invalid data. A failed check ends the process without normal cleanup. |
+| Fatal linker warnings | Shipping a program after the linker reports a problem with its security metadata. | The build fails so the maintainer can investigate the warning. |
+
+The release profiles use Cargo's `trim-paths = "object"` and `-Z ub-checks=yes`. The [path check](../../tests/build_paths.py) looks for known build directories and common home-directory source paths in the final bytes. It can't detect every custom path. The PE and ELF tests also look for the pinned Rust library's safety diagnostics. Finding a diagnostic doesn't prove every unsafe operation has a check.
+
 ## Windows
 
 [Windows release script](../../packaging/windows/release.ps1) · [Compiler configuration](../../.cargo/windows-nightly.toml)
@@ -21,6 +33,11 @@ Use this page to review a release candidate. The build scripts, executable metad
 | Stack protection | Detect selected stack overwrites | Rust stack-protector flags, native compiler flags, and security cookie |
 | x64 CET compatibility | Declare compatibility with hardware shadow stacks | Linker flag and PE inspection. Enforcement depends on Windows and hardware. |
 | ARM64 BTI and PAC-RET | Restrict branch landing sites and sign return addresses using the B key | Inspect emitted landing pads and signed returns. Assembly needs independent review. |
+| Native x64 [`/sdl`](https://learn.microsoft.com/en-us/cpp/build/reference/sdl-enable-additional-security-checks?view=msvc-170) | Catch additional C mistakes and apply stricter stack checks | Inspect the MSVC compilation of AWS-LC |
+| Native ARM64 [automatic initialization](https://clang.llvm.org/docs/UsersManual.html) | Reduce accidental disclosure of old stack contents | Check Clang's `-ftrivial-auto-var-init=zero` option |
+| Desktop [startup DLL search](https://learn.microsoft.com/en-us/cpp/build/reference/dependentloadflag?view=msvc-170) | Loading an unexpected library from the working directory or `PATH` before Rustik starts | Check `DependentLoadFlags` for `0x1000` on desktop and the default value on MSIX |
+
+The desktop search includes the application folder, Windows system directory and explicitly registered directories. A System32-only search would also remove the application folder from that list. MSIX keeps the [packaged search order](https://learn.microsoft.com/en-us/windows/win32/dlls/dynamic-link-library-search-order#search-order-for-packaged-apps) so Windows can resolve the VCLibs dependency. Both builds use `/WX` at link time.
 
 Run `python tests/msix.py --desktop` after building both desktop architectures and the bundle. [The test](../../tests/msix.py) compares packaged binaries with the hardened builds and checks the manifest. It cannot establish native ARM64 runtime enforcement on an x64 host.
 
@@ -28,13 +45,26 @@ Run `python tests/msix.py --desktop` after building both desktop architectures a
 
 [Linux release script](../../packaging/linux/release.sh) · [ELF checks](../../tests/elf.py) · [CFI probe](../../tests/cfi.py)
 
-The release script checks position-independent executables, full RELRO, a non-executable stack, no writable executable segments, and stack-check support. These checks apply to the client and ident helper.
+The release script checks position-independent executables, full RELRO, a non-executable stack, no writable executable segments, and stack-check support. These checks apply to the client and ident helper. The linker treats warnings as errors with `--fatal-warnings`.
+
+GCC [initializes eligible C variables to zero](https://gcc.gnu.org/onlinedocs/gcc/Optimize-Options.html#index-ftrivial-auto-var-init). This reduces the chance of sending old stack contents when native code forgets to fill in a field. It doesn't wipe a password after use or cover handwritten assembly.
 
 LLVM control-flow integrity (CFI) checks types at indirect calls. Rustik enables it by default on both architectures with linker-plugin LTO and LLD. A runtime probe exercises a valid call and a deliberately mismatched one. A successful negative test traps the latter.
 
 **Coverage limits.** The Rust instrumentation excludes native AWS-LC code. [The exception list](../../packaging/linux/cfi.ignore) covers specific dynamically resolved functions and provider boundaries where matching LLVM type metadata is unavailable. Review it whenever the toolchain or native dependencies change. The pinned LLD lacks the GNU memory-seal ELF property. Runtime MDWE and `mseal` remain separate controls.
 
-x86-64 requests branch and return protection. ARM64 requests branch protection. A compiler request cannot establish that every linked object has a given property or that hardware enforces it. Rustik does not require ARM64 Guarded Control Stack.
+x86-64 requests branch and return protection. ARM64 requests [return address signing](https://doc.rust-lang.org/unstable-book/compiler-flags/branch-protection.html) even in leaf functions, which call no other functions. A changed return address is harder to use to redirect execution. Rust and GCC also request branch target identification. Rust requests Guarded Control Stack (GCS) support, and GCC does so when the target compiler accepts it. The final ELF properties depend on all the linked objects. Rustik doesn't require GCS.
+
+## Options under evaluation
+
+Keep each experiment separate from production until it passes the release checks.
+
+| Option | What still needs verification |
+| --- | --- |
+| Windows [exception continuation protection](https://learn.microsoft.com/en-us/cpp/build/reference/guard-enable-eh-continuation-metadata?view=msvc-170) | Even with the C compiler option, x64 AWS-LC assembly triggers `LNK2047`. Retry after the dependency supplies compatible metadata. Never force the link. |
+| Windows [Spectre mitigation](https://learn.microsoft.com/en-us/cpp/build/reference/qspectre?view=msvc-170) | The compiler accepts the option. Check runtime library availability and measure coverage and cost across Rust, C and assembly before adopting it. |
+| Linux register clearing | GCC can clear selected registers on return. Measure signing and connection costs and check the remaining assembly coverage. |
+| Linux native CFI and ELF sealing | Extending CFI to AWS-LC needs compatible native LLVM objects and provider tests. The bundled LLD rejects `-z memory-seal`. The GNU ld comparison build can emit it but lacks Rust CFI. |
 
 ## Release checks
 

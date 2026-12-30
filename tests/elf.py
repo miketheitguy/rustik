@@ -4,9 +4,12 @@ import os
 import re
 import subprocess
 import sys
+from build_paths import check_paths
 
 
 def check(binary):
+    contents = binary.read_bytes()
+    check_paths(contents, binary.name)
     env = dict(os.environ, LC_ALL="C")
     text = subprocess.check_output(
         ["readelf", "-W", "-h", "-l", "-S", "-d", "-n", "--dyn-syms", binary],
@@ -17,6 +20,7 @@ def check(binary):
         if not ok:
             raise RuntimeError(f"{binary}: {description}")
 
+    require(b"unsafe precondition(s) violated" in contents, "missing Rust UB check diagnostics")
     require(re.search(r"Type:\s+DYN", text) and " PIE" in text, "missing PIE")
     require("GNU_RELRO" in text and "BIND_NOW" in text, "missing full RELRO")
     require(re.search(r"GNU_STACK.* RW ", text), "missing non-executable stack")
@@ -36,9 +40,8 @@ def check(binary):
     # loader's compatibility notes. A sample cannot prove full coverage.
     section = re.search(r"\]\s+\.text\s+PROGBITS\s+\w+\s+(\w+)\s+(\w+)", text)
     require(section, "missing .text section")
-    with binary.open("rb") as image:
-        image.seek(int(section[1], 16))
-        code = image.read(int(section[2], 16))
+    start = int(section[1], 16)
+    code = contents[start:start + int(section[2], 16)]
     if "X86-64" in text:
         require(bytes.fromhex("f30f1efa") in code, "missing ENDBR64")
         if "SHSTK" not in text:

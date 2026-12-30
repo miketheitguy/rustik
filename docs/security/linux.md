@@ -192,13 +192,17 @@ Auto reads `/proc/net/route`, `/proc/net/ipv6_route`, and `/proc/net/if_inet6` w
 
 *Linux checks the requested memory permissions. It doesn't scan the text for malicious content.*
 
-In Strict mode, Linux applies several [memory protections](../../src/linux/kernel.rs) even if Rustik has a bug.
+A [hardened release](builds.md#linux) combines compiler checks with [Linux memory protections](../../src/linux/kernel.rs). These examples assume Strict mode.
 
 | Protection | What it guards against | Why it helps |
 | --- | --- | --- |
 | Seccomp memory rules | Requests to allocate executable memory or add execute permission. | A message can sit in memory for display without becoming runnable code. |
 | [Memory-deny-write-execute (MDWE)](https://man7.org/linux/man-pages/man2/PR_SET_MDWE.2const.html) | Making a data page executable or creating a page that allows both writing and execution. | Even if the filter misses a request, Linux still checks the memory permissions. |
 | [Memory sealing](https://docs.kernel.org/userspace-api/mseal.html) (`mseal`) | Removing or changing the permissions of protected parts of the running program. | It's harder to replace Rustik's own code in memory. |
+| [Rust safety checks](builds.md#what-the-release-build-adds) | Some unsafe operations using invalid memory addresses. | A failed check stops the program before it uses the bad address. |
+| Native C initialization | Accidentally reading data left on the stack by a previous function. | GCC initializes eligible variables to zero. |
+| [Control-flow integrity](builds.md#linux) | A corrupted function pointer calling a function with an incompatible type. | Rust checks covered indirect calls before handing over control. Native libraries have separate coverage. |
+| ARM64 return signing | Tampering with the address where a function should return. | On supported processors, even functions that call no others can check their return address. |
 | Disabled crash dumps | Saving a copy of the process's memory after a crash. | Chats and credentials are less likely to end up in a crash file. |
 | [Protected password storage](../../src/linux/secret.rs) | Linux writing a retained password to disk when it needs more memory. | Secret memory or [locked pages](https://man7.org/linux/man-pages/man2/mlock.2.html) keep that copy in RAM. |
 | Password cleanup | Leaving a password in memory after Rustik releases it. | Rustik wipes its retained copy during normal cleanup. |

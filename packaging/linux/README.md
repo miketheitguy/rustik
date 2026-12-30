@@ -12,7 +12,7 @@ Use `/help` for commands, F2 for server status and F3 to release the mouse for t
 
 ## Build and run
 
-Install GCC, GNU binutils, CMake, Python 3 and Rustup. From the repository root run
+Install GCC 12 or later, GNU binutils, CMake, Python 3 and Rustup. Use a cross compiler with the same flag support. From the repository root run
 
 ```sh
 rustup toolchain install nightly-2026-10-01 --profile minimal --component rust-src
@@ -23,9 +23,11 @@ The release script selects the target GCC and GNU archiver explicitly, even when
 
 The output is `target/linux/<target-triple>/release/rustik` unless you set `CARGO_TARGET_DIR`. Run it with no arguments. On an x86-64 GNU/Linux build machine with the GNU ARM64 cross toolchain and sysroot installed, run `RUSTIK_TARGET=aarch64-unknown-linux-gnu bash packaging/linux/release.sh` for ARM64.
 
+The [nightly configuration](../../.cargo/linux-nightly.toml) trims embedded source paths. The release script enables additional Rust safety checks, treats linker warnings as errors and requests zero initialization of eligible native C variables.
+
 The release rebuilds Rust's standard library with stack protection, requests full RELRO, PIE, non-executable stack and separate code segments, and rejects text relocations. It passes stack checks, stack clash protection and `_FORTIFY_SOURCE=3` to native C builds. These compiler switches do not instrument hand-written assembly. GNU ld's memory seal property is requested when supported. The client separately calls [mseal](https://docs.kernel.org/userspace-api/mseal.html) on its own non-writable code and read-only file mappings. This does not seal the heap, thread stacks or every shared library.
 
-The x86-64 build requests CET instrumentation. ARM64 requests BTI, PAC and GCS. The [ELF check](../../tests/elf.py) reports the properties actually advertised by the linked program. Input objects can prevent a property from surviving the link. Rustik never forces an unsupported compatibility declaration. Hardware, loader, kernel and shared library support determine runtime enforcement. Startup reports the current thread's shadow stack status.
+The x86-64 build requests CET instrumentation. ARM64 requests BTI and PAC, including return signing in leaf functions. Rust also requests GCS. The script probes the target GCC before adding GCS to the native flags. The [ELF check](../../tests/elf.py) reports the properties actually advertised by the linked program. Input objects can prevent a property from surviving the link. Rustik never forces an unsupported compatibility declaration. Hardware, loader, kernel and shared library support determine runtime enforcement. Startup reports the current thread's shadow stack status.
 
 On ARM64, glibc can opt into synchronous heap tagging on supported MTE hardware and enable GCS when the loaded objects support it. Set [glibc tunables](https://sourceware.org/glibc/manual/latest/html_node/Tunables.html) before process startup, for example
 
