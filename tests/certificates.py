@@ -211,7 +211,13 @@ def token(binary, home, profile, module):
     conf = home / "softhsm.conf"
     store = home / "tokens"
     store.mkdir(mode=0o700)
-    conf.write_text(f"directories.tokendir = {store}\nobjectstore.backend = file\n")
+    # Explicit settings keep SoftHSM from logging missing defaults to
+    # /dev/log, outside the installed client's AppArmor permissions.
+    conf.write_text(f"directories.tokendir = {store}\n"
+                    "objectstore.backend = file\n"
+                    "log.level = ERROR\n"
+                    "slots.mechanisms = ALL\n"
+                    "slots.removable = false\n", encoding="utf-8")
     os.environ["SOFTHSM2_CONF"] = str(conf)
     os.environ["RUSTIK_PKCS11_STORE"] = str(store)
     pin = home / "pin"
