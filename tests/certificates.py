@@ -219,6 +219,7 @@ def token(binary, home, profile, module):
         "--so-pin", "12345678", "--pin", "123456")
     tool = ["pkcs11-tool", "--module", module, "--token-label", "Rustik Test",
             "--login", "--pin", "123456"]
+    previous = None
     for index, curve in enumerate(["prime256v1", "secp384r1"], 1):
         key_id = f"{index:02x}"
         public, pubpem = home / "pub.der", home / "pub.pem"
@@ -234,6 +235,12 @@ def token(binary, home, profile, module):
         run(*tool, "--write-object", der, "--type", "cert", "--id", key_id, "--label", "Lab")
         base = dict(profile, ClientCertProvider="PKCS11", Sasl="EXTERNAL")
         digest = hashlib.sha512(der.read_bytes()).hexdigest()
+        if previous:
+            # Prepare two signers on one token at startup. The explicit
+            # assignment is prepared first, then the primary TLS identity.
+            base["CertificateAssignments"] = [dict(Endpoint="ircs://other.invalid:6697",
+                ClientCertThumbprint=previous, ClientCertProvider="PKCS11")]
+        previous = digest
         client_auth(binary, home, dict(base, ClientCertThumbprint=digest), cert, ssl.TLSVersion.TLSv1_3)
         uri = "pkcs11:token=Rustik%20Test;id=%" + key_id
         client_auth(binary, home, dict(base, ClientCertUri=uri + ";object=Lab;type=cert",

@@ -13,10 +13,12 @@ use zeroize::Zeroize;
 use zeroize::Zeroizing;
 
 // A request pins the exact leaf shown at selection time, never a mutable list index.
+#[derive(Clone)]
 pub struct Export {
     der: CertificateDer<'static>,
     source: Source,
 }
+#[derive(Clone)]
 enum Source {
     #[cfg(target_os = "linux")]
     File(PathBuf),

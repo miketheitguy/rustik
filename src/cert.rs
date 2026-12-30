@@ -219,7 +219,7 @@ impl Catalog {
                 config.linux.cert_dir = Some(dir.clone());
                 store.providers.push(format!("PEM · {}", dir.display()));
                 store.root = Some(dir.clone());
-                if let Err(e) = store.scan(&dir) {
+                if let Err(e) = store.scan(&dir, notices) {
                     notices.push(format!("Certificate directory · {e}"));
                 }
                 for e in &store.entries {
@@ -348,11 +348,14 @@ impl Catalog {
     }
 
     #[cfg(target_os = "linux")]
-    fn scan(&mut self, dir: &Path) -> Result<()> {
+    fn scan(&mut self, dir: &Path, notices: &mut Vec<String>) -> Result<()> {
         let mut paths = fs::read_dir(dir)?
-            .take(MAX + 1)
+            .take(MAX * 2 + 2)
             .collect::<std::io::Result<Vec<_>>>()?;
-        ensure!(paths.len() <= MAX, "At most 128 managed identities");
+        ensure!(
+            paths.len() <= MAX * 2 + 1,
+            "Too many certificate directory entries. Review incomplete enrollments"
+        );
         paths.sort_by_key(|entry| entry.file_name());
         for entry in paths {
             let path = entry.path();
@@ -360,12 +363,36 @@ impl Catalog {
             if !safe_name(&label) || check_dir(&path).is_err() {
                 continue;
             }
+            // The confined writer has no rename or unlink rights. Only recover
+            // its own marked, unfinished transactions here, before confinement.
+            if path.join(".rustik-pending").try_exists()?
+                && !path.join(".rustik-complete").try_exists()?
+            {
+                let Ok(_lock) = crate::config::lock_store(&dir.join(".enroll")) else {
+                    notices.push(format!("Enrollment in progress or locked · {label}"));
+                    continue;
+                };
+                if !path.join(".rustik-complete").try_exists()? {
+                    let mut nonce = [0u8; 16];
+                    getrandom::fill(&mut nonce)
+                        .map_err(|_| anyhow::anyhow!("Recovery name unavailable"))?;
+                    let backup = format!(".incomplete-{label}-{}", hex(&nonce));
+                    let dest = dir.join(&backup);
+                    ensure!(!dest.try_exists()?, "Recovery name in use");
+                    fs::rename(&path, &dest).context("Preserving interrupted enrollment")?;
+                    notices.push(format!(
+                        "Incomplete certificate preserved as {backup} · retry /cert create {label}"
+                    ));
+                    continue;
+                }
+            }
             let cert = path.join("certificate.pem");
             let key = path.join("private-key.pem");
             if private_file(&key).is_err() || !cert.symlink_metadata().is_ok_and(|m| m.is_file()) {
                 continue;
             }
             if let Ok(der) = read_cert(&cert) {
+                ensure!(self.entries.len() < MAX, "At most 128 managed identities");
                 self.entries.push(Entry {
                     label,
                     der,
@@ -394,7 +421,11 @@ impl Catalog {
     }
 
     #[cfg(target_os = "linux")]
-    fn create(&mut self, name: &str, opts: &create::Options) -> Result<()> {
+    fn create(
+        root: &Path,
+        name: &str,
+        opts: &create::Options,
+    ) -> Result<(Entry, crate::linux::Password)> {
         use rcgen::{CertificateParams, DnType, ExtendedKeyUsagePurpose, KeyUsagePurpose};
         use std::{
             io::Write,
@@ -404,12 +435,7 @@ impl Catalog {
             safe_name(name),
             "Use 1–48 ASCII letters, digits, underscores or hyphens"
         );
-        ensure!(self.entries.len() < MAX, "Certificate limit reached");
-        let dir = self
-            .root
-            .as_ref()
-            .context("Certificate folder unavailable")?
-            .join(name);
+        let dir = root.join(name);
         let mut params = CertificateParams::default();
         params.distinguished_name = rcgen::DistinguishedName::new();
         for (id, v) in &opts.subject {
@@ -436,6 +462,7 @@ impl Catalog {
         let cert = params.self_signed(&pair)?;
         let pem = zeroize::Zeroizing::new(pair.serialize_pem());
         let protected = crate::linux::Password::new(&pem, true)?;
+        let _lock = crate::config::lock_store(&root.join(".enroll"))?;
         fs::DirBuilder::new()
             .mode(0o700)
             .create(&dir)
@@ -452,15 +479,21 @@ impl Catalog {
         };
         let key = dir.join("private-key.pem");
         let path = dir.join("certificate.pem");
-        write(&path, &cert.pem())?;
-        write(&key, &pem)?;
-        self.created.insert(key.clone(), protected);
-        self.entries.push(Entry {
-            label: name.into(),
-            der: cert.der().clone(),
-            kind: Kind::File(path, key),
-        });
-        Ok(())
+        let save = || -> Result<()> {
+            write(&dir.join(".rustik-pending"), "")?;
+            write(&path, &cert.pem())?;
+            write(&key, &pem)?;
+            write(&dir.join(".rustik-complete"), "")
+        };
+        save().context("Incomplete enrollment · restart for recovery before retrying")?;
+        Ok((
+            Entry {
+                label: name.into(),
+                der: cert.der().clone(),
+                kind: Kind::File(path, key),
+            },
+            protected,
+        ))
     }
 
     fn current(&self, values: &Values, base: &Path) -> Result<&Entry> {
@@ -695,14 +728,7 @@ impl Catalog {
                 }
                 #[cfg(target_os = "linux")]
                 {
-                    setup.selected();
-                    self.create(name, &options)?;
-                    self.created_rows(
-                        setup,
-                        name,
-                        (&target.server, target.port, target.tls),
-                        values,
-                    )
+                    self.enroll_pem(setup,target,name,options)?
                 }
             }
             ("create", _) => create::help(),
@@ -766,4 +792,38 @@ impl Catalog {
         };
         Ok(Edit::Info(rows))
     }
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn unfinished_enrollment_is_preserved_and_retryable() -> Result<()> {
+    use std::os::unix::fs::DirBuilderExt;
+    let root = std::env::temp_dir().join(format!("rustik-recovery-{}", std::process::id()));
+    fs::DirBuilder::new().mode(0o700).create(&root)?;
+    let dir = root.join("Lab");
+    fs::DirBuilder::new().mode(0o700).create(&dir)?;
+    fs::File::create_new(dir.join(".rustik-pending"))?;
+    fs::write(dir.join("certificate.pem"), "interrupted")?;
+    let mut notices = Vec::new();
+    let guard = crate::config::lock_store(&root.join(".enroll"))?;
+    Catalog::default().scan(&root, &mut notices)?;
+    assert!(dir.exists());
+    drop(guard);
+    Catalog::default().scan(&root, &mut notices)?;
+    assert!(!dir.exists());
+    let saved = fs::read_dir(&root)?
+        .filter_map(Result::ok)
+        .find(|e| {
+            e.file_name()
+                .to_string_lossy()
+                .starts_with(".incomplete-Lab-")
+        })
+        .context("Missing recovery directory")?;
+    assert_eq!(
+        fs::read_to_string(saved.path().join("certificate.pem"))?,
+        "interrupted"
+    );
+    fs::DirBuilder::new().mode(0o700).create(&dir)?;
+    fs::remove_dir_all(root)?;
+    Ok(())
 }

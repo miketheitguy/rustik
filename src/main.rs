@@ -234,10 +234,11 @@ async fn dispatch(
             *active = sessions.len() - 1;
         }
         _ => {
-            if sessions[*active].command(line, editor).await {
+            let can_quit = !sessions.iter().any(Session::certificate_busy);
+            if sessions[*active].execute(line, editor, can_quit) {
                 for (i, session) in sessions.iter_mut().enumerate() {
                     if i != *active {
-                        session.command("/quit", editor).await;
+                        session.execute("/quit", editor, true);
                     }
                 }
                 session::finish_closes(sessions).await;
@@ -265,6 +266,7 @@ async fn run(session: Session, mut editor: config::Editor) -> Result<()> {
             _ = tick.tick() => {
                 #[cfg(target_os="linux")]
                 {dirty |= vault::linux::dirty();}
+                if let Some(export)=&mut term.export {dirty |= export.poll().await;}
                 for session in &mut sessions {
                     { dirty |= session.poll_certificate(&mut editor).await; }
                     dirty |= session.chat.expire_queries(std::time::Instant::now());

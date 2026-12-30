@@ -16,6 +16,7 @@ pub(super) enum State {
         first: Option<Zeroizing<String>>,
         error: &'static str,
     },
+    Encrypting(tokio::task::JoinHandle<String>),
     Output(String),
 }
 pub(crate) struct Dialog {
@@ -98,11 +99,13 @@ impl Dialog {
                                 input.zeroize();
                                 *error = "Passwords differ · start again";
                             } else {
-                                self.state = State::Output(
-                                    target
-                                        .render(&password)
-                                        .unwrap_or_else(|e| format!("Export failed · {e:#}")),
-                                );
+                                let target = target.clone();
+                                self.state =
+                                    State::Encrypting(tokio::task::spawn_blocking(move || {
+                                        target
+                                            .render(&password)
+                                            .unwrap_or_else(|e| format!("Export failed · {e:#}"))
+                                    }));
                             }
                         } else {
                             *first = Some(std::mem::replace(input, buffer()));
@@ -111,6 +114,7 @@ impl Dialog {
                     _ => {}
                 }
             }
+            State::Encrypting(_) => {}
             State::Output(_) => match k.code {
                 KeyCode::Up => self.offset = self.offset.saturating_sub(1),
                 KeyCode::Down => self.offset = self.offset.saturating_add(1).min(self.last),
@@ -122,6 +126,16 @@ impl Dialog {
                 KeyCode::End => self.offset = self.last,
                 _ => {}
             },
+        }
+        false
+    }
+
+    pub(crate) async fn poll(&mut self) -> bool {
+        if let State::Encrypting(job) = &mut self.state
+            && job.is_finished()
+        {
+            self.state = State::Output(job.await.unwrap_or_else(|_| "Export worker failed".into()));
+            return true;
         }
         false
     }
@@ -160,6 +174,10 @@ impl Dialog {
                     prompt,
                 );
             }
+            State::Encrypting(_) => f.render_widget(
+                Paragraph::new(" Encrypting locally · Esc dismisses").style(style),
+                footer,
+            ),
             State::Output(text) => {
                 f.render_widget(Clear, body);
                 self.page = body.height.saturating_sub(1).max(1);

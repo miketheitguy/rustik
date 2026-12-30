@@ -45,7 +45,7 @@ For a managed identity, choose a unique name and run a command such as the follo
 /cert create Libera alg=P-384 cn="IRC pseudonym" o=Example c=US
 ```
 
-Rustik creates `certificates/Libera/certificate.pem` and `certificates/Libera/private-key.pem` beside the profile. The private key is **unencrypted**. Keep the directory private and protect backups. Creation refuses to replace existing files.
+Rustik creates `certificates/Libera/certificate.pem` and `certificates/Libera/private-key.pem` beside the profile. The private key is **unencrypted**. Keep the directory private and protect backups. Creation refuses to replace existing files. Wait for the completion message before quitting. If creation is interrupted, Rustik preserves an unfinished, marked directory under a unique .incomplete- name on the next startup. Retry creation after recovery. Review any preserved files as private material.
 
 For a managed PEM identity, `/cert select` stores `Sasl` as `EXTERNAL`, `ClientCertProvider` as `PEM`, and the SHA-512 digest of the leaf certificate DER in `ClientCertThumbprint`. Existing `ClientCert` and `ClientKey` paths still work for external files and chains. Choose one method per profile. Restart after adding files or inserting a token.
 
@@ -57,6 +57,8 @@ For Windows KSP and Linux PEM creation, put options after the provider or identi
 - `cn`, `o`, `ou`, `l`, `st`, and a two-letter `c` set subject fields. Quote values that contain spaces. The default common name is `rustik IRC client`.
 
 ## Linux PKCS#11
+
+Certificates on the same token share one authenticated session. Rustik resolves each signing key separately.
 
 1. Provision the token with the vendor’s tools. You need a public X.509 certificate and a P-256 or P-384 private key with the same object ID and `CKM_ECDSA` support.
 2. Set `RUSTIK_PKCS11_MODULE` to the absolute path of a trusted module such as [tpm2-pkcs11](https://github.com/tpm2-software/tpm2-pkcs11) or [YKCS11](https://developers.yubico.com/yubico-piv-tool/YKCS11/). The module loads before the [Linux sandbox](../packaging/linux/README.md#certificate-access).

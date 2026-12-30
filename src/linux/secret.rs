@@ -7,18 +7,25 @@ use std::{
     io::{self, Read},
     os::fd::{AsRawFd, FromRawFd},
     ptr::NonNull,
-    rc::Rc,
+    sync::Arc,
 };
 use zeroize::{Zeroize, Zeroizing};
 
 const MAX: usize = 16 * 1024;
 #[derive(Clone)]
-pub struct Password(Rc<Storage>);
+pub struct Password(Arc<Storage>);
 
 enum Storage {
     Pages(Pages),
     Unlocked(Zeroizing<String>),
 }
+
+// SAFETY: Storage owns its mapping and has no thread-affine resources.
+// The last Arc may wipe and unmap it on the export or enrollment worker.
+unsafe impl Send for Storage {}
+// SAFETY: Password exposes only immutable UTF-8 after initialization. The
+// mutable PIN uses a separate Pages allocation, never shared via Storage.
+unsafe impl Sync for Storage {}
 
 struct Pages {
     start: NonNull<u8>,
@@ -194,14 +201,14 @@ impl Password {
             Err(_) if !strict => Storage::Unlocked(Zeroizing::new(value.to_owned())),
             Err(e) => return Err(e).context("Cannot lock credential memory"),
         };
-        Ok(Self(Rc::new(data)))
+        Ok(Self(Arc::new(data)))
     }
 
     pub fn as_str(&self) -> &str {
         match &*self.0 {
             Storage::Unlocked(s) => s.as_str(),
             // SAFETY: Only validated UTF-8 was copied into these pages. No other
-            // owner can write to them before the last Rc is dropped.
+            // owner can write to them before the last Arc is dropped.
             Storage::Pages(p) => unsafe {
                 std::str::from_utf8_unchecked(std::slice::from_raw_parts(p.start.as_ptr(), p.len))
             },

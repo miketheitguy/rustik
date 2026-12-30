@@ -12,6 +12,15 @@ pub struct Setup {
 enum Completion {
     #[cfg(windows)]
     Methods(Vec<String>),
+    #[cfg(target_os = "linux")]
+    Pem {
+        entry: Entry,
+        protected: crate::linux::Password,
+        host: String,
+        port: u16,
+        tls: bool,
+        _reservation: Arc<()>,
+    },
     Created {
         entry: Entry,
         provider: String,
@@ -124,6 +133,41 @@ impl Catalog {
         ])
     }
 
+    #[cfg(target_os = "linux")]
+    pub(super) fn enroll_pem(
+        &mut self,
+        setup: &mut Setup,
+        target: &Config,
+        name: &str,
+        options: create::Options,
+    ) -> Result<Vec<String>> {
+        ensure!(
+            safe_name(name),
+            "Use 1–48 ASCII letters, digits, underscores or hyphens"
+        );
+        let root = self
+            .root
+            .clone()
+            .context("Certificate folder unavailable")?;
+        let name = name.to_owned();
+        let reservation = Arc::new(());
+        self.enrolling = Arc::downgrade(&reservation);
+        let (host, port, tls) = (target.server.clone(), target.port, target.tls);
+        setup.selected();
+        setup.job = Some(tokio::task::spawn_blocking(move || {
+            let (entry, protected) = Self::create(&root, &name, &options)?;
+            Ok(Completion::Pem {
+                entry,
+                protected,
+                host,
+                port,
+                tls,
+                _reservation: reservation,
+            })
+        }));
+        Ok(vec!["Creating local certificate…".into()])
+    }
+
     pub(super) fn yubikey(
         &mut self,
         setup: &mut Setup,
@@ -178,6 +222,13 @@ impl Catalog {
         Some(result.and_then(|r| r).map(|done| match done {
             #[cfg(windows)]
             Completion::Methods(rows) => rows,
+            #[cfg(target_os="linux")]
+            Completion::Pem {entry,protected,host,port,tls,..} => {
+                if let Kind::File(_,key)=&entry.kind {self.created.insert(key.clone(),protected);}
+                let label=entry.label.clone();
+                self.entries.push(entry);
+                self.created_rows(setup,&label,(&host,port,tls),values)
+            }
             Completion::Created {
                 entry,
                 provider,

@@ -510,7 +510,16 @@ impl Session {
     }
 
     // Returns true only when the user asked to exit the terminal.
-    pub async fn command(&mut self, line: &str, editor: &mut crate::config::Editor) -> bool {
+    #[cfg(test)]
+    async fn command(&mut self, line: &str, editor: &mut crate::config::Editor) -> bool {
+        self.execute(line, editor, !self.certificate_busy())
+    }
+    pub fn execute(
+        &mut self,
+        line: &str,
+        editor: &mut crate::config::Editor,
+        can_quit: bool,
+    ) -> bool {
         match self.chat.dispatch_expanded(line) {
             Err(error) => self.chat.info(error.to_string()),
             Ok(Action::Settings(op, args)) => {
@@ -551,6 +560,10 @@ impl Session {
                 }
                 Err(error) => self.chat.info(format!("{error:#}")),
             },
+            Ok(Action::Quit(_)) if !can_quit => {
+                self.chat
+                    .info("Wait for certificate setup to finish in all sessions before quitting");
+            }
             Ok(Action::Quit(quit)) => {
                 self.close(quit);
                 return true;
@@ -859,6 +872,18 @@ mod tests {
         s.receive(b":Tester JOIN #manual\r\n:Tester PART #manual\r\n")
             .await?;
         assert_eq!(s.chat.rejoin_targets(), ["!ABCDEroom"]);
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn enrollment_guard_applies_to_raw_quit_too() -> Result<()> {
+        let (mut s, _peer) = online(128)?;
+        let mut editor = crate::config::Editor::file(std::path::Path::new("test.json"), "{}")?;
+        for line in ["/quit", "/raw QUIT :bye"] {
+            assert!(!s.execute(line, &mut editor, false));
+            assert!(!s.offline_now());
+        }
+        assert!(s.execute("/quit", &mut editor, true));
         Ok(())
     }
 

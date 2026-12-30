@@ -160,6 +160,7 @@ impl Selection {
 }
 
 pub(super) struct Object {
+    login: Arc<Mutex<Option<Session>>>,
     module: Pkcs11,
     slot: Slot,
     token: String,
@@ -182,6 +183,9 @@ pub(super) fn discover(path: &Path, entries: &mut Vec<Entry>) -> Result<()> {
         if !info.token_initialized() {
             continue;
         }
+        // Scope one authenticated session to this discovery of this module
+        // and token. Certificates still select and verify independent keys.
+        let login = Arc::new(Mutex::new(None));
         let session = module.open_ro_session(slot)?;
         let template = [A::Class(ObjectClass::CERTIFICATE), A::Token(true)];
         for handle in session.find_objects(&template)? {
@@ -204,6 +208,7 @@ pub(super) fn discover(path: &Path, entries: &mut Vec<Entry>) -> Result<()> {
                 label: format!("{} / {label} · id {}", info.label(), super::hex(&id)),
                 der: der.into(),
                 kind: Kind::Token(Object {
+                    login: login.clone(),
                     module: module.clone(),
                     slot,
                     token: info.label().into(),
@@ -239,47 +244,55 @@ impl Object {
         } else {
             bail!("PKCS#11 requires a P-256 or P-384 client certificate");
         };
-        let session = self.module.open_ro_session(self.slot)?;
         let info = self.module.get_token_info(self.slot)?;
         ensure!(
             info.label() == self.token && info.serial_number() == self.serial,
             "PKCS#11 token changed"
         );
-        if let Some(path) = env::var_os("RUSTIK_PKCS11_PIN_FILE") {
-            use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
-            let path = Path::new(&path);
-            ensure!(path.is_absolute(), "Use an absolute PIN file path");
-            private_file(path)?;
-            let mut pin = Zeroizing::new(String::new());
-            let file = fs::OpenOptions::new()
-                .read(true)
-                .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
-                .open(path)?;
-            let meta = file.metadata()?;
-            ensure!(
-                meta.is_file()
-                    && meta.nlink() == 1
-                    && meta.uid() == crate::linux::user_id()
-                    && meta.mode() & 0o077 == 0,
-                "Expected private PIN file"
-            );
-            file.take(1025).read_to_string(&mut pin)?;
-            ensure!(pin.len() <= 1024, "PIN file too long");
-            let value = pin.trim_end_matches(['\n', '\r']);
-            ensure!(
-                !value.is_empty() && !value.contains(['\0', '\n', '\r']),
-                "Invalid token PIN file"
-            );
-            session
-                .login(UserType::User, Some(&AuthPin::new(value.into())))
-                .context("PKCS#11 login failed")?;
-        } else if info.login_required() {
-            ensure!(
-                info.protected_authentication_path(),
-                "Set RUSTIK_PKCS11_PIN_FILE for this token"
-            );
-            session.login(UserType::User, None)?;
+        let mut guard = self
+            .login
+            .lock()
+            .map_err(|_| anyhow::anyhow!("Token session unavailable"))?;
+        if guard.is_none() {
+            let session = self.module.open_ro_session(self.slot)?;
+            if let Some(path) = env::var_os("RUSTIK_PKCS11_PIN_FILE") {
+                use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
+                let path = Path::new(&path);
+                ensure!(path.is_absolute(), "Use an absolute PIN file path");
+                private_file(path)?;
+                let mut pin = Zeroizing::new(String::new());
+                let file = fs::OpenOptions::new()
+                    .read(true)
+                    .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+                    .open(path)?;
+                let meta = file.metadata()?;
+                ensure!(
+                    meta.is_file()
+                        && meta.nlink() == 1
+                        && meta.uid() == crate::linux::user_id()
+                        && meta.mode() & 0o077 == 0,
+                    "Expected private PIN file"
+                );
+                file.take(1025).read_to_string(&mut pin)?;
+                ensure!(pin.len() <= 1024, "PIN file too long");
+                let value = pin.trim_end_matches(['\n', '\r']);
+                ensure!(
+                    !value.is_empty() && !value.contains(['\0', '\n', '\r']),
+                    "Invalid token PIN file"
+                );
+                session
+                    .login(UserType::User, Some(&AuthPin::new(value.into())))
+                    .context("PKCS#11 login failed")?;
+            } else if info.login_required() {
+                ensure!(
+                    info.protected_authentication_path(),
+                    "Set RUSTIK_PKCS11_PIN_FILE for this token"
+                );
+                session.login(UserType::User, None)?;
+            }
+            *guard = Some(session);
         }
+        let session = guard.as_ref().context("Missing token session")?;
         let mut template = vec![
             A::Class(ObjectClass::PRIVATE_KEY),
             A::KeyType(KeyType::EC),
@@ -297,7 +310,7 @@ impl Object {
             "Expected one signing key with the certificate ID"
         );
         let signer = HardwareKey {
-            session: Arc::new(Mutex::new(session)),
+            session: self.login.clone(),
             key: keys[0],
             scheme,
             der: der.clone(),
@@ -308,7 +321,7 @@ impl Object {
 
 #[derive(Clone)]
 struct HardwareKey {
-    session: Arc<Mutex<Session>>,
+    session: Arc<Mutex<Option<Session>>>,
     key: ObjectHandle,
     scheme: Scheme,
     der: CertificateDer<'static>,
@@ -344,6 +357,8 @@ impl Signer for HardwareKey {
             .session
             .lock()
             .map_err(|_| rustls::Error::General("Token session unavailable".into()))?
+            .as_ref()
+            .ok_or_else(|| rustls::Error::General("Token session unavailable".into()))?
             .sign(&Mechanism::Ecdsa, self.key, data.as_ref())
             .map_err(|e| rustls::Error::General(format!("Token signing failed: {e}")))?;
         let error =

@@ -56,7 +56,7 @@ The remote server always calls back on **TCP 113**. Neither family automatically
 - Only an IPv4 unsupported-version reply selects [NAT-PMP](https://www.rfc-editor.org/rfc/rfc6886.html#section-1.1). Rustik rejects a different assigned port.
 - If PCP is unavailable or MAP is unsupported, Rustik tries [UPnP IGD](https://upnp.org/specs/gw/UPnP-gw-WANIPConnection-v1-Service.pdf) with an IPv4 port mapping or an [IPv6 firewall pinhole](https://upnp.org/specs/gw/UPnP-gw-WANIPv6FirewallControl-v1-Service.pdf). Discovery and HTTP control are constrained to the selected gateway. The IPv4 adapter checks the mapping label and internal endpoint before renewal or deletion.
 
-Gateway leases are temporary. Cleanup is best effort after a crash, lost response or gateway failure. Router mappings may allow packets from any IP to reach the socket. Rustik enforces the direct-peer check independently. A forwarded port, shared public IP, CGNAT, firewall or changed outbound source port can still prevent ident. Without a verified PCP translation Rustik matches only the actual local IRC source port.
+Gateway leases are temporary. If renewal fails, registrations sharing that listener fall back to direct mode. New registrations receive a diagnostic until the last registration releases the listener. Cleanup is best effort after a crash, lost response or gateway failure. Router mappings may allow packets from any IP to reach the socket. Rustik enforces the direct-peer check independently. A forwarded port, shared public IP, CGNAT, firewall or changed outbound source port can still prevent ident. Without a verified PCP translation Rustik matches only the actual local IRC source port.
 
 ## Installation
 

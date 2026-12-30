@@ -225,6 +225,7 @@ impl Binding {
 
 enum Event {
     Mapped(SocketAddr, u64, gateway::Status),
+    Lost(SocketAddr, u64),
     Observed(u64, u16),
 }
 
@@ -270,6 +271,7 @@ async fn maintain_lease(
             _ = &mut closed => break,
             _ = tokio::time::sleep(lease.refresh_after()) => {
                 if !matches!(timeout(Duration::from_secs(2), lease.refresh()).await, Ok(Ok(()))) {
+                    let _ = events.send(Event::Lost(local,id));
                     break;
                 }
             }
@@ -412,15 +414,35 @@ impl Manager {
                     binding.mapping = Some(status);
                 }
             }
+            Event::Lost(local, id) => {
+                if let Some(binding) = self.bindings.get_mut(&local)
+                    && binding.generation == id
+                {
+                    binding.mapping = Some(gateway::Status::direct(
+                        "Ident gateway renewal failed · using direct listener".into(),
+                    ));
+                    for entry in binding.entries.values_mut() {
+                        entry.visible = entry.local.map(|s| s.port());
+                    }
+                }
+            }
             Event::Observed(id, port) => {
                 for b in self.bindings.values_mut() {
-                    if let Some(e) = b.entries.get_mut(&id) {
+                    if b.mapping.as_ref().is_some_and(|s| s.pcp.is_some())
+                        && let Some(e) = b.entries.get_mut(&id)
+                    {
                         e.visible = Some(port);
                     }
                 }
             }
         }
     }
+}
+
+fn listener_interval() -> tokio::time::Interval {
+    let mut interval = tokio::time::interval(Duration::from_millis(10));
+    interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+    interval
 }
 
 pub async fn run(
@@ -446,7 +468,7 @@ pub async fn run(
         port,
         mode,
     };
-    let mut tick = tokio::time::interval(Duration::from_millis(10));
+    let mut tick = listener_interval();
     'service: loop {
         let mut replies = Vec::new();
         tokio::select! {
@@ -497,6 +519,46 @@ pub async fn run(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test(start_paused = true)]
+    async fn idle_listener_skips_old_ticks() {
+        let mut ticks = listener_interval();
+        tokio::time::advance(Duration::from_secs(3600)).await;
+        ticks.tick().await;
+        let now = tokio::time::Instant::now();
+        ticks.tick().await;
+        assert!(now < tokio::time::Instant::now());
+    }
+
+    #[tokio::test]
+    async fn renewal_loss_falls_back_without_affecting_replacements() -> Result<()> {
+        let (events, _rx) = mpsc::unbounded_channel();
+        let mut m = Manager {
+            bindings: Default::default(),
+            tasks: JoinSet::new(),
+            events,
+            transitions: Default::default(),
+            port: 0,
+            mode: Mode::Direct,
+        };
+        let local = "127.0.0.1:0".parse()?;
+        m.bind(local, 7)?;
+        m.event(Event::Mapped(
+            local,
+            7,
+            gateway::Status {
+                notice: "mapped".into(),
+                pcp: Some("127.0.0.1:5351".parse()?),
+            },
+        ));
+        m.event(Event::Lost(local, 6));
+        assert!(m.bindings[&local].mapping.as_ref().unwrap().pcp.is_some());
+        m.event(Event::Lost(local, 7));
+        m.bind(local, 8)?;
+        let status = m.bindings[&local].mapping.as_ref().unwrap();
+        assert!(status.pcp.is_none() && status.notice.contains("direct"));
+        Ok(())
+    }
 
     #[test]
     fn callbacks_require_a_confirmed_direct_peer_and_cannot_follow_reconnects() -> Result<()> {
