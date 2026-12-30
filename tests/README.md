@@ -98,6 +98,8 @@ bash tests/apparmor_install.sh --disposable-guest target/deb/rustik_*_$(dpkg --p
 
 Use a clean build directory with only one matching version. The test checks actual process labels, separates AppArmor denials from Landlock, exercises complain and enforce modes and repeats the terminal, certificate, ident and conformance suites. It queries the loaded policy for Yubico and unrelated USB device paths and initializes libfido2. Run the hardware checks below separately. The isolated fixture overrides are for tests only. The build also runs `tests/apparmor_package.py` without installing anything. That test reports when the offline parser is unavailable.
 
+The script builds two lower-version fixtures from the supplied package. They reuse its binaries so the test isolates `dpkg` and AppArmor behavior. The first has no policy. The second adds an older client profile. The final upgrade checks both running processes, replacement of the unmodified client profile, preservation of a locally edited worker profile, and an administrator override. Separate probes use an ordinary home directory to check vault and theme filenames, then verify a password file is readable only after adding an exact read rule for the client.
+
 ## YubiKey verification
 
 Run `cargo test --locked --bin rustik assign` for endpoint pinning, assignment edits and isolation of concurrent requests. The opt-in Windows `config::registry::native_registry_profile` test uses a disposable HKCU key and also exercises the packaged profile format with `--features msix`. On Linux, `tests/certificates.py` saves a named network assignment through the TUI, checks the serialized endpoint and SHA-512 fingerprint, restarts and verifies the actual leaf and SASL EXTERNAL on loopback.

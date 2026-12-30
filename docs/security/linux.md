@@ -44,7 +44,7 @@ sudo journalctl -k -b --grep='apparmor="DENIED".*profile="rustik(-ident)?"'
 
 Look for the profile name, file path, and operation. The client expects `~/.config/rustik/config.json` and `~/.rustik/`. If you set `RUSTIK_CONFIG` or `XDG_CONFIG_HOME`, your file may be elsewhere. Changing Rustik to Compatibility mode won't fix an AppArmor denial.
 
-This example gives Rustik permission to edit `work.json` and read your network's CA certificate in `~/.config/chat/`. You'll need an administrator to change the policy.
+This example lets Rustik edit `work.json`, read `network-ca.pem`, and read a private server password file. Ask an administrator to add only the rules you need.
 
 1. Create `/etc/apparmor.d/local/` if it doesn't exist.
 2. Add the following rules to `/etc/apparmor.d/local/usr.bin.rustik`. Substitute the paths from your installation.
@@ -52,9 +52,10 @@ This example gives Rustik permission to edit `work.json` and read your network's
    ```text
    owner @{HOME}/.config/chat/work.json rwk,
    owner @{HOME}/.config/chat/network-ca.pem r,
+owner @{HOME}/.config/rustik/server-password r,
    ```
 
-   `owner` limits each rule to files owned by the account running Rustik. The profile needs read (`r`), write (`w`), and lock (`k`) access. The certificate needs read access only.
+   `owner` limits each rule to files owned by the account running Rustik. The profile needs read (`r`), write (`w`), and lock (`k`) access. The certificate and password need only read access. Set `RUSTIK_SERVER_PASSWORD_FILE` to the full path of `server-password` before launching Rustik. For SASL PLAIN, use a separate file and `RUSTIK_SASL_PASSWORD_FILE`.
 
 3. Reload the client profile.
 
@@ -271,6 +272,8 @@ Rust checks indirect calls, with [exceptions for some libraries and providers](.
 
 The [Ubuntu tests](../../tests/README.md#installed-apparmor-profiles) install the package on native amd64 and arm64 runners. They check both process labels in complain and enforce modes. Separate probes check that AppArmor blocks unrelated files and shell launches even without Landlock or seccomp.
 
-The tests cover first launch, TLS, SoftHSM, IPv4 and IPv6 ident, IRC sessions, upgrades, removal, and purge. They also check sample USB paths against the loaded policy and initialize libfido2. You still need a physical device to test a real token or router.
+The tests run first launch, TLS, SoftHSM, IPv4 and IPv6 ident, and IRC sessions. They install two earlier test versions built from the same binaries, first without profiles and then with older policy. During the upgrade to the current package, they check the running client and worker, local edits, and overrides. They also test removal and purge.
+
+The file tests cover YubiKey filenames, theme extensions, and read-only access to a password file. The USB tests check sample device paths against the loaded policy and initialize libfido2. Testing a real key or router still requires hardware.
 
 [Linux installation](../../packaging/linux/README.md) · [Sandbox settings](../configuration.md#linux-sandbox-settings) · [Troubleshooting](../troubleshooting.md)
