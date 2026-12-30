@@ -43,11 +43,22 @@ check_loaded() {
     done
 }
 
+sudo mkdir -p "$policy/disable" "$policy/force-complain"
+sudo ln -s "../$client" "$policy/disable/$client"
+sudo ln -s "../$worker" "$policy/force-complain/$worker"
 sudo dpkg -i "$deb"
-check_loaded enforce
-sudo apparmor_parser -K -r -C "$policy/$worker" "$policy/$client"
+sudo grep -Fx 'rustik-ident (complain)' /sys/kernel/security/apparmor/profiles
+if sudo grep -q '^rustik ' /sys/kernel/security/apparmor/profiles; then
+    echo "A disabled client profile was loaded" >&2
+    exit 1
+fi
+sudo unlink "$policy/disable/$client"
+sudo ln -s "../$client" "$policy/force-complain/$client"
+sudo dpkg -i "$deb"
 check_loaded complain
 python3 tests/apparmor.py "$(new_home)" complain
+sudo unlink "$policy/force-complain/$client"
+sudo unlink "$policy/force-complain/$worker"
 
 # The standard integration fixtures use a different custom HOME per test,
 # plus an explicit RUSTIK_CONFIG, CA, PEM files and disposable token store.
@@ -62,7 +73,7 @@ owner $TMPDIR/tmp*/certificates/{,**} rwk,
 owner $TMPDIR/tmp*/{client.pem,client-key.pem,tls.pem,pin,softhsm.conf} r,
 owner $TMPDIR/tmp*/tokens/{,**} rwk,
 /usr/lib/@{multiarch}/softhsm/libsofthsm2.so mr,
-/usr/lib/@{multiarch}/lib{stdc++,zstd}.so.* mr,
+/usr/lib/@{multiarch}/libstdc++.so.* mr,
 EOF
 before=$(sudo sha256sum "$override")
 # Reconfiguration must consume the new include and replace complain mode.

@@ -63,12 +63,17 @@ def probe(name, config, unrelated, mode):
     lib.aa_change_profile.argtypes = [ctypes.c_char_p]
     if lib.aa_change_profile(name.encode()) != 0:
         raise OSError(ctypes.get_errno(), "aa_change_profile")
-    assert Path("/usr/bin/" + name).read_bytes()[:4] == b"\x7fELF"
+    with Path("/usr/bin/" + name).open("rb") as binary:
+        assert binary.read(4) == b"\x7fELF"
     if mode == "complain":
         assert unrelated.read_bytes() == b"fixture"
         return
     if name == "rustik":
         assert config.read_bytes()
+        # Include the provider's dependencies even on runners without USB.
+        fido = ctypes.CDLL("libfido2.so.1")
+        fido.fido_init.restype = None
+        fido.fido_init(0)
     else:
         denied(os.open, config, os.O_RDONLY)
     denied(os.open, unrelated, os.O_RDONLY)

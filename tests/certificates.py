@@ -223,6 +223,12 @@ def token(binary, home, profile, module):
         "--so-pin", "12345678", "--pin", "123456")
     tool = ["pkcs11-tool", "--module", module, "--token-label", "Rustik Test",
             "--login", "--pin", "123456"]
+    # OpenSSL 3.0 otherwise produces a v1 leaf with -new -force_pubkey.
+    # Exercise the same v3 client certificate on all supported Ubuntu releases.
+    extensions = home / "client.cnf"
+    extensions.write_text("basicConstraints=critical,CA:FALSE\n"
+                          "keyUsage=critical,digitalSignature\n"
+                          "extendedKeyUsage=clientAuth\n", encoding="ascii")
     previous = None
     for index, curve in enumerate(["prime256v1", "secp384r1"], 1):
         key_id = f"{index:02x}"
@@ -234,7 +240,7 @@ def token(binary, home, profile, module):
         run("openssl", "pkey", "-pubin", "-inform", "DER", "-in", public, "-out", pubpem)
         run("openssl", "x509", "-new", "-force_pubkey", pubpem, "-subj", "/CN=Tester",
             "-CA", home / "tls.pem", "-CAkey", home / "key.pem", "-set_serial", str(index),
-            "-days", "1", "-out", cert)
+            "-days", "1", "-extfile", extensions, "-out", cert)
         run("openssl", "x509", "-in", cert, "-outform", "DER", "-out", der)
         run(*tool, "--write-object", der, "--type", "cert", "--id", key_id, "--label", "Lab")
         base = dict(profile, ClientCertProvider="PKCS11", Sasl="EXTERNAL")

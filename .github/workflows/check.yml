@@ -24,7 +24,7 @@ jobs:
       - name: Build a native package for this disposable runner
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends apparmor build-essential binutils cmake dpkg-dev pkg-config python3 openssl softhsm2 opensc
+          sudo apt-get install -y --no-install-recommends apparmor build-essential binutils cmake dpkg-dev pkg-config python3 openssl libfido2-1 softhsm2 opensc
           if ! command -v rustup >/dev/null; then
             sudo apt-get install -y --no-install-recommends rustup
           fi
@@ -32,6 +32,10 @@ jobs:
           RUSTIK_APPARMOR=1 bash packaging/linux/build-deb.sh
       - name: Verify both profiles, negative access checks and package lifecycle
         run: bash tests/apparmor_install.sh --disposable-guest target/deb/rustik_*_*.deb
+      - name: Show Rustik AppArmor decisions from the disposable runner
+        if: always()
+        run: |
+          sudo journalctl -k -b --no-pager --grep='apparmor="(DENIED|ALLOWED)".*profile="rustik(-ident)?"' -n 40 || true
 
   test:
     strategy:

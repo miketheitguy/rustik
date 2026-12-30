@@ -53,7 +53,7 @@ profile rustik /usr/bin/rustik {
   /sys/class/hidraw/ r,
   /sys/devices/**/0003:00001050:*/{uevent,report_descriptor} r,
   /dev/hidraw[0-9]* rw,
-  /{usr/,}lib/@{multiarch}/lib{fido2,cbor,crypto,udev,z}.so.* mr,
+  /{usr/,}lib/@{multiarch}/lib{fido2,cbor,crypto,udev,cap,z,zstd}.so.* mr,
   /etc/ssl/openssl.cnf r,
 
   # Exact custom configuration, CA, password, token module and PIN paths.
