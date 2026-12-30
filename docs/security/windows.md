@@ -1,10 +1,15 @@
-# What the Rustik MSIX sandbox protects on Windows
+# What protects Rustik on Windows
 
-If someone takes control of [Rustik MSIX](../../packaging/windows/README.md) through a malicious IRC message, **they can read your chats, change Rustik's settings, and use the network**. Windows still blocks direct access to private files like your SSH key by default.
+Use this guide to check what the Windows build you run can access. If someone takes control of Rustik through a malicious IRC message, **they can read your chats, change Rustik's settings, and use the network**. Access to the rest of your computer depends on how you start Rustik.
 
-The sandbox limits what Rustik can reach. Process protections limit what can run inside Rustik.
+| How you start Rustik | What protects you | Where to check |
+| --- | --- | --- |
+| [Installed MSIX alias](#running-the-isolated-build) | Windows applies AppContainer, an app silo, and Low integrity. By default, Rustik can't open private files such as your SSH key. | Run `/config` to identify the selected profile. Use the [installed alias test](../../packaging/windows/test-installed.ps1) to check package activation. |
+| [Desktop executable](../../packaging/windows/README.md#process-hardening) | Rustik requests the same [process protections](#process-protections). It retains your account's ordinary file and registry access. | Check whether `RUSTIK_CONFIG` selects a file. Otherwise, Rustik looks in `HKCU\Software\rustik` and then `%APPDATA%\rustik\config.json`. |
 
-[Files](#files-and-folders) · [Registry](#registry-access) · [Other apps](#processes-services-and-devices) · [Network and certificates](#why-the-package-asks-for-three-permissions) · [Process protections](#process-protections)
+Both builds run ident inside the client process. The [Ubuntu AppArmor profiles](linux.md#apparmor-on-ubuntu) apply only to the Linux executables. The Windows access examples below assume an installed MSIX package unless they specify the desktop build.
+
+[Files](#files-and-folders) · [Registry](#registry-access) · [Other apps](#processes-services-and-devices) · [Network and certificates](#why-the-package-asks-for-three-permissions) · [Chat sessions](#chat-sessions-and-private-input) · [Process protections](#process-protections)
 
 ## What Windows keeps separate
 
@@ -116,6 +121,18 @@ If all three are missing, first-run setup opens. If Windows can't create the pri
 
 The MSIX build requires `LocalState` and ignores `RUSTIK_CONFIG`. Keep [passwords](../authentication.md#password-sources) separate.
 
+### When two windows save settings
+
+Suppose you change your nickname in one window and then save an older copy of the profile from another. Rustik checks the saved values again while it holds an edit lock. **If the values changed, restart the second instance before editing.** If the store is busy, wait for the other save to finish and retry.
+
+| What you edit | How Rustik protects the save |
+| --- | --- |
+| Registry profile | Instances using the same data directory coordinate through `rustik-registry.lock`. MSIX reads back the private value to verify the save. The legacy key still uses separate values. |
+| JSON profile | Rustik locks a file beside the profile, writes and flushes a new file, and checks the original values before replacing the profile. |
+| Server list | Rustik locks `servers.json.lock` and checks for changes before replacing `servers.json`. If the list changed, repeat the `/servers` command after reviewing the entry. |
+
+The empty lock files can remain after Rustik closes. Their presence alone doesn't mean a save is in progress. External editors can ignore these locks. See [profile editing](../../src/config/editor.rs) and [server list updates](../../src/servers.rs).
+
 ## Processes, services, and devices
 
 **Can Rustik change the unsaved text in Sam's editor?** Windows blocks an attempt to change `notes.txt` by writing directly to the editor's memory.
@@ -161,7 +178,7 @@ Ident sends your chosen alias in cleartext, potentially before TLS verifies the 
 | [Ident query checks](ident.md#minimize-listener-exposure) | Disclosing your alias to an unrelated computer. | Rustik answers only when the address and ports match a live registration. |
 | Temporary ident listener | Accepting new queries after registration. | The port closes after the last registration, even if you stay in chat for hours. |
 
-Auto mode can request a [temporary router mapping or pinhole](ident.md#router-trust). Rustik never edits Windows Firewall rules.
+Auto mode can request a [temporary router mapping or pinhole](ident.md#router-trust). If renewal fails, registrations sharing that listener revert to Direct mode. Rustik stops using the old translated port and checks the actual IRC source port. A late failure for an old listener can't change its replacement. The router may keep a mapping until it expires. Rustik never edits Windows Firewall rules.
 
 To disable ident, run `/set IdentEnabled off` and restart. That stops Rustik from listening for ident. **Windows still permits the process to listen.** A compromised client could use other ports or contact hosts outside your server list, subject to firewall rules.
 
@@ -180,6 +197,12 @@ These checks protect your identity at different points during login.
 | Non-exportable key | Copying the private key through the provider's export function. | It's harder to impersonate you later from another computer. |
 
 Run `/cert show 1` with the certificate's number to check its protection and export policy. A certificate created inside the package may be absent from the desktop certificate manager.
+
+Rustik looks for Windows store keys in `CurrentUser\My`. The selected Windows key provider handles signing. Rustik rejects Linux PEM client paths on Windows. Provider checks, enrollment, and [export encryption](credentials.md#export-protection) run in the background so other sessions can answer server keepalives. Wait for certificate setup to finish in every session before quitting. Even a raw `QUIT` command goes through this check.
+
+**Before changing the saved server or port**, remove the existing SASL selection, server password setting, and custom CA if configured. This also applies to `/unset Port` when it changes the effective port. See [edit settings](../configuration.md#edit-settings-in-rustik).
+
+A different destination doesn't inherit those credentials or the startup autojoin list. Check `/cert assignments` for explicit TLS destinations and press **F2** to confirm the active login. To share a YubiKey identity with another TLS destination through `/connectcert`, type the command directly. Rustik refuses to run it through an alias.
 
 <details>
 <summary>Compare connections, listeners, and signing requests</summary>
@@ -202,9 +225,24 @@ Windows [restricts loopback by default](https://learn.microsoft.com/en-us/window
 
 </details>
 
+## Chat sessions and private input
+
+These checks run in both Windows builds. They protect you during normal operation. A compromised process can still read text you enter.
+
+| Situation | What Rustik does |
+| --- | --- |
+| You enter a channel key | Rustik masks keyed `JOIN` and `MODE` input, rejects it in aliases, and hides live key changes in scrollback. [Recall history](../commands.md#recall-a-line) keeps up to 100 lines or 32 KiB per conversation. Ordinary chat text can still contain secrets. |
+| A terminal sends an incomplete navigation key | The [Windows input decoder](../../src/windows_input/vt.rs) expires the unfinished sequence so it won't consume your next character. |
+| A server stops reading | Each [session](../../src/session.rs) keeps its own queue of up to 1,024 batches and 1 MiB total. A batch has a 10-second deadline. Partial writes resume at the next byte while other sessions keep working. |
+| You send a long message | Rustik validates the entire batch and checks capacity before showing a local echo. An echo means Rustik accepted the message for sending. It can't prove the recipient received it. |
+| You close a conversation before a reply arrives | Rustik tracks the original conversation. A late query reply goes to the server buffer if the original is gone, even if a new conversation has the same name. |
+| A server floods the client with conversations or lists | At 256 buffers per session, Rustik warns and skips new conversations. Use `/close` to make room. Refresh an incomplete nickname list with `/names`. Check server replies if cached ban or exception lists may be stale. |
+
+Rustik supports up to 16 [server sessions](../servers.md#connect-or-switch). Connecting elsewhere leaves a live session open. Reusing an offline session for another host, port, or transport clears its buffers, aliases, and ignores. Reconnecting to the same destination preserves drafts and rejoin requests. You may need to enter channel keys again. On exit, Rustik allows up to two seconds to finish sending across all sessions. Unsent messages can be lost.
+
 ## Process protections
 
-Before reading your profile, Rustik [requests four protections](../../src/windows_security.rs). The image load policy has three rules for loading code libraries (DLLs).
+Before reading your profile, both builds [request four protections](../../src/windows_security.rs). The image load policy has three rules for loading code libraries (DLLs).
 
 **Startup continues if a request fails.** Rustik still tries the remaining protections. This table assumes Windows applied the relevant policy.
 
@@ -238,7 +276,7 @@ Suppose Sam starts Rustik in `Downloads`. Both that folder and `System32` contai
 - **[Restricted DLL search](https://learn.microsoft.com/en-us/windows/win32/dlls/dynamic-link-library-security)** keeps the app directory, explicitly registered directories, and `System32`. Windows skips a folder included only because it's the current directory or on `PATH`.
 - **Image loading** prefers `System32` over the app folder. It blocks [remote libraries](https://learn.microsoft.com/en-us/defender-endpoint/exploit-protection-reference#block-remote-images) and [low-integrity libraries](https://learn.microsoft.com/en-us/defender-endpoint/exploit-protection-reference#block-low-integrity-images). These blocks apply even when a program supplies a full path. Windows calls executable files such as DLLs *images*.
 
-Windows loads initial dependencies before Rustik can change these settings. The MSIX build keeps the package dependency graph available for the Visual C++ runtime.
+Windows loads initial dependencies before Rustik can request these settings. The [desktop release](builds.md#windows) embeds [startup search flags](https://learn.microsoft.com/en-us/cpp/build/reference/dependentloadflag?view=msvc-170) that exclude the working directory and `PATH` as search sources. Keep the executable in a trusted folder because its own directory is still eligible. MSIX uses the [packaged search order](https://learn.microsoft.com/en-us/windows/win32/dlls/dynamic-link-library-search-order#search-order-for-packaged-apps) so Windows can locate the Visual C++ runtime declared by the package.
 
 ### What happens if Rustik closes a file twice?
 
@@ -268,19 +306,22 @@ The MSIX column shows what happens when each protection takes effect. The standa
 
 ### Protections built into the executable
 
-The [release build](builds.md#windows) adds checks before you install the package. Some protections also need support from Windows and your processor.
+The [release build](builds.md#windows) adds checks to desktop and MSIX executables. The linker treats warnings as errors. The build tests inspect both architectures for known build paths, startup search flags, and security metadata. Some protections also need support from Windows and your processor.
 
 | Protection | What it guards against | Why it helps |
 | --- | --- | --- |
 | Build path removal | Including the builder's personal folders in error messages. | You can report a source location without sharing the builder's account name. |
 | Rust safety checks | Some invalid memory operations, such as using a pointer with the wrong alignment. | The client can stop at the mistake before it corrupts other data. |
 | Native C checks | Some buffer overruns on x64 and uninitialized data on ARM64. | Stricter stack checks on x64 help catch overwrites. On ARM64, Clang clears eligible local variables before use. |
+| Address randomization and non-executable data | Predicting code locations or executing instructions from data pages. | Windows can vary the image address and enforce page permissions. |
 | Control Flow Guard | A damaged function pointer sending execution to an unexpected address. | Windows checks indirect calls against allowed destinations. |
 | Return protection | A change to the address where a function resumes its caller. | Compatible x64 systems can check a second copy of that address. ARM64 builds sign return addresses, even in functions that call no others. |
 
 ## Running the isolated build
 
 On Windows 11 24H2 (build 26100.2161 or later), run `rustik` through the [installed alias](../../packaging/windows/README.md) in Windows Terminal. Windows enforces AppContainer and app silo isolation when it launches the package.
+
+The [bundle checks](../../tests/msix.py) inspect x64 and ARM64 executables, the manifest, the alias, and the three capabilities. [Desktop tests](../../tests/README.md#windows-native-checks) use disposable profiles and loopback connections. To check a package access problem, reproduce it through the installed alias as the affected user. Check Windows Hello, smart card, and USB consent on the actual device.
 
 The sandbox can't hide messages from your terminal, the IRC server, or privileged software on your PC. See the [security model](README.md#what-the-sandbox-cant-protect) for other limits.
 

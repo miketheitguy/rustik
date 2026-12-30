@@ -1,30 +1,53 @@
 # What the Rustik sandbox protects on Linux
 
-If a malicious IRC message gives someone control of Rustik, **they can read your chats, change writable settings, and send data over the network**. In the default **Strict** mode, Linux still blocks the client from opening an unrelated SSH key, launching a shell, or starting a TCP listener.
+Use this guide to check which protections apply to your Linux client and its optional ident worker. If a malicious IRC message gives someone control of Rustik, **they can read your chats, change writable settings, and send data over the network**. In the default **Strict** mode, Linux still blocks the client from opening an unrelated SSH key, launching a shell, or starting a TCP listener.
 
-[Landlock](#what-landlock-protects) · [Files](#file-access) · [Seccomp](#what-seccomp-blocks) · [Network](#network-access) · [Ident](#why-ident-runs-separately) · [Memory](#memory-and-system-calls) · [Sandbox modes](#strict-and-compatibility-modes)
+[AppArmor](#apparmor-on-ubuntu) · [Files](#file-access) · [Seccomp](#what-seccomp-blocks) · [Network](#network-access) · [Chat sessions](#chat-sessions-and-private-input) · [Ident](#why-ident-runs-separately) · [Memory](#memory-and-system-calls) · [Sandbox modes](#strict-and-compatibility-modes)
+
+## When each protection starts
+
+| Stage | What protects you |
+| --- | --- |
+| Linux starts the installed program | A loaded, enforced [AppArmor profile](#apparmor-on-ubuntu) restricts access from the first instruction. This includes startup code and libraries. |
+| Rustik prepares your session | The [client](../../src/main.rs) drops inherited capabilities before reading settings. It prepares certificate providers and starts the optional worker before installing its own file and system call restrictions. |
+| Before the first IRC connection | [Landlock](#what-landlock-protects) limits access to files and ports. [Seccomp](#what-seccomp-blocks) limits system calls. The worker installs its own rules before serving requests. Any active AppArmor restrictions still apply. |
+
+Each applicable check must allow the operation. For example, allowing a custom configuration file in AppArmor still leaves your normal file permissions and Rustik's profile checks in place.
 
 ## AppArmor on Ubuntu
 
-On a host with AppArmor enabled, the packaged profiles protect the client and the ident worker as soon as Linux starts each executable. This covers the period when Rustik reads the profile and loads key providers, before it applies Landlock and seccomp. Both built-in protections keep their existing settings. Switching to Compatibility mode cannot override AppArmor.
+The Ubuntu `amd64` and `arm64` packages include two profiles and [shared runtime rules](../../packaging/linux/apparmor/rustik-runtime). On an AppArmor-enabled host with the parser and policy ABI 4.0 available, the installer loads the worker profile first, then the client. Both default to **enforce** mode. Switching Rustik to Compatibility mode cannot override AppArmor.
 
 | Installed program | What the profile allows |
 | --- | --- |
-| `/usr/bin/rustik` | Terminal access, DNS and IRC sockets, default settings, themes, the server list and managed certificates. The only program it can start is the ident worker, under a separate profile. |
-| `/usr/bin/rustik-ident` | The inherited control stream, socket operations, selected kernel information and use of an existing low-port capability. It has no rule for the client profile, passwords, keys or terminal. |
+| [`/usr/bin/rustik`](../../packaging/linux/apparmor/usr.bin.rustik) | Terminal access, DNS and IRC sockets, default settings, themes, the server list, and managed certificates. The only program it can start is the ident worker, under a separate profile. |
+| [`/usr/bin/rustik-ident`](../../packaging/linux/apparmor/usr.bin.rustik-ident) | The inherited control stream, socket operations, selected kernel information, and use of an existing low-port capability. It can't open your settings, passwords, keys, or terminal. |
 
-AppArmor applies by executable path. A binary in a build directory has different coverage. The package never enables AppArmor system-wide, grants a capability or opens a firewall port. Rustik still limits ports and verifies peers. For USB authentication, normal device permissions apply, and Rustik checks the vendor and FIDO report descriptor before opening a device. AppArmor's device path rule alone cannot distinguish YubiKeys from other HID devices.
+The client must switch to the `rustik-ident` profile when it starts the worker. If an administrator disables only the worker profile, ident can fail to start. Rustik reports the problem and continues with IRC. The package never enables AppArmor system-wide, grants a capability, or opens a firewall port.
 
 ### Check enforcement
 
-Run these commands after installing the package and starting a fresh session.
+Install the package and start `/usr/bin/rustik` as your regular user. In another terminal, check the loaded profiles, the labels on running processes, and recent denials.
 
 ```sh
 sudo aa-status
+sudo ps -C rustik,rustik-ident -o pid,comm,label
 sudo journalctl -k -b --grep='apparmor="DENIED".*profile="rustik(-ident)?"'
 ```
 
-Look for `rustik` and `rustik-ident` in the list of **enforced** profiles. The worker runs only when ident is enabled. A loaded profile in complain mode reports missing permissions without enforcing the usual implicit denials. If AppArmor is disabled, the built-in Rustik sandbox still applies.
+Look for `rustik` and `rustik-ident` in the list of enforced profiles. Check for `rustik (enforce)` on the running client. Expect `rustik-ident (enforce)` only when ident is enabled and the worker started. In **complain** mode, AppArmor logs missing permissions and usually allows the operation. A copy launched from a build directory doesn't match the packaged executable path.
+
+Rustik's startup message reports Landlock and seccomp separately. **That message alone doesn't establish AppArmor coverage.** If AppArmor is unavailable or disabled, Rustik still applies its built-in sandbox.
+
+### Installation and upgrades
+
+| Event | What happens to policy |
+| --- | --- |
+| Install or upgrade | `dpkg` tracks both profiles and the shared rules as configuration files. The installer reloads policy and respects administrator choices in `disable/` and `force-complain/`. If parsing fails, correct the reported error and run `sudo dpkg --configure rustik`. |
+| Offline installation | An installation targeting another root with `DPKG_ROOT` leaves the running host's policy alone. Check enforcement on the target after boot. |
+| Remove or purge | Removal keeps the configuration. Purge removes packaged policy and its caches, preserving administrator files under `local/`. Loaded profiles can remain until reboot so running sessions retain their restrictions. |
+
+For a custom build, `RUSTIK_APPARMOR=0` omits the policy files and installer scripts from the package. It leaves any previously loaded profiles in place. See [Debian package options](../../packaging/linux/README.md#apparmor).
 
 ### Allow a custom file
 
@@ -45,7 +68,7 @@ Reload the client policy and restart Rustik. The worker has its own optional ove
 sudo apparmor_parser -r -T -W /etc/apparmor.d/usr.bin.rustik
 ```
 
-See [package behavior](../../packaging/linux/README.md#apparmor) and [Ubuntu's AppArmor guide](https://ubuntu.com/server/docs/how-to/security/apparmor/) for installation and diagnostics.
+Run `/config` to confirm the selected profile. Retry the operation and check the kernel log for the exact path and profile. A denial from `rustik-ident` needs separate investigation. See [Ubuntu's AppArmor guide](https://ubuntu.com/server/docs/how-to/security/apparmor/).
 
 ## What Landlock protects
 
@@ -81,9 +104,11 @@ Run `/config` to see [which profile Rustik loaded](../configuration.md#profile-l
 | File identity and link checks | Saving to a replacement file or one shared under several names. | Rustik stops the save if another file took the profile's place or someone added a link to it. |
 | Check for competing edits | Overwriting a change another editor made since startup. | Rustik asks you to restart so you can review the newer settings. |
 
-A read-only profile works for startup. Saving requires a writable regular file with one link. An interrupted save can leave a partial file.
+A read-only profile works for startup. Saving requires a writable regular file with one link. Rustik locks the open file, checks its identity and saved values, and writes in place. If a write or flush fails, Rustik tries to restore the old contents. A crash can still leave a partial file.
 
-**Keep unrelated secrets out of `~/.rustik`.** Rustik needs to update its themes and server list. The file permissions cover that whole tree, including encrypted YubiKey files. A private key copied there could be readable even if Rustik couldn't open the original in `~/.ssh`.
+For the server list, Rustik locks `servers.json.lock`, checks the old list, and replaces `servers.json` with a completed temporary file. Keep the empty lock file in place. If another instance is saving, retry when it finishes. If your profile has changed, restart before editing. External editors can ignore these locks.
+
+**Keep unrelated secrets out of `~/.rustik`.** Landlock covers the whole tree. The default AppArmor profile narrows access to the server list, its lock and temporary files, theme files, and encrypted YubiKey records. A secret copied to an allowed filename can still be readable.
 
 <details>
 <summary>Compare file access for Sam, Rustik, and the ident helper</summary>
@@ -101,7 +126,7 @@ Sam owns the example files. The table shows access after sandbox setup. The help
 | List `~/.rustik/` | Yes | No | No | Landlock |
 | Read `/etc/hosts` | Yes | Yes | No | Landlock |
 
-Rustik can read, write, create, and remove regular files under `~/.rustik`. Listing a directory is a separate permission. Knowing a filename can be enough to open it. Landlock doesn't hide all file metadata or close files you pass to Rustik.
+Landlock permits reading, writing, creating, and removing regular files under `~/.rustik`. AppArmor can narrow these permissions further. Listing a directory is a separate permission. Knowing a filename can be enough to open it. Landlock doesn't hide all file metadata or close files you pass to Rustik.
 
 The [client rules](../../src/linux.rs) also allow selected network settings such as `/etc/resolv.conf`, local time data in `/etc/localtime`, and the system random devices. These grants don't cover all of `/etc` or `/dev`.
 
@@ -110,7 +135,7 @@ The [client rules](../../src/linux.rs) also allow selected network settings such
 <details>
 <summary>Check access to certificates, signing keys, and USB devices</summary>
 
-Rustik prepares selected keys and devices before it applies the sandbox.
+Rustik prepares selected keys and devices before it applies Landlock and seccomp. An enforced AppArmor profile already covers those operations.
 
 | Protection | What it guards against | Why it helps |
 | --- | --- | --- |
@@ -119,7 +144,13 @@ Rustik prepares selected keys and devices before it applies the sandbox.
 | Dedicated PKCS#11 store | Letting a token provider browse unrelated files when it reopens its data. | `RUSTIK_PKCS11_STORE` grants read and listing access to one private directory. |
 | USB devices selected at startup | Opening arbitrary USB devices after sandbox setup. | You can sign in with a connected [YubiKey](../yubikey.md) without granting general device access. |
 
-Use only [trusted modules](../../packaging/linux/README.md#certificate-access). Rustik loads the provider before confinement. Restart after changing USB keys or replacing a file. A file permission can stay with the old file even when the name stays the same.
+**Managed certificates.** Rustik locks `certificates/.enroll.lock` during creation and recovery. It writes a pending marker before the certificate and key, then marks the pair complete. After an interruption, startup preserves a marked, unfinished directory as `.incomplete-` followed by its label and a random suffix. Protect that directory. It may contain an [unencrypted private key](../certificates.md#linux-pem-files). Leave unmarked directories in place until you inspect them.
+
+**PKCS#11.** Use only [trusted modules](../../packaging/linux/README.md#certificate-access). The module runs inside the client. Certificates on the same token share an authenticated session, and Rustik selects each signing key separately. If your provider needs additional files, review the [client override](#allow-a-custom-file).
+
+**Enrollment and export.** Certificate creation and [export encryption](credentials.md#export-protection) run in the background while IRC keepalives continue. Wait for setup to finish in every session before quitting. Rustik checks for pending work even if you send a raw `QUIT`.
+
+**USB authentication.** The client profile allows reads of Yubico USB device metadata and report descriptors. Rustik checks the vendor and FIDO usage before opening a `/dev/hidraw` device. The device filename alone can't identify a YubiKey, and normal device permissions still apply. The worker has no USB grant. Restart after changing devices or replacing a key file. A Landlock permission can stay with the original file.
 
 </details>
 
@@ -149,9 +180,10 @@ Both processes apply their filters to all threads. When a call or its arguments 
 | --- | --- | --- |
 | Open a file with `openat` | Landlock checks the file | Landlock checks the file |
 | Create an IPv4 or IPv6 socket | TCP stream or UDP datagram | Same |
-| Create a Unix socket or socket pair | Stream or datagram | No. Uses an inherited control stream |
+| Create a Unix socket or socket pair | Seccomp permits streams and datagrams. The packaged AppArmor profile permits only streams. | No. Uses an inherited control stream |
 | Bind, listen, or accept TCP | No | Yes, subject to the port rules |
 | Use `ioctl` | Selected terminal and descriptor controls | Only `FIONBIO` for nonblocking I/O |
+| Lock a file with `flock` | Request a nonblocking exclusive lock or release it | No |
 | Start a thread | Restricted `clone` flags | No |
 | Start another program or trace a process | No | No |
 | Request executable memory with `mmap` or `mprotect` | No | No |
@@ -189,6 +221,24 @@ A compromised client can still send data to another host on an allowed port. Bef
 
 </details>
 
+## Chat sessions and private input
+
+Rustik also checks what each session can send and retain. These checks apply even when AppArmor is disabled.
+
+| Situation | What Rustik does |
+| --- | --- |
+| You change the saved server or port | The [settings editor](../configuration.md#edit-settings-in-rustik) requires you to remove SASL, the server password setting, and custom CA first. This includes `/unset Port` if the effective port changes. Use `/cert assignments` to review identities bound to other TLS destinations. |
+| You switch servers | A live session stays open. Reusing an offline session for another host, port, or transport clears its buffers, aliases, and ignores. Reconnecting preserves drafts and rejoin requests. Keyed channels may need a manual join. |
+| You enter a channel key | Rustik masks keyed `JOIN` and `MODE` input, rejects it in aliases, and hides live key changes in scrollback. [Recall history](../commands.md#recall-a-line) holds up to 100 lines or 32 KiB per conversation. Ordinary chat can still expose secrets. |
+| A server stops reading | Each session queues up to 1,024 batches and 1 MiB total. A batch has a 10-second deadline. Rustik remembers how many bytes it sent and services other sessions. On exit, Rustik allows up to two seconds to finish sending across all sessions. |
+| You send a long message | Rustik checks the entire batch before showing a local echo. A local echo means Rustik accepted the message for sending. Delivery can still fail. |
+| A reply arrives late | A tracked query follows its original conversation. If you closed it, the reply goes to the server buffer. A new conversation with the same name doesn't inherit the request. |
+| The server sends too much state | Rustik limits each session to 256 buffers. Use `/close` to make room. Refresh an incomplete nickname list with `/names` and check server replies if cached ban or exception lists may be stale. |
+
+Rustik supports up to 16 sessions. A different destination doesn't inherit the startup password, SASL login, custom CA, or autojoin list. To share a YubiKey identity with another TLS destination through `/connectcert`, type the command directly. Rustik refuses to run it through an alias. Press **F2** to check the active login.
+
+See [input limits](input.md#resource-limits), [session behavior](../servers.md#connect-or-switch), and [credential selection](credentials.md#endpoint-selection).
+
 ## Why ident runs separately
 
 **How can a server connect back if Rustik can't listen?** [Ident](../identd.md) is off by default. If you enable it, Rustik starts a separate program called `rustik-ident` before the client installs its filters. The helper gets its own sandbox.
@@ -208,6 +258,8 @@ The client sends connection details and your chosen alias over a [private stream
 | [Router checks](ident.md#router-trust) in Auto mode | Sending setup requests to an unrelated device on an allowed port. | The helper checks the gateway address before asking for a temporary mapping. |
 
 **Never run Rustik as root or give the client `CAP_NET_BIND_SERVICE`.** If Linux requires that privilege for TCP 113, only the [installed helper](../../packaging/linux/README.md#ident) may retain it. If the helper can't start, Rustik reports the problem and you can still use IRC.
+
+If the router fails to renew an Auto mapping, the [worker](../../src/ident/worker.rs) switches the affected listener to Direct mode. It discards the old translated port and checks the actual IRC source port. A late failure for a previous listener can't change its replacement. Router cleanup is best effort, so a mapping may remain until its lease expires.
 
 <details>
 <summary>Compare Direct and Auto mode permissions</summary>
@@ -252,13 +304,15 @@ A [hardened release](builds.md#linux) combines compiler checks with [Linux memor
 
 Rustik prefers `memfd_secret` and falls back to locked pages excluded from dumps. Temporary copies, environment variables, and private keys can have different protections.
 
+The [release checks](builds.md#linux) require position-independent executables, read-only relocation data, and a non-executable stack for both programs. They reject segments that are both writable and executable and check for known build paths. Linker warnings stop the build. ARM64 builds request branch target identification and return signing. Guarded Control Stack support depends on the toolchain, linked objects, and hardware.
+
 ## Strict and Compatibility modes
 
-Run `./rustik` as your regular user. Look for the sandbox mode and Landlock feature level (ABI) in the startup messages. For example, `Linux sandbox · strict · Landlock ABI 7 · seccomp` means the client installed both filters. ABI 7 supports TCP port rules but lacks Landlock's UDP port filtering.
+Run `/usr/bin/rustik` as your regular user for the installed package. Look for the sandbox mode and Landlock feature level (ABI) in the startup messages. For example, `Linux sandbox · strict · Landlock ABI 7 · seccomp` means the client installed both filters. ABI 7 supports TCP port rules but lacks Landlock's UDP port filtering.
 
 **Keep Strict mode for normal use.** It requires Linux 6.12 or later with `procfs` on x86-64 or ARM64. Rustik checks the running kernel's features because the version alone can't confirm support.
 
-**What changes in Compatibility mode?** On a system without Landlock, seccomp still blocks shell launches, but the file check that protects Sam's SSH key is gone.
+**What changes in Compatibility mode?** Without Landlock, seccomp still blocks shell launches. An enforced AppArmor profile can still block access to Sam's SSH key. Without either file policy, Rustik retains the file access of the account that started it.
 
 | If this is missing | Strict (default) | Compatibility |
 | --- | --- | --- |
@@ -299,5 +353,11 @@ Before ABI 8, Rustik checks `/proc/self/task` and stops if a provider has alread
 Rustik uses `procfs` to identify memory regions to seal. Watch for startup warnings about unavailable checks. For example, a warning about UDP port filtering doesn't mean the TCP rules failed.
 
 </details>
+
+## How the package is tested
+
+The [installed package tests](../../tests/README.md#installed-apparmor-profiles) run on native Ubuntu amd64 and arm64 runners. They check actual process labels in complain and enforce modes, then test file and shell access separately from Landlock and seccomp. They also exercise setup, TLS, SoftHSM, IPv4 and IPv6 ident, and IRC sessions. Reinstallation, removal, and purge checks cover administrator overrides.
+
+The tests query the loaded policy for sample device paths and initialize libfido2. A real USB authenticator, hardware token, or router still needs a separate test.
 
 [Linux installation](../../packaging/linux/README.md) · [Deployment policy](../../packaging/linux/README.md#policy) · [Sandbox tests](../../tests/README.md#security-checks) · [Security model](README.md)
