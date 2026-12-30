@@ -106,7 +106,9 @@ The package depends on the matching x64 or ARM64 Microsoft.VCLibs.140.00.UWPDesk
 
 ## Configure and use
 
-Run `rustik` in a terminal under the account that will use it. Rustik looks for `RustikProfile` in the private AppContainer registry. If that value is absent, Rustik checks for a legacy profile under `HKCU\Software\rustik`, then `LocalState\config.json`. Existing profiles stay in their original store. A malformed or unreadable primary profile stops startup so Rustik cannot silently switch identities. If no profile exists, Rustik asks for a server, TLS port and nickname. Press Enter at all three prompts to use Libera.Chat, port 6697 and a random guest nickname. Type `/quit` to cancel before saving.
+Run `rustik` in a terminal under the account that will use it. Rustik looks for `RustikProfile` in the private AppContainer registry. If that value is absent, Rustik checks for a legacy profile under `HKCU\Software\rustik`, then `LocalState\config.json`. Existing profiles stay in their original store. A malformed or unreadable primary profile stops startup so Rustik cannot silently switch identities.
+
+If no profile exists, [first-run setup](../../docs/getting-started.md#create-a-profile) asks for your IRC identity and a local email address, then lists TLS networks. Press Enter at each prompt to use Libera.Chat, port 6697 and a random guest nickname. Type `/quit` to cancel before saving.
 
 New profiles use [GetAppContainerRegistryLocation](https://learn.microsoft.com/en-us/windows/win32/api/userenv/nf-userenv-getappcontainerregistrylocation). Rustik stores the complete profile as JSON in one `REG_SZ` value named `RustikProfile`, then reopens the key to verify it before connecting. If creation fails and the value is still absent, you can opt into a UTF-8 JSON file. Run `/config` to see the active source.
 

@@ -33,6 +33,8 @@ pub struct Editor {
 
 const FIELDS: &[&str] = &[
     "Nick",
+    "AltNick",
+    "Email",
     "User",
     "RealName",
     "Theme",
@@ -663,6 +665,8 @@ mod tests {
         );
         for cmd in [
             "nickname Étoile",
+            "AltNick BrightStar",
+            "Email star@example.invalid",
             "USERNAME guest",
             "RealName Café 東京",
             "port 7000",
@@ -682,6 +686,7 @@ mod tests {
         assert!(other.command("SET", "Nick stale", &mut palette).is_err());
         let (saved, _) = load_file(path)?;
         assert_eq!(saved.nick, "Étoile");
+        assert_eq!(saved.alt_nick.as_deref(), Some("BrightStar"));
         assert_eq!(saved.user, "guest");
         assert_eq!(saved.real_name, "Café 東京");
         assert_eq!(saved.port, 7000);
@@ -713,6 +718,9 @@ mod tests {
         let bytes = fs::read(path)?;
         for (op, cmd) in [
             ("SET", "Nick #bad"),
+            ("SET", "AltNick Étoile"),
+            ("SET", "AltNick two words"),
+            ("SET", "Email not-an-address"),
             ("SET", "User two words"),
             ("SET", "Port 7001"),
             ("UNSET", "Port"),

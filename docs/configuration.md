@@ -47,6 +47,8 @@ Use `/config Nick` to read a value. `/set` saves immediately. `/unset` removes a
 | Example | Effect |
 | --- | --- |
 | `/set Nick Juniper` | Save the startup nickname. Use `/nick Juniper` separately to request a live change. |
+| `/set AltNick Juniper_` | Save a backup nickname. Use `/unset AltNick` to disable the retry. |
+| `/unset Email` | Remove the local email address from the saved profile. |
 | `/set User jun`, `/set RealName Juniper Lee` | Set registration details. `Username` and `Nickname` also work. |
 | `/set Theme Dusk`, `/unset Theme` | Save and apply a theme in this session or restore Harbor. |
 | `/set Server irc.libera.chat`, `/set Port 6697` | Set the TLS endpoint. Clear authentication and custom CA settings before switching hosts or ports, including `/unset Port`. Use `/unset CaFile` to remove custom trust. |
@@ -103,6 +105,8 @@ The registry types apply to desktop HKCU. For JSON, use strings, booleans for sw
 | Name | Registry type | Meaning |
 | --- | --- | --- |
 | Server, Nick | REG_SZ | Required server hostname or IP address and nickname |
+| AltNick | REG_SZ | Optional second nickname. Rustik tries it once during registration if the server rejects the primary nickname. Each new connection starts with `Nick`. |
+| Email | REG_SZ | Optional local profile field. IRC registration uses `User` and `RealName` independently. |
 | Theme | REG_SZ | Name of a [color theme](themes.md). Defaults to Harbor |
 | Port | REG_DWORD | TLS port, default 6697 |
 | IdentEnabled | REG_DWORD | Enable [temporary ident replies](identd.md) during registration, default 0 |

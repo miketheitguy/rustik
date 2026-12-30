@@ -23,16 +23,29 @@ def run(binary, home, port, *, default_path=False):
         termios.tcsetwinsize(slave, (24, 100))
         with subprocess.Popen([binary], stdin=slave, stdout=slave, stderr=slave, env=env) as proc:
             try:
-                expect_screen(master, b"irc.libera.chat")
+                expect_screen(master, b"Nickname")
+                type_line(master, "Étoile")
+                expect_screen(master, b"Alternate nickname")
+                type_line(master, "Backup")
+                expect_screen(master, b"IRC username")
+                type_line(master, "star")
+                expect_screen(master, b"Real name")
+                type_line(master, "A Star")
+                expect_screen(master, b"@example.invalid")
+                type_line(master, "")
+                expect_screen(master, b"Network number or name")
+                type_line(master, "0")
+                expect_screen(master, b"Server")
                 type_line(master, "127.0.0.1")
                 expect_screen(master, b"TLS port")
                 type_line(master, str(port))
-                expect_screen(master, b"Nickname")
-                type_line(master, "Étoile")
                 expect_screen(master, b"offline")
                 assert config.stat().st_mode & 0o777 == 0o600
                 assert config.parent.stat().st_mode & 0o777 == 0o700
-                assert json.loads(config.read_text()) == dict(Server="127.0.0.1", Port=port, Nick="Étoile")
+                saved = json.loads(config.read_text())
+                assert saved.pop("Email").endswith("@example.invalid")
+                assert saved == dict(Server="127.0.0.1", Port=port, Nick="Étoile",
+                                     AltNick="Backup", User="star", RealName="A Star")
                 status = Path(f"/proc/{proc.pid}/status").read_text()
                 fields = dict(row.split(":", 1) for row in status.splitlines() if ":" in row)
                 for name in ("CapEff", "CapInh", "CapPrm", "CapAmb"):

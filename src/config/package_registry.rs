@@ -107,7 +107,7 @@ pub(super) fn test_store(key: &RegKey, base: &Path) -> Result<()> {
             |values| write(key, None, values),
             base,
             &base.join("unused.json"),
-            &mut "irc.example.org\n6699\nÉtoile\n".as_bytes(),
+            &mut "Étoile\nBackup\n\n\n\n0\nirc.example.org\n6699\n".as_bytes(),
             &mut output,
         )
     })?;
@@ -119,7 +119,11 @@ pub(super) fn test_store(key: &RegKey, base: &Path) -> Result<()> {
     );
     let previous = read(key)?.context("Missing profile")?;
     ensure!(
-        previous["Nick"] == "Étoile" && previous["Port"] == 6699 && first.nick == "Étoile",
+        previous["Nick"] == "Étoile"
+            && previous["Port"] == 6699
+            && first.nick == "Étoile"
+            && first.alt_nick.as_deref() == Some("Backup")
+            && previous.contains_key("Email"),
         "UTF-8 profile changed"
     );
     let mut values = previous.clone();

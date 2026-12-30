@@ -18,11 +18,20 @@ On Windows, use `rustik.msixbundle` for upgrades. It contains both architectures
 
 ## Create a profile
 
-1. Start Rustik without arguments. If a profile exists, Rustik uses it immediately. Run `/config` to check the active source.
-2. At first launch, accept `irc.libera.chat` and port `6697`, or enter your network's TLS host and port.
-3. Enter a nickname or accept the generated guest name. Rustik saves the profile and connects. To cancel setup before saving, type `/quit`.
-4. Press **F2**. Check the network, TLS version, and registration status. A guest connection can succeed without SASL.
-5. Press **Esc** to return to chat. Use `/go 0` for server replies.
+Start Rustik without arguments. If a profile exists, Rustik uses it immediately. Run `/config` to check the active source.
+
+On first launch, press **Enter** at each prompt to use the suggestions. Type `/quit` at any prompt to cancel before saving.
+
+| Prompt | What to enter |
+| --- | --- |
+| Nickname | Pick a public name or keep the generated guest nickname. |
+| Alternate nickname | Pick a different name. If the server rejects your first choice during registration, Rustik tries this one once. |
+| IRC username | A short name without spaces, such as `rustik`. Other users may see it. |
+| Real name | An alias is fine. This field can appear in a WHOIS reply. |
+| Email | For privacy, keep the generated address ending in `@example.invalid`. You can enter another address. Rustik saves it locally and never sends it during IRC registration. |
+| Network | Press **Enter** for **Libera.Chat** (recommended), type another listed number or name, or enter `0` for a custom TLS host and port. |
+
+Rustik saves the profile and connects. Press **F2** to check the network, TLS version and registration status. Press **Esc** to return to chat. Use `/go 0` for server replies.
 
 ## Join a channel
 

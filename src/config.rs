@@ -53,6 +53,9 @@ struct Profile {
     theme: Option<String>,
     server: String,
     nick: String,
+    alt_nick: Option<String>,
+    // Local contact detail only. Never copy this into a connection Config.
+    email: Option<String>,
     #[serde(default = "default_port")]
     port: u16,
     #[serde(default = "default_name")]
@@ -115,6 +118,7 @@ pub struct Config {
     pub tls: bool,
     pub server: String,
     pub nick: String,
+    pub alt_nick: Option<String>,
     pub port: u16,
     pub user: String,
     pub real_name: String,
@@ -140,8 +144,20 @@ pub(crate) fn thumbprint(value: &str) -> Result<Vec<u8>> {
         .collect()
 }
 
+fn valid_email(address: &str) -> bool {
+    address.len() <= 254
+        && !address.contains(char::is_whitespace)
+        && !address.contains(char::is_control)
+        && address.split_once('@').is_some_and(|(local, domain)| {
+            !local.is_empty() && !domain.is_empty() && !domain.contains('@')
+        })
+}
+
 impl Profile {
     fn validate(self, base: &Path) -> Result<Config> {
+        if let Some(email) = &self.email {
+            ensure!(valid_email(email), "Invalid email address");
+        }
         ensure!(
             !self.server.trim().is_empty()
                 && !self.server.contains(['\0', '\r', '\n'])
@@ -278,6 +294,7 @@ impl Profile {
             tls: true,
             server: self.server,
             nick: self.nick,
+            alt_nick: self.alt_nick,
             port: self.port,
             user: self.user,
             real_name: self.real_name,
@@ -434,6 +451,8 @@ mod registry {
         "Server",
         "Port",
         "Nick",
+        "AltNick",
+        "Email",
         "User",
         "RealName",
         "Join",
@@ -787,7 +806,8 @@ mod registry {
             "Test key must be absent"
         );
         let result = (|| -> Result<()> {
-            let mut answers = "irc.example.org\r\n6699\r\nÉtoile\r\n".as_bytes();
+            let mut answers =
+                "Étoile\r\nBackup\r\n\r\n\r\n\r\n0\r\nirc.example.org\r\n6699\r\n".as_bytes();
             // Simulate a denied startup lookup, then exercise actual HKCU
             // creation, verification and reload under a disposable path.
             let denied = std::io::Error::from_raw_os_error(
@@ -807,7 +827,9 @@ mod registry {
             };
             let (again, _) = read()?;
             ensure!(
-                again.nick == cfg.nick && again.port == cfg.port,
+                again.nick == cfg.nick
+                    && again.alt_nick.as_deref() == Some("Backup")
+                    && again.port == cfg.port,
                 "First launch did not persist"
             );
             let (mut themes, _) = theme::Themes::open(Err(anyhow::anyhow!("test")), "Harbor")?;
@@ -818,7 +840,7 @@ mod registry {
                 edited.nick == "SurfaceTest" && edited.port == 6697,
                 "Registry editor did not persist"
             );
-            let mut other = "other.test\n7000\nOther\n".as_bytes();
+            let mut other = "Other\n\n\n\n\n0\nother.test\n7000\n".as_bytes();
             ensure!(
                 setup::configure(&path, &base, &file, &mut other, &mut Vec::new()).is_err(),
                 "Concurrent setup overwrote user settings"

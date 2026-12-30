@@ -25,19 +25,38 @@ fn server_pass(secret: &str) -> Result<String> {
     Ok(format!("PASS :{secret}"))
 }
 
+pub(crate) fn validate_nick(nick: &str) -> Result<()> {
+    crate::features::Features::default().check_nick(nick)?;
+    ensure!(!nick.contains(char::is_control), "Invalid nickname");
+    validate(&format!("NICK {nick}"))
+}
+
+pub(crate) fn validate_user(user: &str) -> Result<()> {
+    ensure!(
+        !user.is_empty()
+            && !user.starts_with(':')
+            && !user.contains([' ', '@', '!', '*', '?', ','])
+            && !user.contains(char::is_control),
+        "Invalid username"
+    );
+    validate(&format!("USER {user} 0 * :rustik"))
+}
+
 impl Config {
     pub fn validate_registration(&self) -> Result<()> {
         ensure!(
             self.tls || (!self.use_server_password && matches!(self.auth, Authentication::None)),
             "Credentials require TLS"
         );
-        crate::features::Features::default().check_nick(&self.nick)?;
-        for s in [&self.nick, &self.user] {
+        validate_nick(&self.nick)?;
+        if let Some(alt) = &self.alt_nick {
+            validate_nick(alt).context("Invalid AltNick")?;
             ensure!(
-                !s.is_empty() && !s.starts_with(':') && !s.contains([' ', '@', '!', '*', '?', ',']),
-                "Invalid nick or username"
+                !crate::features::Features::default().same(&self.nick, alt),
+                "AltNick must differ from Nick"
             );
         }
+        validate_user(&self.user)?;
         for channel in &self.join {
             ensure!(
                 !channel.is_empty() && !channel.contains(' '),
@@ -51,7 +70,6 @@ impl Config {
                 validate(&format!("JOIN {name}"))?;
             }
         }
-        validate(&format!("NICK {}", self.nick))?;
         validate(&format!("USER {} 0 * :{}", self.user, self.real_name))
     }
 
@@ -76,7 +94,10 @@ impl Config {
         for line in lines.iter() {
             validate(line)?;
         }
-        let mut login = Login::default();
+        let mut login = Login {
+            alt_nick: self.alt_nick.clone(),
+            ..Login::default()
+        };
         if let Authentication::Plain(account) = &self.auth {
             #[cfg(target_os = "linux")]
             let secret = self.linux.sasl.clone().context("Missing SASL password")?;
@@ -135,6 +156,7 @@ impl Mechanism {
 #[derive(Default)]
 pub struct Login {
     pub ready: bool,
+    pub(crate) alt_nick: Option<String>,
     ended: bool,
     auth: Auth,
     sasl_succeeded: bool,

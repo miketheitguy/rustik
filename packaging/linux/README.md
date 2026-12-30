@@ -15,7 +15,7 @@ rustik
 
 Only installation needs administrator privileges. The package installs both programs in `/usr/bin` and includes [AppArmor profiles](#apparmor). If you keep settings or keys in custom locations, [check file access](../../docs/security/linux.md#allow-a-custom-file) before upgrading. Only the optional [ident worker](#ident) may need permission to bind TCP 113.
 
-The first launch asks for your server, TLS port and nickname. The defaults connect to Libera.Chat with a generated guest nickname. Type `/quit` to cancel before saving. The new JSON profile uses mode 0600 under `$XDG_CONFIG_HOME/rustik` or `~/.config/rustik`. New configuration directories use mode 0700. Existing profiles and explicitly configured paths keep their current behavior.
+[First-run setup](../../docs/getting-started.md#create-a-profile) asks for your IRC identity and a local email address, then lists TLS networks. Press Enter at each prompt to connect to Libera.Chat with a generated guest nickname. Type `/quit` to cancel before saving. The new JSON profile uses mode 0600 under `$XDG_CONFIG_HOME/rustik` or `~/.config/rustik`. New configuration directories use mode 0700. Existing profiles and explicitly configured paths keep their current behavior.
 
 Use `/help` for commands, F2 for server status and F3 to release the mouse for text selection. On a server advertising SASL EXTERNAL, run `/cert setup` to view Linux certificate options. Register the public SHA-512 fingerprint with your network before using `/cert use` to switch the saved login. Linux supports managed PEM keys and existing PKCS#11 identities.
 

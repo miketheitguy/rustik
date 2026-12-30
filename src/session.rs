@@ -410,6 +410,7 @@ impl Session {
                 port,
                 tls,
                 nick: self.profile.nick.clone(),
+                alt_nick: self.profile.alt_nick.clone(),
                 user: "rustik".into(),
                 real_name: "rustik".into(),
                 join: vec![],

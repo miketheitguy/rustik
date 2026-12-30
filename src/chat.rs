@@ -513,6 +513,18 @@ impl Chat {
         let nick = m.nick();
         let first = m.arg(0);
         let second = m.arg(1);
+        // Retry only the pending registration nickname, once per connection.
+        // A later /nick failure must never trigger an automatic change.
+        if !self.login.ready
+            && matches!(m.command.as_str(), "432" | "433" | "436" | "437")
+            && self.features.same(second, &self.nick)
+            && let Some(alt) = self.login.alt_nick.take()
+            && !self.features.same(&alt, &self.nick)
+            && self.features.check_nick(&alt).is_ok()
+        {
+            out.push(format!("NICK {alt}"));
+            self.nick = alt;
+        }
         let time = m.tags.get("time").map(String::as_str);
         // A manual /names can already be queued when the JOIN snapshot
         // finishes. Its request must survive the automatic end marker.
@@ -944,6 +956,33 @@ mod tests {
         assert!(c.buffers[1].log.iter().all(|e| e.sender != "names"));
         assert_eq!(c.buffers[0].log.len(), 1);
     }
+    #[test]
+    fn alternate_nick_is_only_used_for_the_pending_registration() -> Result<()> {
+        let config = crate::config::test_profile(
+            r#"{"Server":"localhost","Nick":"Tester","AltNick":"Reserve"}"#,
+        );
+        let receive = |chat: &mut Chat, line: &str| chat.receive(&Message::parse(line).unwrap());
+        for code in ["432", "433", "436", "437"] {
+            let (login, lines) = config.registration()?;
+            assert_eq!(lines[1], "NICK Tester");
+            let mut chat = Chat::new(&config.nick, login);
+            assert!(receive(&mut chat, ":s 433 * Other :taken")?.is_empty());
+            assert!(receive(&mut chat, ":s 437 * #chat :unavailable")?.is_empty());
+            assert_eq!(
+                receive(&mut chat, &format!(":s {code} * TESTER :unavailable"))?,
+                ["NICK Reserve"]
+            );
+            assert_eq!(chat.nick, "Reserve");
+            assert!(receive(&mut chat, ":s 433 * Reserve :taken")?.is_empty());
+            assert!(!chat.login.ready);
+        }
+        let mut chat = Chat::new(&config.nick, config.registration()?.0);
+        receive(&mut chat, ":s 001 Tester :hello")?;
+        assert!(receive(&mut chat, ":s 433 Tester Tester :taken")?.is_empty());
+        assert_eq!(chat.nick, "Tester");
+        Ok(())
+    }
+
     #[test]
     fn all_numerics_tolerate_missing_and_extra_fields() {
         for n in 0..1000 {

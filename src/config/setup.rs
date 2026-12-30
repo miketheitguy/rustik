@@ -166,18 +166,40 @@ fn ask(
     Ok(if value.is_empty() { default } else { value }.into())
 }
 
-fn prompt(input: &mut impl BufRead, output: &mut impl Write) -> Result<Values> {
-    let mut bytes = [0; 4];
-    getrandom::fill(&mut bytes).map_err(|_| anyhow::anyhow!("Cannot generate guest nickname"))?;
-    let guest = format!("Rustik{:08x}", u32::from_be_bytes(bytes));
+fn network(input: &mut impl BufRead, output: &mut impl Write) -> Result<(String, u16)> {
+    let choices = crate::servers::Directory::setup_networks()?;
+    let (name, server) = &choices[0];
+    writeln!(output, "\nChoose a network · TLS")?;
     writeln!(
         output,
-        "Welcome to Rustik. Press Enter for each default or type /quit to cancel."
+        " 1  {name} (recommended)  {}:{}",
+        server.host, server.port
     )?;
-    writeln!(
-        output,
-        "Rustik will save your settings in {LABEL} and connect over TLS."
-    )?;
+    for (i, (name, _)) in choices.iter().enumerate().skip(1) {
+        write!(output, "{:>2}  {name:<19}", i + 1)?;
+        if i % 3 == 0 || i + 1 == choices.len() {
+            writeln!(output)?;
+        }
+    }
+    writeln!(output, " 0  Custom TLS server")?;
+    loop {
+        let choice = ask(input, output, "Network number or name", "1")?;
+        if choice == "0" || choice.eq_ignore_ascii_case("custom") {
+            break;
+        }
+        let number = choice.parse::<usize>().ok();
+        if let Some((_, (_, endpoint))) = choices.iter().enumerate().find(|(i, (name, _))| {
+            number == Some(i + 1)
+                || name.eq_ignore_ascii_case(&choice)
+                || (*i == 0 && choice.eq_ignore_ascii_case("libera"))
+        }) {
+            return Ok((endpoint.host.clone(), endpoint.port));
+        }
+        writeln!(
+            output,
+            "Choose a listed network or enter 0 for a custom server."
+        )?;
+    }
     let host = loop {
         let value = ask(input, output, "Server", "irc.libera.chat")?;
         if ServerName::try_from(value.as_str()).is_ok() {
@@ -192,22 +214,99 @@ fn prompt(input: &mut impl BufRead, output: &mut impl Write) -> Result<Values> {
         }
         writeln!(output, "Enter a port from 1 to 65535.")?;
     };
+    Ok((host, port))
+}
+
+fn prompt(input: &mut impl BufRead, output: &mut impl Write) -> Result<Values> {
+    let mut bytes = [0; 4];
+    getrandom::fill(&mut bytes).map_err(|_| anyhow::anyhow!("Cannot generate guest nickname"))?;
+    let id = u32::from_be_bytes(bytes);
+    let guest = format!("Rustik{id:08x}");
+    writeln!(
+        output,
+        "Welcome to Rustik. Press Enter to accept a suggestion or /quit to cancel."
+    )?;
+    writeln!(
+        output,
+        "Rustik will save your settings in {LABEL} and connect over TLS."
+    )?;
+    writeln!(
+        output,
+        "\nIRC identity · Other users may see these details. You can use aliases."
+    )?;
     let nick = loop {
         let value = ask(input, output, "Nickname", &guest)?;
-        if !value.chars().any(char::is_control)
-            && crate::features::Features::default()
-                .check_nick(&value)
-                .is_ok()
-            && crate::wire::validate(&format!("NICK {value}")).is_ok()
-        {
+        if crate::login::validate_nick(&value).is_ok() {
             break value;
         }
         writeln!(output, "Enter a valid IRC nickname.")?;
     };
+    let mut backup = format!("{nick}_");
+    if crate::login::validate_nick(&backup).is_err() {
+        backup = guest;
+    }
+    let alt = loop {
+        let value = ask(
+            input,
+            output,
+            "Alternate nickname if yours is taken",
+            &backup,
+        )?;
+        if crate::login::validate_nick(&value).is_ok()
+            && !crate::features::Features::default().same(&nick, &value)
+        {
+            break value;
+        }
+        writeln!(
+            output,
+            "Enter a valid nickname different from your first choice."
+        )?;
+    };
+    let user = loop {
+        let value = ask(input, output, "IRC username", "rustik")?;
+        if crate::login::validate_user(&value).is_ok() {
+            break value;
+        }
+        writeln!(output, "Enter a short username without spaces or @.")?;
+    };
+    let real_name = loop {
+        let value = ask(input, output, "Real name (an alias is fine)", "rustik")?;
+        if !value.contains(char::is_control)
+            && crate::wire::validate(&format!("USER {user} 0 * :{value}")).is_ok()
+        {
+            break value;
+        }
+        writeln!(output, "Enter a shorter name without control characters.")?;
+    };
+    writeln!(
+        output,
+        "\nEmail stays in your local profile. IRC does not require it."
+    )?;
+    writeln!(
+        output,
+        "For privacy, keep the generated address or enter one of your own."
+    )?;
+    let email = loop {
+        let value = ask(
+            input,
+            output,
+            "Email",
+            &format!("guest{id:08x}@example.invalid"),
+        )?;
+        if super::valid_email(&value) {
+            break value;
+        }
+        writeln!(output, "Enter an address like name@example.invalid.")?;
+    };
+    let (host, port) = network(input, output)?;
     Ok(Values::from_iter([
         ("Server".into(), host.into()),
         ("Port".into(), port.into()),
         ("Nick".into(), nick.into()),
+        ("AltNick".into(), alt.into()),
+        ("User".into(), user.into()),
+        ("RealName".into(), real_name.into()),
+        ("Email".into(), email.into()),
     ]))
 }
 
@@ -218,7 +317,7 @@ mod tests {
     #[test]
     fn defaults_are_valid_for_tls_without_credentials() -> Result<()> {
         let mut output = Vec::new();
-        let values = prompt(&mut &b"\r\n\r\n\r\n"[..], &mut output)?;
+        let values = prompt(&mut "\r\n".repeat(6).as_bytes(), &mut output)?;
         let output = String::from_utf8(output)?;
         assert_eq!(
             output.contains(r"HKCU\Software\rustik"),
@@ -233,6 +332,19 @@ mod tests {
         assert_eq!(config.server, "irc.libera.chat");
         assert_eq!(config.port, 6697);
         assert!(config.nick.starts_with("Rustik") && config.tls);
+        assert_eq!(values["AltNick"], format!("{}_", config.nick));
+        assert!(output.contains("1  Libera.Chat (recommended)"));
+        assert!(output.contains("For privacy"));
+        assert!(
+            values["Email"]
+                .as_str()
+                .unwrap()
+                .ends_with("@example.invalid")
+        );
+        let (_, lines) = config.registration()?;
+        assert_eq!(lines.len(), 3);
+        assert_eq!(lines[2], "USER rustik 0 * :rustik");
+        assert!(!lines.join(" ").contains('@'));
         assert!(matches!(config.auth, crate::config::Authentication::None));
         Ok(())
     }
@@ -244,7 +356,7 @@ mod tests {
         let root = std::env::temp_dir().join(format!("rustik-setup-{}", std::process::id()));
         fs::create_dir(&root)?;
         let file = root.join("rustik/config.json");
-        let values = prompt(&mut "\n\nÉtoile\n".as_bytes(), &mut Vec::new())?;
+        let values = prompt(&mut "Étoile\n\n\n\n\n\n".as_bytes(), &mut Vec::new())?;
         let (config, _) = save_linux(&file, &values)?;
         assert_eq!(config.nick, "Étoile");
         assert_eq!(file.metadata()?.mode() & 0o777, 0o600);
@@ -257,19 +369,49 @@ mod tests {
 
     #[test]
     fn retries_invalid_answers_and_accepts_utf8() -> Result<()> {
-        let mut answers =
-            "bad host\nirc.example.org\n0\n65536\n7000\nbad nick\nÉtoile\n".as_bytes();
+        let mut answers = concat!(
+            "bad nick\nÉtoile\nÉtoile\nBackup\nbad user\nsun\nCafé 東京\n",
+            "bad-mail\nfriend@example.invalid\nno-such-network\n0\n",
+            "bad host\nirc.example.org\n0\n65536\n7000\n"
+        )
+        .as_bytes();
         let values = prompt(&mut answers, &mut Vec::new())?;
         assert_eq!(values["Server"], "irc.example.org");
         assert_eq!(values["Port"], 7000);
         assert_eq!(values["Nick"], "Étoile");
+        assert_eq!(values["AltNick"], "Backup");
+        assert_eq!(values["User"], "sun");
+        assert_eq!(values["RealName"], "Café 東京");
+        assert_eq!(values["Email"], "friend@example.invalid");
+        let config = super::super::json(&serde_json::to_vec(&values)?, Path::new(""))?;
+        assert_eq!(
+            &*config.registration()?.1,
+            &["CAP LS 302", "NICK Étoile", "USER sun 0 * :Café 東京"]
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn network_choices_use_the_advertised_tls_endpoint() -> Result<()> {
+        let choices = crate::servers::Directory::setup_networks()?;
+        assert!(choices.len() > 1);
+        for (i, (name, endpoint)) in choices.iter().enumerate() {
+            assert!(endpoint.tls);
+            for choice in [(i + 1).to_string(), name.to_ascii_uppercase()] {
+                let selection = network(&mut format!("{choice}\n").as_bytes(), &mut Vec::new())?;
+                assert_eq!(selection, (endpoint.host.clone(), endpoint.port));
+            }
+        }
         Ok(())
     }
 
     #[test]
     fn cancellation_and_eof_do_not_produce_a_profile() {
-        for text in ["", "/quit\n", "\n/quit\n", "\n\n/quit\n", "\n\npartial"] {
-            assert!(prompt(&mut text.as_bytes(), &mut Vec::new()).is_err());
+        for step in 0..6 {
+            for end in ["", "/quit\n", "partial"] {
+                let text = format!("{}{end}", "\n".repeat(step));
+                assert!(prompt(&mut text.as_bytes(), &mut Vec::new()).is_err());
+            }
         }
     }
 }

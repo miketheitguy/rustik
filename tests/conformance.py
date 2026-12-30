@@ -61,6 +61,12 @@ def audit(stream, reader, terminal):
     check("CAP, NICK, USER order", [read() for _ in range(3)],
           ["CAP LS 302", "NICK Tester", "USER rustik 0 * :rustik"])
     incoming("Pre-registration PING with opaque token", [":srv pInG :a b"], ["PONG :a b"])
+    incoming("Retry only the unavailable registration nick", [
+        ":srv 433 * Tester :Nickname in use",
+    ], ["NICK Backup"])
+    incoming("No retry loop if both nicknames are taken", [
+        ":srv 433 * Backup :Nickname in use",
+    ], [])
     incoming("Legacy CAP rejection and welcome", [
         ":srv 421 Tester CAP :Unknown command", ":srv 001 Actual :Welcome",
     ], ["JOIN #lab"])
@@ -212,7 +218,8 @@ def main(binary):
     with tempfile.TemporaryDirectory() as tmp, loopback() as listener:
         listener.settimeout(8)
         cert, _, context = tls_fixture(openssl, tmp)
-        profile = dict(Server="127.0.0.1", Nick="Tester", Port=listener.getsockname()[1],
+        profile = dict(Server="127.0.0.1", Nick="Tester", AltNick="Backup",
+                       Email="private@example.invalid", Port=listener.getsockname()[1],
                        CaFile=str(cert), Join=["#lab"])
         results = []
 

@@ -127,6 +127,31 @@ pub(crate) fn valid_name(name: &str) -> Result<()> {
 }
 
 impl Directory {
+    /// First launch can browse the bundled TLS networks without writing any files.
+    pub(crate) fn setup_networks() -> Result<Vec<(String, Endpoint)>> {
+        let directory = Self::parse(Path::new("servers.json"), BUNDLED.into())?;
+        let mut choices = Vec::new();
+        for (name, urls) in directory.networks {
+            let endpoint = Endpoint::parse(&urls[0])?;
+            if endpoint.tls {
+                choices.push((name, endpoint));
+            }
+        }
+        choices.sort_by_key(|(name, _)| {
+            (
+                !name.eq_ignore_ascii_case("Libera.Chat"),
+                name.to_lowercase(),
+            )
+        });
+        ensure!(
+            choices
+                .first()
+                .is_some_and(|(name, _)| name == "Libera.Chat"),
+            "Missing Libera.Chat TLS endpoint"
+        );
+        Ok(choices)
+    }
+
     pub fn open() -> Result<Self> {
         let path = crate::config::data_dir()?.join("servers.json");
         Self::load(&path).with_context(|| format!("Reading {}", path.display()))
