@@ -7,17 +7,18 @@ use std::collections::{BTreeMap, BTreeSet};
 pub struct Masks {
     live: BTreeMap<char, BTreeSet<String>>,
     pending: BTreeMap<char, Snapshot>,
-    incomplete: bool,
+    incomplete: BTreeSet<char>,
 }
 
 #[derive(Default)]
 struct Snapshot {
+    failed: bool,
     rows: BTreeSet<String>,
     changes: BTreeMap<String, bool>,
 }
 
 impl Masks {
-    fn room(&mut self) -> bool {
+    fn room(&mut self, mode: char) -> bool {
         let live: usize = self.live.values().map(BTreeSet::len).sum();
         let pending: usize = self
             .pending
@@ -25,7 +26,10 @@ impl Masks {
             .map(|s| s.rows.len() + s.changes.len())
             .sum();
         if live + pending >= 2048 {
-            self.incomplete = true;
+            self.incomplete.insert(mode);
+            if let Some(snapshot) = self.pending.get_mut(&mode) {
+                snapshot.failed = true;
+            }
             return false;
         }
         true
@@ -40,14 +44,14 @@ impl Masks {
             return;
         }
         if add {
-            if self.room() {
+            if self.room(mode) {
                 self.live.entry(mode).or_default().insert(mask.into());
             }
         } else if let Some(list) = self.live.get_mut(&mode) {
             list.remove(mask);
         }
         if self.pending.contains_key(&mode)
-            && self.room()
+            && self.room(mode)
             && let Some(snapshot) = self.pending.get_mut(&mode)
         {
             snapshot.changes.insert(mask.into(), add);
@@ -63,6 +67,10 @@ impl Masks {
         };
         if end {
             let mut snapshot = self.pending.remove(&mode).unwrap_or_default();
+            if snapshot.failed {
+                return;
+            }
+            self.incomplete.remove(&mode);
             for (mask, enabled) in snapshot.changes {
                 if enabled {
                     snapshot.rows.insert(mask);
@@ -71,12 +79,15 @@ impl Masks {
                 }
             }
             self.live.insert(mode, snapshot.rows);
-        } else if !m.arg(2).is_empty() && self.room() {
-            self.pending
-                .entry(mode)
-                .or_default()
-                .rows
-                .insert(m.arg(2).into());
+        } else if !m.arg(2).is_empty() {
+            let snapshot = self.pending.entry(mode).or_default();
+            if !snapshot.failed && !snapshot.rows.contains(m.arg(2)) && self.room(mode) {
+                self.pending
+                    .entry(mode)
+                    .or_default()
+                    .rows
+                    .insert(m.arg(2).into());
+            }
         }
     }
 
@@ -89,8 +100,10 @@ impl Masks {
         if lines.is_empty() {
             lines.push("No cached masks. Query with /ban, /except or /invex".into());
         }
-        if self.incomplete {
-            lines.push("Mask cache limit reached. See server replies for additional masks.".into());
+        if !self.incomplete.is_empty() {
+            lines.push(
+                "Mask cache limit reached. Cached results may be stale. See server replies.".into(),
+            );
         }
         lines
     }

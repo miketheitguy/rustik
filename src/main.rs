@@ -152,6 +152,13 @@ async fn dispatch(
     line: &str,
     editor: &mut config::Editor,
 ) -> Result<bool> {
+    ensure!(
+        !line.contains(['\r', '\n', '\0']),
+        "Only one IRC line is allowed"
+    );
+    let expanded = zeroize::Zeroizing::new(sessions[*active].chat.expand(line)?);
+    let direct = line == *expanded;
+    let line = expanded.as_str();
     let mut words = line.split_whitespace();
     let cmd = words.next().unwrap_or_default().to_ascii_lowercase();
     match cmd.as_str() {
@@ -195,6 +202,9 @@ async fn dispatch(
             );
             sessions.remove(*active);
             *active = (*active).min(sessions.len() - 1);
+        }
+        "/connectcert" if !direct => {
+            anyhow::bail!("Type /connectcert directly to share an identity")
         }
         "/connectcert" => {
             ensure!(
@@ -302,6 +312,44 @@ async fn run(session: Session, mut editor: config::Editor) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[tokio::test]
+    async fn global_aliases_are_routed_before_wire_dispatch() -> Result<()> {
+        let mut sessions = Vec::new();
+        for _ in 0..2 {
+            let mut s = Session::new(
+                config::test_profile(r#"{"Server":"localhost","Nick":"bob"}"#),
+                Err(anyhow::anyhow!("test")),
+            )?;
+            s.chat.dispatch("/alias swap /switch $1")?;
+            s.chat.dispatch("/alias share /connectcert $1")?;
+            for name in ["switch", "connections", "dropserver", "ctcp", "ctcpreply"] {
+                assert!(
+                    s.chat
+                        .dispatch(&format!("/alias {name} /msg x hi"))
+                        .is_err()
+                );
+            }
+            sessions.push(s);
+        }
+        let mut active = 0;
+        let mut editor = config::Editor::file(std::path::Path::new("test.json"), "{}")?;
+        dispatch(&mut sessions, &mut active, "/swap 2", &mut editor).await?;
+        assert_eq!(active, 1);
+        assert!(
+            dispatch(
+                &mut sessions,
+                &mut active,
+                "/share ircs://example.test",
+                &mut editor
+            )
+            .await
+            .unwrap_err()
+            .to_string()
+            .contains("directly")
+        );
+        Ok(())
+    }
+
     #[tokio::test]
     async fn registration_is_crlf_framed_and_injection_is_atomic() {
         let options = config::test_profile(r#"{"Server":"localhost","Nick":"bob"}"#);

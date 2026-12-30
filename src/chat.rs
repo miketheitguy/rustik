@@ -24,13 +24,24 @@ enum Change {
     Prefix(String, char, bool),
 }
 
-#[derive(Default)]
 struct Names {
+    deadline: std::time::Instant,
     rows: BTreeMap<String, String>,
     changes: Vec<Change>,
 }
 
+impl Default for Names {
+    fn default() -> Self {
+        Self {
+            deadline: std::time::Instant::now() + std::time::Duration::from_secs(30),
+            rows: Default::default(),
+            changes: Vec::new(),
+        }
+    }
+}
+
 pub struct Buffer {
+    pub(crate) id: std::sync::Arc<()>,
     pub name: String,
     pub topic: String,
     pub creator: Option<String>,
@@ -63,6 +74,20 @@ impl Buffer {
         })
     }
 
+    pub(crate) fn expire_names(&mut self, now: std::time::Instant) -> bool {
+        if self.pending.as_ref().is_some_and(|n| n.deadline <= now) {
+            self.pending = None;
+            self.join_names = false;
+            self.push(
+                "warning",
+                "NAMES timed out · use /names to refresh".into(),
+                None,
+            );
+            return true;
+        }
+        false
+    }
+
     pub fn clear_history(&mut self) {
         self.clear_recall();
         self.log.clear();
@@ -88,6 +113,7 @@ impl Buffer {
 
     fn new(name: &str) -> Self {
         Self {
+            id: std::sync::Arc::new(()),
             name: name.into(),
             topic: String::new(),
             creator: None,
@@ -113,11 +139,17 @@ impl Buffer {
     fn change(&mut self, f: &Features, change: Change) -> Result<bool> {
         let applied = self.apply(f, &change);
         if let Some(pending) = &mut self.pending {
-            ensure!(
-                pending.changes.len() < 4096,
-                "Too many changes during NAMES"
-            );
-            pending.changes.push(change);
+            if pending.changes.len() >= 4096 {
+                self.pending = None;
+                self.join_names = false;
+                self.push(
+                    "warning",
+                    "NAMES update limit reached · refresh with /names".into(),
+                    None,
+                );
+            } else {
+                pending.changes.push(change);
+            }
         }
         Ok(applied)
     }
@@ -156,6 +188,10 @@ impl Buffer {
     }
 
     pub(super) fn push(&mut self, sender: &str, body: String, time: Option<&str>) {
+        if sender.len().saturating_add(body.len()) > 256 * 1024 {
+            self.push("warning", "Message too large for scrollback".into(), None);
+            return;
+        }
         let now = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .unwrap_or_default()
@@ -213,6 +249,7 @@ impl Buffer {
     }
 }
 
+pub(crate) const MAX_BUFFERS: usize = 256;
 pub struct Chat {
     pub services: crate::services::Routes,
     pub status: status::ServerStatus,
@@ -313,7 +350,7 @@ impl Chat {
             return Ok(i);
         }
         ensure!(
-            self.buffers.len() < 256,
+            self.buffers.len() < MAX_BUFFERS,
             "Buffer limit reached. Close unused buffers with /close"
         );
         self.buffers.push(Buffer::new(target));
@@ -443,7 +480,19 @@ impl Chat {
                 .filter_map(|b| b.pending.as_ref())
                 .map(|p| p.changes.len())
                 .sum();
-            ensure!(queued < 16384, "Connection NAMES update limit reached");
+            if queued >= 16384 {
+                for b in &mut self.buffers {
+                    if b.pending.take().is_some() {
+                        b.join_names = false;
+                    }
+                }
+                self.log(
+                    0,
+                    "warning",
+                    "NAMES limit reached · refresh with /names".into(),
+                    None,
+                );
+            }
         }
         if matches!(m.command.as_str(), "353" | "JOIN") {
             let users: usize = self
@@ -973,7 +1022,8 @@ mod tests {
         assert_eq!(notice.time, "01:02");
         feed(&mut c, ":sAsLsErV!svc@host PRIVMSG me :Welcome");
         assert_eq!(c.buffers[0].log.back().unwrap().body, "Welcome");
-        c.input("/msg SaslServ HELP").unwrap();
+        let lines = c.input("/msg SaslServ HELP").unwrap();
+        c.admitted("/msg SaslServ HELP", &crate::encode(lines).unwrap());
         assert_eq!(c.buffers[0].log.back().unwrap().body, "HELP");
         feed(
             &mut c,

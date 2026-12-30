@@ -58,7 +58,7 @@ const QUERIES: &[Spec] = &[
 struct Request {
     spec: &'static Spec,
     target: String,
-    destination: String,
+    destination: std::sync::Arc<()>,
     deadline: Instant,
 }
 
@@ -145,7 +145,7 @@ impl Chat {
     }
 
     fn remember_query(&mut self, spec: &'static Spec, target: &str, now: Instant) {
-        let destination = self.current().name.clone();
+        let destination = self.current().id.clone();
         // Without labeled responses, matching requests complete in FIFO order.
         if self.replies.0.len() >= 64 {
             self.replies.0.remove(0);
@@ -158,12 +158,22 @@ impl Chat {
         });
     }
 
+    fn resolve_request(&self, id: &std::sync::Arc<()>) -> usize {
+        self.buffers
+            .iter()
+            .position(|b| std::sync::Arc::ptr_eq(&b.id, id))
+            .unwrap_or(0)
+    }
+
     pub fn expire_queries(&mut self, now: Instant) -> bool {
         let mut changed = false;
+        for b in &mut self.buffers {
+            changed |= b.expire_names(now);
+        }
         while self.replies.0.first().is_some_and(|q| q.deadline <= now) {
             let q = self.replies.0.remove(0);
             if q.spec.0 == "WHOIS" {
-                let i = self.index(&q.destination).unwrap_or(0);
+                let i = self.resolve_request(&q.destination);
                 self.log(i, "error", format!("WHOIS {} timed out", q.target), None);
                 changed = true;
             }
@@ -182,14 +192,14 @@ impl Chat {
                 .iter()
                 .position(|q| q.spec.0 == "PING" && q.target == token)?;
             let request = self.replies.0.remove(pos);
-            return Some(self.index(&request.destination).unwrap_or(0));
+            return Some(self.resolve_request(&request.destination));
         }
         let numeric = m.command.parse::<u16>().ok()?;
         let (pos, done) = self.replies.0.iter().enumerate().find_map(|(pos, q)| {
             q.matches(&self.features, m, numeric)
                 .map(|done| (pos, done))
         })?;
-        let i = self.index(&self.replies.0[pos].destination).unwrap_or(0);
+        let i = self.resolve_request(&self.replies.0[pos].destination);
         if done {
             let q = &mut self.replies.0[pos];
             // Servers can send one terminator for each nickname, or one

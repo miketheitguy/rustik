@@ -582,3 +582,77 @@ fn nickname_reuse_during_names_preserves_the_original_privileges() {
     assert_eq!(c.current().users["Old"], "+");
     assert_eq!(c.current().users["Sam"], "@+");
 }
+
+#[test]
+fn names_timeout_retains_live_updates_and_releases_pending_changes() {
+    let mut c = client();
+    feed(&mut c, ":me JOIN #lab");
+    feed(&mut c, ":s 353 me = #lab :me Ada");
+    feed(&mut c, ":Bob JOIN #lab");
+    assert!(c.expire_queries(std::time::Instant::now() + std::time::Duration::from_secs(31)));
+    assert!(c.current().users.contains_key("Bob"));
+    feed(&mut c, ":s 353 me = #lab :me Ada");
+    feed(&mut c, ":s 366 me #lab :end");
+    assert!(!c.current().users.contains_key("Bob"));
+}
+
+#[test]
+fn mask_refresh_never_publishes_a_partial_snapshot() {
+    let mut c = client();
+    feed(&mut c, ":me JOIN #lab");
+    for round in 0..2 {
+        c.track_query(
+            &Message::parse("MODE #lab +b").unwrap(),
+            std::time::Instant::now(),
+        );
+        for i in 0..1500 {
+            feed(&mut c, &format!(":s 367 me #lab mask{i}"));
+        }
+        feed(&mut c, ":s 368 me #lab :done");
+        let list = c.current().masks.lines();
+        assert_eq!(list.iter().filter(|s| s.starts_with("+b")).count(), 1500);
+        assert_eq!(list.len(), 1500 + round);
+    }
+    feed(&mut c, ":s 367 me #lab new");
+    feed(&mut c, ":s 368 me #lab :done");
+    assert_eq!(c.current().masks.lines(), ["+b new"]);
+}
+
+#[test]
+fn stable_reply_destination_survives_rename_but_never_name_reuse() {
+    let mut c = client();
+    c.input("/query Ada").unwrap();
+    let request = Message::parse("WHOIS Bob").unwrap();
+    c.track_query(&request, std::time::Instant::now());
+    feed(&mut c, ":Ada NICK :Bea");
+    feed(&mut c, ":s 313 me Bob :operator");
+    assert_eq!(c.current().log.back().unwrap().body, "operator");
+    c.input("/close").unwrap();
+    c.input("/query Bea").unwrap();
+    feed(&mut c, ":s 318 me Bob :done");
+    assert!(c.current().log.is_empty());
+    assert!(c.buffers[0].log.back().unwrap().body.ends_with("done"));
+}
+
+#[test]
+fn large_search_and_single_entries_preserve_existing_history() {
+    let mut c = client();
+    c.info("keep");
+    for i in 0..10000 {
+        c.current_mut()
+            .users
+            .insert(format!("long_nickname_for_testing_{i}"), String::new());
+    }
+    c.input("/find *").unwrap();
+    assert!(c.current().log.back().unwrap().body.contains("showing 100"));
+    c.info("x".repeat(256 * 1024));
+    assert_eq!(c.current().log.front().unwrap().body, "keep");
+    assert!(
+        c.current()
+            .log
+            .iter()
+            .map(|e| e.sender.len() + e.body.len())
+            .sum::<usize>()
+            <= 256 * 1024
+    );
+}

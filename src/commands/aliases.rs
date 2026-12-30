@@ -6,6 +6,11 @@ const RESERVED: &[&str] = &[
     "CERT",
     "SET",
     "UNSET",
+    "CONNECTIONS",
+    "SWITCH",
+    "DROPSERVER",
+    "CTCP",
+    "CTCPREPLY",
     "CONNECT",
     "CONNECTCERT",
     "SERVERS",
@@ -105,7 +110,7 @@ impl Chat {
         Ok(())
     }
 
-    pub(super) fn expand(&self, line: &str) -> Result<String> {
+    pub(crate) fn expand(&self, line: &str) -> Result<String> {
         let mut line = line.to_owned();
         let mut seen = Vec::new();
         while let Some(command) = line.strip_prefix('/') {

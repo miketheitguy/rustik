@@ -236,12 +236,15 @@ impl Chat {
         }
     }
 
+    #[cfg(test)]
     pub fn dispatch(&mut self, line: &str) -> Result<Action> {
+        self.dispatch_expanded(&zeroize::Zeroizing::new(self.expand(line)?))
+    }
+    pub fn dispatch_expanded(&mut self, line: &str) -> Result<Action> {
         ensure!(
             !line.contains(['\r', '\n', '\0']),
             "Only one IRC line is allowed"
         );
-        let line = zeroize::Zeroizing::new(self.expand(line)?);
         if let Some(command) = line.strip_prefix('/') {
             let (name, args) = split(command);
             match name.to_ascii_uppercase().as_str() {
@@ -250,6 +253,7 @@ impl Chat {
                 }
                 "THEME" => return Ok(Action::Theme(args.into())),
                 "SERVERS" => return Ok(Action::Servers(args.into())),
+                "SWITCH" | "CONNECTIONS" | "DROPSERVER" => anyhow::bail!("Local session command"),
                 "CONNECTCERT" => anyhow::bail!("Type /connectcert directly to share an identity"),
                 "CONNECT" if args.is_empty() => return Ok(Action::Connect(None)),
                 "CONNECT" => {
@@ -282,7 +286,7 @@ impl Chat {
                 _ => {}
             }
         }
-        let mut lines = self.input(&line)?;
+        let mut lines = self.input(line)?;
         if lines.len() == 1 && Message::parse(&lines[0]).is_some_and(|m| m.command == "QUIT") {
             return Ok(Action::Quit(lines.remove(0)));
         }
@@ -351,35 +355,73 @@ impl Chat {
             validate(line)?;
         }
         if !self.login.enabled.contains("echo-message") {
-            for line in &lines {
-                let sent = Message::parse(line).context("Missing message text")?;
-                let body = if secret {
-                    services::REDACTED
-                } else {
-                    sent.arg(1)
-                };
-                for name in sent.arg(0).split(',') {
-                    let i = self.open(self.features.target(name))?;
-                    let (sender, text) = if action {
-                        (
-                            "*".into(),
-                            format!(
-                                "{} {}",
-                                self.nick,
-                                body.trim_start_matches("\x01ACTION ")
-                                    .trim_end_matches('\x01')
-                            ),
-                        )
-                    } else if cmd == "NOTICE" {
-                        (format!("-{}-", self.nick), body.into())
-                    } else {
-                        (self.nick.clone(), body.into())
-                    };
-                    self.buffers[i].push(&sender, text, None);
+            let mut new: Vec<&str> = Vec::new();
+            for target in targets {
+                let name = self.features.target(target);
+                if !services::is_saslserv(name)
+                    && self.index(name).is_none()
+                    && !new.iter().any(|n| self.features.same(n, name))
+                {
+                    ensure!(
+                        self.buffers.len() + new.len() < crate::chat::MAX_BUFFERS,
+                        "Buffer limit reached. Close unused buffers with /close"
+                    );
+                    new.push(name);
                 }
             }
         }
         Ok(lines)
+    }
+
+    // Called synchronously after the whole validated batch enters the output
+    // queue. Nothing can close, rename or claim a preflighted buffer between.
+    pub(crate) fn admitted(&mut self, command: &str, data: &str) {
+        let op = split(command).0.to_ascii_uppercase();
+        let echo = !self.login.enabled.contains("echo-message")
+            && !matches!(op.as_str(), "/RAW" | "/QUOTE" | "/CTCPREPLY");
+        let now = std::time::Instant::now();
+        for line in data.lines() {
+            let Some(sent) = Message::parse(line) else {
+                continue;
+            };
+            self.track_query(&sent, now);
+            if !echo || !matches!(sent.command.as_str(), "PRIVMSG" | "NOTICE") {
+                continue;
+            }
+            let text = sent.arg(1);
+            let action = text.starts_with("\x01ACTION ");
+            if op == "/CTCP" && !action {
+                continue;
+            }
+            let body = if self.services.matches(&self.features, sent.arg(0))
+                && services::sensitive(text)
+            {
+                services::REDACTED
+            } else {
+                text
+            };
+            for target in sent.arg(0).split(',') {
+                let Ok(i) = self.open(self.features.target(target)) else {
+                    continue;
+                };
+                let (sender, text) = if action {
+                    (
+                        "*".into(),
+                        format!(
+                            "{} {}",
+                            self.nick,
+                            body.trim_start_matches("\x01ACTION ")
+                                .trim_end_matches('\x01')
+                        ),
+                    )
+                } else if sent.command == "NOTICE" {
+                    (format!("-{}-", self.nick), body.into())
+                } else {
+                    (self.nick.clone(), body.into())
+                };
+                self.buffers[i].push(&sender, text, None);
+            }
+        }
     }
 
     fn check_join(&self, channels: &str) -> Result<()> {
@@ -541,14 +583,25 @@ impl Chat {
                 return Ok(vec![]);
             }
             "FIND" => {
-                let names = self
-                    .current()
-                    .users
-                    .iter()
-                    .filter(|(n, _)| self.features.matches(args, n))
-                    .map(|(n, p)| format!("{p}{n}"))
-                    .collect::<Vec<_>>();
-                self.info(format!("{} matches  {}", names.len(), names.join(" ")));
+                let mut names = String::new();
+                let mut count = 0;
+                let mut shown = 0;
+                for (name, prefix) in &self.current().users {
+                    if !self.features.matches(args, name) {
+                        continue;
+                    }
+                    count += 1;
+                    if shown < 100 && names.len() + name.len() + prefix.len() < 8192 {
+                        names.push(' ');
+                        names.push_str(prefix);
+                        names.push_str(name);
+                        shown += 1;
+                    }
+                }
+                if count > shown {
+                    names.push_str(&format!(" … showing {shown} · narrow the pattern"));
+                }
+                self.info(format!("{count} matches {names}"));
                 return Ok(vec![]);
             }
             "GO" => {

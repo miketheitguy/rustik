@@ -213,7 +213,7 @@ impl Session {
             crate::config::data_dir(),
             self.ident.clone(),
         )?;
-        let Action::Connect(address) = next.chat.dispatch(line)? else {
+        let Action::Connect(address) = next.chat.dispatch_expanded(line)? else {
             bail!("Expected /connect destination");
         };
         next.target = self.destination(address)?;
@@ -511,7 +511,7 @@ impl Session {
 
     // Returns true only when the user asked to exit the terminal.
     pub async fn command(&mut self, line: &str, editor: &mut crate::config::Editor) -> bool {
-        match self.chat.dispatch(line) {
+        match self.chat.dispatch_expanded(line) {
             Err(error) => self.chat.info(error.to_string()),
             Ok(Action::Settings(op, args)) => {
                 let result = if op == "CERT" && args.trim().eq_ignore_ascii_case("yubikey lock") {
@@ -599,13 +599,10 @@ impl Session {
                     return false;
                 }
                 if let State::Online(c) = &mut self.state {
-                    for line in &lines {
-                        if let Some(request) = Message::parse(line) {
-                            self.chat.track_query(&request, std::time::Instant::now());
-                        }
-                    }
                     if let Err(error) = c.enqueue(lines, false) {
                         self.chat.info(error.to_string());
+                    } else if let Some(batch) = c.queue.back() {
+                        self.chat.admitted(line, &batch.data);
                     }
                 } else {
                     self.chat.info("No active connection · use /connect");
@@ -862,6 +859,32 @@ mod tests {
         s.receive(b":Tester JOIN #manual\r\n:Tester PART #manual\r\n")
             .await?;
         assert_eq!(s.chat.rejoin_targets(), ["!ABCDEroom"]);
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn failed_batches_never_echo_or_open_partial_conversations() -> Result<()> {
+        let (mut s, _peer) = online(128)?;
+        let mut editor = crate::config::Editor::file(std::path::Path::new("test.json"), "{}")?;
+        s.chat.login.ready = true;
+        for i in 0..254 {
+            s.chat.open(&format!("u{i}"))?;
+        }
+        s.command("/msg Alice,Bob unsent", &mut editor).await;
+        assert!(s.chat.index("Alice").is_none());
+        let State::Online(c) = &mut s.state else {
+            panic!()
+        };
+        assert!(c.queue.is_empty());
+        c.queued = crate::BATCH_LIMIT;
+        s.command("/msg Alice rejected", &mut editor).await;
+        assert!(s.chat.index("Alice").is_none());
+        let State::Online(c) = &mut s.state else {
+            panic!()
+        };
+        c.queued = 0;
+        s.command("/msg Alice admitted", &mut editor).await;
+        assert_eq!(s.chat.buffers[255].log.back().unwrap().body, "admitted");
         Ok(())
     }
 

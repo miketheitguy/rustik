@@ -58,7 +58,7 @@ If a touchscreen scrolls the host terminal, use the on-screen paging controls or
 | `/whois Ada`, `/whowas Ada`, `/list` | Show replies in the requesting conversation |
 | `/nick Juniper`, `/away In a meeting`, `/away` | Request a live nickname, set away, or return |
 | `/names #lobby`, `/topic #lobby` | Request names or the topic explicitly |
-| `/find A*`, `/features` | Search current nicknames or inspect server features |
+| `/find A*`, `/features` | Count matches and show up to 100 nicknames within 8 KiB, or inspect server features |
 | `/ignore Ada`, `/ignore *!*@*.example.org` | Hide matching messages, notices, tag messages and invitations |
 | `/ignore`, `/unignore Ada` | List masks or remove a mask |
 | `/clear`, `/clear -all` | Clear scrollback, input history and unread counts for this conversation or all conversations on this server |
@@ -70,7 +70,7 @@ The topic stays above chat. The nicklist uses the server’s highest prefix rank
 
 | Command | Action |
 | --- | --- |
-| `/alias hi /msg $1 Hello $2`, `/hi Ada 🌍` | Define and run a shortcut |
+| `/alias hi /msg $1 Hello $2`, `/hi Ada 🌍` | Define and run a shortcut. Local session commands remain local. Type /connectcert directly |
 | `/alias`, `/alias hi`, `/unalias hi` | List, inspect or remove aliases |
 | `/services`, `/ns HELP CERT` | List the current service targets or ask NickServ about certificates |
 
