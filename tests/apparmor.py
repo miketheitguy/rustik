@@ -56,10 +56,28 @@ def denied(operation, *args):
     raise AssertionError(f"Unexpected AppArmor permission for {args}")
 
 
+def check_hid_policy(name):
+    # Ask the kernel about resolved paths without requiring a USB device.
+    # sysfs uses a four-digit vendor ID, while HID_ID in uevent uses eight.
+    read, write = 1 << 2, 1 << 1  # AA_MAY_READ and AA_MAY_WRITE in sys/apparmor.h
+    prefix = b"label\0" + name.encode() + b"\0\x02"  # AA_CLASS_FILE
+    for vendor in ("1050", "1234"):
+        for entry in ("uevent", "report_descriptor"):
+            path = f"/sys/devices/pci0000:00/usb1/1-1/1-1:1.2/0003:{vendor}:0407.0001/{entry}"
+            with open("/sys/kernel/security/apparmor/.access", "r+b", buffering=0) as query:
+                query.write(prefix + path.encode())
+                result = dict(line.split() for line in query.read().splitlines())
+            allowed = int(result[b"allow"], 16) & ~int(result[b"deny"], 16)
+            expected = read if name == "rustik" and vendor == "1050" else 0
+            assert allowed & (read | write) == expected, (name, path, result)
+
+
 def probe(name, config, unrelated, mode):
     # Use a short-lived child without Landlock or seccomp to attribute each
     # denial to AppArmor. No access to actual user secrets is attempted.
     lib = ctypes.CDLL("libapparmor.so.1", use_errno=True)
+    if mode == "enforce":
+        check_hid_policy(name)
     lib.aa_change_profile.argtypes = [ctypes.c_char_p]
     if lib.aa_change_profile(name.encode()) != 0:
         raise OSError(ctypes.get_errno(), "aa_change_profile")

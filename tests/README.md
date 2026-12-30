@@ -96,7 +96,7 @@ bash packaging/linux/build-deb.sh
 bash tests/apparmor_install.sh --disposable-guest target/deb/rustik_*_$(dpkg --print-architecture).deb
 ```
 
-Use a clean build directory with only one matching version. The test checks actual process labels, separates AppArmor denials from Landlock, exercises complain and enforce modes and repeats the terminal, certificate, ident and conformance suites. The isolated fixture overrides are for tests only. The build also runs `tests/apparmor_package.py` without installing anything. That test reports when the offline parser is unavailable.
+Use a clean build directory with only one matching version. The test checks actual process labels, separates AppArmor denials from Landlock, exercises complain and enforce modes and repeats the terminal, certificate, ident and conformance suites. It queries the loaded policy for Yubico and unrelated USB device paths and initializes libfido2. Run the hardware checks below separately. The isolated fixture overrides are for tests only. The build also runs `tests/apparmor_package.py` without installing anything. That test reports when the offline parser is unavailable.
 
 ## YubiKey verification
 
