@@ -4,58 +4,58 @@ If you want Windows to keep Rustik out of your personal files, install the [MSIX
 
 Even inside the MSIX sandbox, someone who takes control of the client can read your chats, change your Rustik settings, and send data over the network.
 
-[Watch the MSIX security animation](msix-isolation.gif) (3 minutes 53 seconds, plays once). The examples simulate requests from the installed Rustik package on x64 and ARM64. Follow a request from the AppContainer access token to the checks Windows makes on process memory, files, and network connections. The final scenes show what remains exposed if someone takes control of Rustik.
+[Watch the MSIX security animation](msix-isolation.gif) (4 minutes 21 seconds, plays once). The examples simulate requests from the installed Rustik package on x64 and ARM64. Follow a request from the AppContainer access token to the checks Windows makes on process memory, files, and network connections. The final scenes show what remains exposed if someone takes control of Rustik.
 
-[View the nested write isolation diagram](msix-write-isolation.png) from scene 2. The boxes group resources by the protections that apply to them. Rustik and Notepad run in separate processes.
+[View the nested write isolation diagram](msix-write-isolation.png) from slide 3. The boxes group resources by the protections that apply to them. Rustik and Notepad run in separate processes.
 
 <details>
-<summary>Read the 25 scenes</summary>
+<summary>Read the 32-slide walkthrough</summary>
 
-**Isolation**
+**Slide 1 · Isolation**
 
-1. **AppContainer isolation.** Suppose malicious code takes control of Rustik. It can read your open chats. Windows still checks requests to read other files or change another process.
-2. **Windows write isolation.** Rustik can update its own settings and themes. In this example, process permissions and the default integrity policy protect the Notepad draft. The spreadsheet grants the app no write access. [User-mode memory protection](https://learn.microsoft.com/en-us/windows-hardware/drivers/gettingstarted/user-mode-and-kernel-mode) prevents direct writes to kernel memory. [Windows Resource Protection](https://learn.microsoft.com/en-us/windows/win32/Wfp/about-windows-file-protection) restricts changes to protected system files on disk.
+2. **AppContainer isolation.** Suppose malicious code takes control of Rustik. It can read your open chats. Windows still checks requests to read other files or change another process.
+3. **Windows write isolation.** Rustik can update its own settings and themes. In this example, process permissions and the default integrity policy protect the Notepad draft. The spreadsheet grants the app no write access. [User-mode memory protection](https://learn.microsoft.com/en-us/windows-hardware/drivers/gettingstarted/user-mode-and-kernel-mode) prevents direct writes to kernel memory. [Windows Resource Protection](https://learn.microsoft.com/en-us/windows/win32/Wfp/about-windows-file-protection) restricts changes to protected system files on disk.
 
-**AppContainer identity and permissions**
+**Slide 4 · AppContainer identity and permissions**
 
-3. **MSIX app silo and AppContainer token.** Windows reads [Rustik's manifest](../../packaging/windows/AppxManifest.xml) and starts the installed app in an app silo. Its access token identifies your account, the AppContainer, its integrity level, and the package capabilities. Other MSIX packages can request different permissions.
-4. **AppContainer security identifiers.** Windows identifies your account and groups separately from the app. It derives the package security identifier (SID) from the package family name. Capability SIDs identify the kinds of access the app can request.
-5. **AppContainer capability checks.** The [three capabilities](#why-the-package-asks-for-three-permissions) cover public networks, private networks and eligible user certificates. None grants broad access to your files.
-6. **Mandatory Integrity Control.** By default, Windows limits writes from lower to higher integrity processes. In this example, Rustik runs at Low, Notepad at Medium and an elevated PowerShell session at High. None has a special grant to modify another process.
+5. **MSIX app silo and AppContainer token.** Windows reads [Rustik's manifest](../../packaging/windows/AppxManifest.xml) and starts the installed app in an app silo. Its access token identifies your account, the AppContainer, its integrity level, and the package capabilities. Other MSIX packages can request different permissions.
+6. **AppContainer security identifiers.** Windows identifies your account and groups separately from the app. It derives the package security identifier (SID) from the package family name. Capability SIDs identify the kinds of access the app can request.
+7. **AppContainer capability checks.** The [three capabilities](#why-the-package-asks-for-three-permissions) cover public networks, private networks and eligible user certificates. None grants broad access to your files.
+8. **Mandatory Integrity Control.** By default, Windows limits writes from lower to higher integrity processes. In this example, Rustik runs at Low, Notepad at Medium and an elevated PowerShell session at High. None has a special grant to modify another process.
 
-**Process memory**
+**Slide 9 · Process memory**
 
-7. **Process memory write protection.** Suppose you open Notepad and File Explorer normally. Both run at Medium integrity in this example. Windows blocks direct writes from the Low integrity client into either process. The unsaved grocery list and folder window stay unchanged. Access to the files in that folder is a separate question.
-8. **Process memory read protection.** In this example, Rustik lacks permission to read memory from Notepad or File Explorer. Neither request returns data. The unsaved draft and the folder view stay private.
+10. **Process memory write protection.** Suppose you open Notepad and File Explorer normally. Both run at Medium integrity in this example. Windows blocks direct writes from the Low integrity client into either process. The unsaved grocery list and folder window stay unchanged. Access to the files in that folder is a separate question.
+11. **Process memory read protection.** In this example, Rustik lacks permission to read memory from Notepad or File Explorer. Neither request returns data. The unsaved draft and the folder view stay private.
 
-**Files and registry**
+**Slide 12 · Files and registry**
 
-9. **AppContainer access control lists.** For direct file access, Windows checks the file’s discretionary access control list (DACL) against the account and app identities. A grant to your account alone can leave Rustik unable to read a spreadsheet.
-10. **AppContainer permission intersection.** The [rights shared by the account and app](#how-appcontainer-checks-a-file) set the upper limit. Giving the package write access cannot override a read-only account.
-11. **AppContainer file access checks.** Rustik can read a theme in `LocalState`. Your account can open `Documents\budget.xlsx`, but the package lacks permission to read it. This example assumes you started Rustik outside Documents.
-12. **AppContainer read-only access.** You can read and write a file. The app has read permission only. Windows returns the text to Rustik and denies an edit because the app lacks write permission.
-13. **AppContainer launch folder permissions.** Windows checks file access separately. The app can't read the original in Documents in this example. It can read a copy in the launch folder if Windows grants access there.
-14. **AppContainer storage isolation.** The package can't read the original file in this example. If you copy it into `LocalState`, malicious code inside Rustik can read the copy. Keep secrets out of [app storage and the launch folder](#files-and-folders).
-15. **Registry virtualization.** When Windows [redirects a registry write](#profile-access), the isolated app sees its new theme, Dusk. Other apps still see Harbor. Rustik normally saves its profile directly in its private registry.
+13. **AppContainer access control lists.** For direct file access, Windows checks the file’s discretionary access control list (DACL) against the account and app identities. A grant to your account alone can leave Rustik unable to read a spreadsheet.
+14. **AppContainer permission intersection.** The [rights shared by the account and app](#how-appcontainer-checks-a-file) set the upper limit. Giving the package write access cannot override a read-only account.
+15. **AppContainer file access checks.** Rustik can read a theme in `LocalState`. Your account can open `Documents\budget.xlsx`, but the package lacks permission to read it. This example assumes you started Rustik outside Documents.
+16. **AppContainer read-only access.** You can read and write a file. The app has read permission only. Windows returns the text to Rustik and denies an edit because the app lacks write permission.
+17. **AppContainer launch folder permissions.** Windows checks file access separately. The app can't read the original in Documents in this example. It can read a copy in the launch folder if Windows grants access there.
+18. **AppContainer storage isolation.** The package can't read the original file in this example. If you copy it into `LocalState`, malicious code inside Rustik can read the copy. Keep secrets out of [app storage and the launch folder](#files-and-folders).
+19. **Registry virtualization.** When Windows [redirects a registry write](#profile-access), the isolated app sees its new theme, Dusk. Other apps still see Harbor. Rustik normally saves its profile directly in its private registry.
 
-**Networks and certificates**
+**Slide 20 · Networks and certificates**
 
-16. **AppContainer network isolation.** The two [network permissions](#why-the-package-asks-for-three-permissions) apply to the whole process. Malicious code could send chats to an internet host or contact a local server. Firewall rules still apply.
-17. **AppContainer loopback isolation.** A LAN server and a server on your own PC have different rules. Rustik requests no [loopback exemption](https://learn.microsoft.com/en-us/windows/uwp/communication/interprocess-communication) for localhost.
-18. **Non-exportable signing keys.** A [key provider](#certificate-access) can sign without exporting a non-exportable private key. A compromised client can still request a signature. Decline unexpected prompts.
+21. **AppContainer network isolation.** The two [network permissions](#why-the-package-asks-for-three-permissions) apply to the whole process. Malicious code could send chats to an internet host or contact a local server. Firewall rules still apply.
+22. **AppContainer loopback isolation.** A LAN server and a server on your own PC have different rules. Rustik requests no [loopback exemption](https://learn.microsoft.com/en-us/windows/uwp/communication/interprocess-communication) for localhost.
+23. **Non-exportable signing keys.** A [key provider](#certificate-access) can sign without exporting a non-exportable private key. A compromised client can still request a signature. Decline unexpected prompts.
 
-**Process and compiler protections**
+**Slide 24 · Process and compiler protections**
 
-19. **DLL load restrictions.** Rustik [asks Windows](#dll-loading) to block remote DLLs and those marked Low integrity. Startup continues if the request fails.
-20. **Data Execution Prevention and Arbitrary Code Guard.** [`/NXCOMPAT`](https://learn.microsoft.com/en-us/cpp/build/reference/nxcompat-compatible-with-data-execution-prevention) marks the executable as compatible with Data Execution Prevention, which blocks execution on a non-executable page. At startup, Rustik also requests [Arbitrary Code Guard](#executable-memory) to prevent making that page executable. Startup continues if Windows rejects the request.
-21. **Strict handle checks.** With [strict handle checks](#invalid-handles) active, closing an already invalid handle raises an exception. An unhandled exception ends the process.
-22. **Stack canaries.** Rustik uses [`-Z stack-protector=all`](../../.cargo/windows-nightly.toml). A protected function checks a marker called a [canary](https://llvm.org/docs/LangRef.html#function-attributes) before it returns. If a write changed the marker, the process stops. A write that misses it can go undetected.
-23. **Control Flow Guard.** In the MSIX package, [`-C control-flow-guard=yes`](https://doc.rust-lang.org/rustc/codegen-options/#control-flow-guard) adds checks and the linker enables [`/GUARD:CF`](https://learn.microsoft.com/en-us/cpp/build/reference/guard-enable-guard-checks). A checked call can reach a valid target. An invalid target ends the process. A valid address can still point to the wrong function.
+25. **DLL load restrictions.** Rustik [asks Windows](#dll-loading) to block remote DLLs and those marked Low integrity. Startup continues if the request fails.
+26. **Data Execution Prevention and Arbitrary Code Guard.** [`/NXCOMPAT`](https://learn.microsoft.com/en-us/cpp/build/reference/nxcompat-compatible-with-data-execution-prevention) marks the executable as compatible with Data Execution Prevention, which blocks execution on a non-executable page. At startup, Rustik also requests [Arbitrary Code Guard](#executable-memory) to prevent making that page executable. Startup continues if Windows rejects the request.
+27. **Strict handle checks.** With [strict handle checks](#invalid-handles) active, closing an already invalid handle raises an exception. An unhandled exception ends the process.
+28. **Stack canaries.** Rustik uses [`-Z stack-protector=all`](../../.cargo/windows-nightly.toml). A protected function checks a marker called a [canary](https://llvm.org/docs/LangRef.html#function-attributes) before it returns. If a write changed the marker, the process stops. A write that misses it can go undetected.
+29. **Control Flow Guard.** In the MSIX package, [`-C control-flow-guard=yes`](https://doc.rust-lang.org/rustc/codegen-options/#control-flow-guard) adds checks and the linker enables [`/GUARD:CF`](https://learn.microsoft.com/en-us/cpp/build/reference/guard-enable-guard-checks). A checked call can reach a valid target. An invalid target ends the process. A valid address can still point to the wrong function.
 
-**Limits after a compromise**
+**Slide 30 · Limits after a compromise**
 
-24. **TLS encryption in transit.** [TLS](transport.md) protects a message in transit. Once Rustik decrypts it for display, malicious code inside the client can read and copy it.
-25. **AppContainer isolation limits.** Windows denies the request to read memory from Notepad, but Rustik can still read and send your messages. [Check which build you launch](#running-the-isolated-build) and start it in a folder without secrets.
+31. **TLS encryption in transit.** [TLS](transport.md) protects a message in transit. Once Rustik decrypts it for display, malicious code inside the client can read and copy it.
+32. **AppContainer isolation limits.** Windows denies the request to read memory from Notepad, but Rustik can still read and send your messages. [Check which build you launch](#running-the-isolated-build) and start it in a folder without secrets.
 
 </details>
 
