@@ -4,12 +4,14 @@ If you want Windows to keep Rustik out of your personal files, install the [MSIX
 
 Even inside the MSIX sandbox, someone who takes control of the client can read your chats, change your Rustik settings, and send data over the network.
 
-[Watch the MSIX security animation](msix-isolation.gif) (4 minutes 21 seconds, plays once). The examples simulate requests from the installed Rustik package on x64 and ARM64. Follow a request from the AppContainer access token to the checks Windows makes on process memory, files, and network connections. The final scenes show what remains exposed if someone takes control of Rustik.
+[Watch the MSIX security animation](msix-isolation.gif) (5 minutes 55 seconds, plays once). The examples simulate requests from the installed Rustik package on x64 and ARM64. Follow a request from the AppContainer access token to the checks Windows makes on process memory, files, and network connections. The final scenes show what remains exposed if someone takes control of Rustik.
+
+[Watch just the compiler and linker options](msix-compiler-options.gif) (1 minute 52 seconds). This excerpt keeps the slide numbers from the full animation.
 
 [View the nested write isolation diagram](msix-write-isolation.png) from slide 3. The boxes group resources by the protections that apply to them. Rustik and Notepad run in separate processes.
 
 <details>
-<summary>Read the 32-slide walkthrough</summary>
+<summary>Read the 43-slide walkthrough</summary>
 
 **Slide 1 · Isolation**
 
@@ -44,18 +46,33 @@ Even inside the MSIX sandbox, someone who takes control of the client can read y
 22. **AppContainer loopback isolation.** A LAN server and a server on your own PC have different rules. Rustik requests no [loopback exemption](https://learn.microsoft.com/en-us/windows/uwp/communication/interprocess-communication) for localhost.
 23. **Non-exportable signing keys.** A [key provider](#certificate-access) can sign without exporting a non-exportable private key. A compromised client can still request a signature. Decline unexpected prompts.
 
-**Slide 24 · Process and compiler protections**
+**Slide 24 · Process protections**
 
 25. **DLL load restrictions.** Rustik [asks Windows](#dll-loading) to block remote DLLs and those marked Low integrity. Startup continues if the request fails.
 26. **Data Execution Prevention and Arbitrary Code Guard.** [`/NXCOMPAT`](https://learn.microsoft.com/en-us/cpp/build/reference/nxcompat-compatible-with-data-execution-prevention) marks the executable as compatible with Data Execution Prevention, which blocks execution on a non-executable page. At startup, Rustik also requests [Arbitrary Code Guard](#executable-memory) to prevent making that page executable. Startup continues if Windows rejects the request.
 27. **Strict handle checks.** With [strict handle checks](#invalid-handles) active, closing an already invalid handle raises an exception. An unhandled exception ends the process.
-28. **Stack canaries.** Rustik uses [`-Z stack-protector=all`](../../.cargo/windows-nightly.toml). A protected function checks a marker called a [canary](https://llvm.org/docs/LangRef.html#function-attributes) before it returns. If a write changed the marker, the process stops. A write that misses it can go undetected.
-29. **Control Flow Guard.** In the MSIX package, [`-C control-flow-guard=yes`](https://doc.rust-lang.org/rustc/codegen-options/#control-flow-guard) adds checks and the linker enables [`/GUARD:CF`](https://learn.microsoft.com/en-us/cpp/build/reference/guard-enable-guard-checks). A checked call can reach a valid target. An invalid target ends the process. A valid address can still point to the wrong function.
 
-**Slide 30 · Limits after a compromise**
+**Slide 28 · Compiler and linker options**
 
-31. **TLS encryption in transit.** [TLS](transport.md) protects a message in transit. Once Rustik decrypts it for display, malicious code inside the client can read and copy it.
-32. **AppContainer isolation limits.** Windows denies the request to read memory from Notepad, but Rustik can still read and send your messages. [Check which build you launch](#running-the-isolated-build) and start it in a folder without secrets.
+The [MSIX build](../../packaging/windows/build.ps1) runs the [release script](../../packaging/windows/release.ps1) for x64 and ARM64. The [Windows target flags](../../.cargo/config.toml) and [nightly settings](../../.cargo/windows-nightly.toml) apply to the packaged executables. The script also rebuilds the Rust standard library. The examples illustrate what the settings do. See [binary hardening and evidence](builds.md#windows) for checks on the actual binaries.
+
+29. **Integer overflow checks.** The [release profile](../../Cargo.toml) sets `overflow-checks = true` and `panic = "abort"`. An ordinary unsigned 8-bit addition of 255 and 1 stops the client before it can use a wrapped result. An abort skips normal cleanup.
+30. **Unsafe Rust precondition checks.** [`-Z ub-checks=yes`](https://doc.rust-lang.org/unstable-book/compiler-flags/ub-checks.html) enables selected checks. For example, a checked operation requiring four-byte alignment can reject a misaligned address. Other unsafe mistakes may go undetected.
+31. **Stack canaries.** Rustik uses [`-Z stack-protector=all`](../../.cargo/windows-nightly.toml). A protected function checks a marker called a [canary](https://llvm.org/docs/LangRef.html#function-attributes) before it returns. If a write changed the marker, the process stops. A write that misses it can go undetected.
+32. **Control Flow Guard.** In the MSIX package, [`-C control-flow-guard=yes`](https://doc.rust-lang.org/rustc/codegen-options/#control-flow-guard) adds checks and the linker enables [`/GUARD:CF`](https://learn.microsoft.com/en-us/cpp/build/reference/guard-enable-guard-checks). A checked call can reach a valid target. An invalid target ends the process. A valid address can still point to the wrong function.
+33. **Address space layout randomization.** `/DYNAMICBASE` allows Windows to relocate the executable. [`/HIGHENTROPYVA`](https://learn.microsoft.com/en-us/cpp/build/reference/highentropyva) and `/LARGEADDRESSAWARE` support a wider range of possible addresses, making locations harder to guess. Windows can reuse addresses.
+34. **x64 hardware shadow stacks.** [`/CETCOMPAT`](https://learn.microsoft.com/en-us/cpp/build/reference/cetcompat) marks the executable as compatible. When Windows and the processor enforce shadow stacks, a return address that differs from the protected copy triggers a fault.
+35. **ARM64 branch target identification.** The [`bti` option](https://doc.rust-lang.org/unstable-book/compiler-flags/branch-protection.html) marks valid landing sites. When enforcement is active, an indirect call to an incompatible instruction in guarded code faults.
+36. **ARM64 return address signing.** The other parts of `-Z branch-protection=bti,pac-ret,leaf,b-key` request B-key signatures on return addresses, including in functions that make no further calls. On supported hardware, changing a signed return address can make authentication fail.
+37. **x64 native buffer overrun checks.** For AWS-LC C code, `/GS` adds a security cookie to selected functions. A change to the cookie can reveal an overwrite. [`/sdl`](https://learn.microsoft.com/en-us/cpp/build/reference/sdl-enable-additional-security-checks) tightens these checks and makes selected compiler warnings fatal.
+38. **ARM64 native variable initialization.** `/clang:-ftrivial-auto-var-init=zero` clears eligible AWS-LC local variables before use. This reduces accidental disclosure of old stack data. Secrets still need clearing after use.
+39. **Build path privacy.** [`trim-paths = "object"`](https://doc.rust-lang.org/cargo/reference/unstable.html#trim-paths) reduces exposure of local build paths in diagnostics. A source filename and line number can remain. Custom strings can still reveal paths.
+40. **Fatal linker warnings.** [`/WX`](https://learn.microsoft.com/en-us/cpp/build/reference/wx-treat-linker-warnings-as-errors) stops the linker from producing an executable when it reports a warning. The [bundle tests](../../tests/msix.py) check the resulting binaries separately.
+
+**Slide 41 · Limits after a compromise**
+
+42. **TLS encryption in transit.** [TLS](transport.md) protects a message in transit. Once Rustik decrypts it for display, malicious code inside the client can read and copy it.
+43. **AppContainer isolation limits.** Windows denies the request to read memory from Notepad, but Rustik can still read and send your messages. [Check which build you launch](#running-the-isolated-build) and start it in a folder without secrets.
 
 </details>
 
