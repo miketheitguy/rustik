@@ -4,7 +4,7 @@ Follow the [repository instructions](../../AGENTS.md). Code paths and commands s
 
 ## Transport and login
 
-- `src/tls.rs` uses rustls with AWS-LC. Verify the original hostname and certificate chain. `CaFile` replaces the default WebPKI roots. Prefer TLS 1.3, require at least TLS 1.2 and an ephemeral elliptic-curve component. Retain AEAD suites using AES-GCM or ChaCha20-Poly1305.
+- `src/tls.rs` uses rustls with AWS-LC. Verify the original hostname and certificate chain. On Windows MSIX use the Windows platform verifier and reject `CaFile` in every profile source. On Windows desktop and Linux, `CaFile` replaces the default WebPKI roots. Prefer TLS 1.3, require at least TLS 1.2 and an ephemeral elliptic-curve component. Retain AEAD suites using AES-GCM or ChaCha20-Poly1305.
 - Offer X25519MLKEM768, SecP384r1MLKEM1024, SecP256r1MLKEM768, X25519, P-256 and P-384 in that order. Hybrid support is mandatory on the client. Servers may select classical ECDHE. Display the actual group. Exclude static RSA exchange and standalone ML-KEM. Key exchange, certificate signatures and symmetric encryption are separate negotiations.
 - Support SASL NONE, PLAIN and EXTERNAL. Fail registration on configured authentication failure. Preserve 400-byte AUTHENTICATE chunks, empty or exact-multiple terminators and optional EXTERNAL authorization identity. TLS proves possession of the client key. SASL EXTERNAL uses that authenticated identity. Limit server PASS to 504 UTF-8 bytes. Clearing direct SASL leaves endpoint assignments active. Warn when a matching assignment still enables EXTERNAL.
 

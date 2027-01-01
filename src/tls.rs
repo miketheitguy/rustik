@@ -1,17 +1,23 @@
 //! Server-authenticated TLS with mandatory client support for hybrid key exchange.
 mod deferred;
-use crate::certificate_file::CaFile;
 use crate::config::{Authentication, Config, Identity};
 use anyhow::{Context, Result, ensure};
+#[cfg(all(windows, feature = "msix"))]
+use rustls_platform_verifier::BuilderVerifierExt;
 use std::{sync::Arc, time::Duration};
 use tokio::{net::TcpStream, time::timeout};
+#[cfg(not(all(windows, feature = "msix")))]
+use tokio_rustls::rustls::{
+    RootCertStore,
+    pki_types::{CertificateDer, pem::PemObject},
+};
 use tokio_rustls::{
     TlsConnector,
     client::TlsStream,
     rustls::{
-        ClientConfig, ProtocolVersion, RootCertStore,
+        ClientConfig, ProtocolVersion,
         crypto::aws_lc_rs::{default_provider, kx_group},
-        pki_types::{CertificateDer, ServerName, pem::PemObject},
+        pki_types::ServerName,
         version,
     },
 };
@@ -71,16 +77,11 @@ fn windows_identity(hash: &[u8]) -> Result<rustls_cng::config::CngCredentials> {
     })
 }
 
-#[cfg(test)]
-fn config(ca_file: Option<&CaFile>, identity: Option<&Identity>) -> Result<ClientConfig> {
-    configured(ca_file, identity, None)
-}
-
-fn configured(
-    ca_file: Option<&CaFile>,
-    identity: Option<&Identity>,
-    deferred: Option<&deferred::Identity>,
-) -> Result<ClientConfig> {
+fn configured(options: &Config, deferred: Option<&deferred::Identity>) -> Result<ClientConfig> {
+    let identity = match &options.auth {
+        Authentication::External { identity, .. } => Some(identity),
+        _ => None,
+    };
     ensure!(
         matches!(identity, Some(Identity::YubiKey(_))) == deferred.is_some(),
         "Missing or unexpected YubiKey identity"
@@ -91,7 +92,8 @@ fn configured(
             "Unexpected client certificate"
         );
     }
-    let roots = if let Some(path) = ca_file {
+    #[cfg(not(all(windows, feature = "msix")))]
+    let roots = if let Some(path) = &options.ca_file {
         let mut store = RootCertStore::empty();
         let file = path.open().context("Opening CA certificate bundle")?;
         for cert in CertificateDer::pem_reader_iter(file) {
@@ -136,9 +138,25 @@ fn configured(
         } else {
             versions
         };
-    let builder = ClientConfig::builder_with_provider(Arc::new(provider))
-        .with_protocol_versions(versions)?
-        .with_root_certificates(roots);
+    let builder =
+        ClientConfig::builder_with_provider(Arc::new(provider)).with_protocol_versions(versions)?;
+    #[cfg(not(all(windows, feature = "msix")))]
+    let builder = builder.with_root_certificates(roots);
+    #[cfg(all(windows, feature = "msix", not(test)))]
+    let builder = builder.with_platform_verifier()?;
+    #[cfg(all(test, windows, feature = "msix"))]
+    let builder = if let Some(root) = &options.test_root {
+        // Loopback fixtures use an in-memory trust anchor, never the user's store.
+        let verifier = rustls_platform_verifier::Verifier::new_with_extra_roots(
+            [root.clone()],
+            builder.crypto_provider().clone(),
+        )?;
+        builder
+            .dangerous()
+            .with_custom_certificate_verifier(Arc::new(verifier))
+    } else {
+        builder.with_platform_verifier()?
+    };
     if let Some(u) = deferred {
         let mut config = builder.with_client_cert_resolver(Arc::new(
             tokio_rustls::rustls::sign::SingleCertAndKey::from(u.cert.clone()),
@@ -186,17 +204,9 @@ pub async fn connect(
     locked: Option<crate::vault::Locked>,
 ) -> Result<(TlsStream<TcpStream>, String)> {
     let host = options.server.as_str();
-    let identity = match &options.auth {
-        Authentication::External { identity, .. } => Some(identity),
-        _ => None,
-    };
     let name = ServerName::try_from(host.to_owned())?;
     let deferred = locked.map(deferred::Identity::new);
-    let connector = TlsConnector::from(Arc::new(configured(
-        options.ca_file.as_ref(),
-        identity,
-        deferred.as_ref(),
-    )?));
+    let connector = TlsConnector::from(Arc::new(configured(options, deferred.as_ref())?));
     let limit = Duration::from_secs(20);
     let tls = match deferred {
         Some(identity) => identity.connect(connector, name, tcp, limit).await?,
@@ -223,10 +233,15 @@ mod tests {
     use super::*;
     use tokio_rustls::rustls::NamedGroup;
 
+    fn config() -> ClientConfig {
+        let profile = crate::config::test_profile(r#"{"Server":"irc.example.org","Nick":"test"}"#);
+        configured(&profile, None).unwrap()
+    }
+
     #[test]
     fn only_authenticated_encryption_and_ephemeral_tls12() {
         use tokio_rustls::rustls::CipherSuite::*;
-        let config = config(None, None).unwrap();
+        let config = config();
         let suites: Vec<_> = config
             .crypto_provider()
             .cipher_suites
@@ -251,7 +266,7 @@ mod tests {
 
     #[test]
     fn hybrid_first_with_classical_compatibility() {
-        let config = config(None, None).unwrap();
+        let config = config();
         let groups: Vec<_> = config
             .crypto_provider()
             .kx_groups

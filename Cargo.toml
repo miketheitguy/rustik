@@ -26,7 +26,7 @@ panic = "unwind"
 
 [features]
 hardened = []
-msix = ["windows/Storage_Search", "windows/Win32_Security_Isolation", "windows/Win32_System_Registry"]
+msix = ["dep:rustls-platform-verifier", "windows/Storage_Search", "windows/Win32_Security_Isolation", "windows/Win32_System_Registry"]
 
 [dependencies]
 # Enable key schedule and hash state wiping in the AES-GCM dependencies as well.
@@ -79,6 +79,7 @@ windows = { version = "0.62.2", features = [
 ] }
 crossterm_winapi = "0.9"
 rustls-cng = "0.8"
+rustls-platform-verifier = { version = "0.7.1", optional = true }
 winreg = { version = "0.56", features = ["transactions"] }
 winapi = { version = "0.3", features = ["winuser", "wincon"] }
 

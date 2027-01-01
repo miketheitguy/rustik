@@ -24,7 +24,7 @@ Even inside the MSIX sandbox, someone who takes control of the client can read y
 
 | Slide | Public example | What happens in Rustik |
 | --- | --- | --- |
-| 7 | [CVE-2025-3046](https://nvd.nist.gov/vuln/detail/CVE-2025-3046) · A symbolic link let LlamaIndex read outside its folder. | Rustik checks that the [custom CA file](#files-and-folders) resolves inside `LocalState` and reads it through the same handle. It rejects folder junctions, symbolic links and files with extra hard links. |
+| 7 | [DigiNotar](https://learn.microsoft.com/en-us/security-updates/securityadvisories/2011/2607712) · Microsoft withdrew trust after attackers used a fraudulent certificate. | [Windows verifies the server](#certificate-access) using its certificate trust store and the requested hostname. An untrusted chain or a name mismatch stops the TLS handshake before IRC login. |
 | 8 | [Stuxnet](https://www.welivesecurity.com/2016/06/07/infrastructure-attacks-next-generation/) · Attackers signed malicious drivers with stolen credentials. | The [Windows provider](#certificate-access) can sign a challenge while refusing a [private key export](https://www.virusbulletin.com/virusbulletin/2016/01/paper-can-we-trust-trustee-depth-look-digitally-signed-malware-industry/). The Stuxnet example shows the value of stolen keys. How the attackers obtained them remains uncertain. |
 | 9 | [Logitech Options](https://digital.nhs.uk/cyber-alerts/2018/cc-2849) · A website could send commands to a local keyboard service. | [Loopback isolation](#why-the-package-asks-for-three-permissions) blocks the direct connection to `127.0.0.1` by default. |
 
@@ -101,8 +101,6 @@ A Low integrity AppContainer can write to a Medium integrity resource when the a
 ### Files and folders
 
 The package keeps the server list and themes in `LocalState`. Run `/theme path` to find the folder. **Keep unrelated files out of it.** If you copy a private key there, Rustik may be able to read the copy.
-
-For a custom `CaFile`, put a regular PEM file under `LocalState` and specify a relative path. Rustik rejects junctions, symbolic links and multiply linked files. It checks the resolved location and reads the bundle through the same file handle.
 
 Windows can also give a [console app access to its launch folder](https://learn.microsoft.com/en-us/windows/uwp/launch-resume/console-uwp#uwp-console-app-behavior). Start Rustik in a folder that doesn't contain secrets.
 
@@ -194,6 +192,10 @@ To stop answering ident requests, run `/set IdentEnabled off` and restart. This 
 
 ### Certificate access
 
+**Server trust.** For every TLS connection, the MSIX client uses the [Windows certificate verifier](https://docs.rs/rustls-platform-verifier/latest/rustls_platform_verifier/) to check the certificate chain and the requested server name. The package ships no CA file and has no fallback to embedded roots. Remove any `CaFile` setting from your MSIX profile before starting Rustik. A profile that specifies a CA file fails validation.
+
+**Client identity.** The Personal store holds certificates you can use to sign in.
+
 A certificate can appear in Rustik even if you can't find it in the desktop certificate manager. Check `/cert show 1` with the number from your certificate list. It shows what the provider reports about key protection and export.
 
 Rustik uses the current user's Personal certificate store (`CurrentUser\My`) and rejects PEM client key paths. A [Windows key provider](credentials.md#windows-providers) can sign with a non-exportable key without releasing the key itself. Decline any unexpected consent prompt.
@@ -204,7 +206,7 @@ Use `/cert assignments` to review which TLS hosts and ports get each identity. R
 
 Press **F2** to check the current server and account. You can have up to 16 connections open. Switching to another server changes which conversation you see, but `/set` still edits the same startup profile.
 
-Before you [change the saved server or port](../configuration.md#edit-settings-in-rustik), clear SASL, the server password setting, and any custom CA. This applies to `/unset Port` if it changes the port.
+Before you [change the saved server or port](../configuration.md#edit-settings-in-rustik), clear SASL and the server password setting. On desktop, also clear any custom CA. This applies to `/unset Port` if it changes the port.
 
 Another server doesn't inherit your startup credentials or autojoin list. To share a YubiKey identity with another TLS destination, type `/connectcert` directly. Rustik rejects that command in aliases.
 

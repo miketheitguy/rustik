@@ -159,6 +159,11 @@ def check_package(bundle, identity, entry):
         assert image == binary.read_bytes()
         assert b"AppContainer registry (RustikProfile)" in image
         assert b"GetAppContainerRegistryLocation\x00" in image
+        # Check the packaged verifier, independently of the loopback test binary.
+        for api in (b"CertGetCertificateChain", b"CertVerifyCertificateChainPolicy"):
+            assert api + b"\x00" in image, f"Missing Windows trust API {api!r} in {package}"
+        assert b"Opening CA certificate bundle" not in image, f"CA file loader in {package}"
+        assert b"ISRG Root X1" not in image, f"Embedded WebPKI root sample in {package}"
         for api in (b"RegCreateKeyTransactedW", b"RegOpenKeyTransactedW"):
             assert api + b"\x00" not in image, f"Transactional registry API in {package}"
         root = ET.fromstring(z.read("AppxManifest.xml"))

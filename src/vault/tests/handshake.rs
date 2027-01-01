@@ -78,6 +78,8 @@ impl ClientCertVerifier for Pin {
 #[derive(PartialEq, Debug, Clone, Copy)]
 enum Mode {
     Valid,
+    #[cfg(all(windows, feature = "msix"))]
+    Untrusted,
     NoRequest,
     WrongHost,
     Future,
@@ -185,12 +187,20 @@ async fn connect(
         cert: params.self_signed(&signing_key)?,
         signing_key,
     };
-    let path = std::env::temp_dir().join(format!("rustik-{}.pem", digest(&random::<32>()?)));
-    fs::File::create_new(&path)?.write_all(server.cert.pem().as_bytes())?;
-    profile.ca_file = Some(crate::certificate_file::CaFile::new(
-        &std::env::temp_dir(),
-        path.clone(),
-    ));
+    #[cfg(all(windows, feature = "msix"))]
+    if mode != Mode::Untrusted {
+        profile.test_root = Some(server.cert.der().clone());
+    }
+    #[cfg(not(all(windows, feature = "msix")))]
+    let path = {
+        let path = std::env::temp_dir().join(format!("rustik-{}.pem", digest(&random::<32>()?)));
+        fs::File::create_new(&path)?.write_all(server.cert.pem().as_bytes())?;
+        profile.ca_file = Some(crate::certificate_file::CaFile::new(
+            &std::env::temp_dir(),
+            path.clone(),
+        ));
+        path
+    };
 
     let version = if tls12 {
         &rustls::version::TLS12
@@ -299,6 +309,7 @@ async fn connect(
         tokio::join!(accept, dial, ui)
     })
     .await;
+    #[cfg(not(all(windows, feature = "msix")))]
     fs::remove_file(path)?;
     let (server, client, ui) = res?;
     ui?;
@@ -327,6 +338,8 @@ async fn authenticated_tls_and_external() -> Result<()> {
 #[tokio::test]
 async fn failed_handshakes_send_no_irc() -> Result<()> {
     for mode in [
+        #[cfg(all(windows, feature = "msix"))]
+        Mode::Untrusted,
         Mode::NoRequest,
         Mode::WrongHost,
         Mode::WrongScheme,

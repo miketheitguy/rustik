@@ -40,6 +40,7 @@ const FIELDS: &[&str] = &[
     "Theme",
     "Server",
     "Port",
+    #[cfg(not(all(windows, feature = "msix")))]
     "CaFile",
     "Join",
     "IdentUser",
@@ -627,9 +628,11 @@ mod tests {
         let path = std::env::temp_dir().join(format!("rustik-profile-{}.json", std::process::id()));
         let mut file = fs::File::create_new(&path)?;
         use std::io::Write;
-        file.write_all(
-            "\u{feff}{\"Server\":\"localhost\",\"Nick\":\"old\",\"Port\":7000,\"CaFile\":\"ca.pem\"}".as_bytes(),
-        )?;
+        let mut profile = serde_json::json!({"Server":"localhost","Nick":"old","Port":7000});
+        if !cfg!(all(windows, feature = "msix")) {
+            profile["CaFile"] = "ca.pem".into();
+        }
+        file.write_all(format!("\u{feff}{profile}").as_bytes())?;
         drop(file);
         let result = check_edits(&path);
         #[cfg(windows)]
@@ -714,6 +717,7 @@ mod tests {
             Some("alias")
         );
         assert!(matches!(saved.auth, Authentication::Plain(account) if account == "test"));
+        #[cfg(not(all(windows, feature = "msix")))]
         assert_eq!(
             saved.ca_file.map(|ca| ca.path),
             path.parent().map(|p| p.join("ca.pem"))
@@ -753,8 +757,11 @@ mod tests {
             [r#"Nick = "Étoile""#]
         );
         editor.command("UNSET", "Sasl", &mut themes)?;
-        assert!(editor.command("UNSET", "Port", &mut themes).is_err());
-        editor.command("UNSET", "CaFile", &mut themes)?;
+        #[cfg(not(all(windows, feature = "msix")))]
+        {
+            assert!(editor.command("UNSET", "Port", &mut themes).is_err());
+            editor.command("UNSET", "CaFile", &mut themes)?;
+        }
         editor.command("SET", "UseServerPassword on", &mut themes)?;
         assert!(editor.command("SET", "Port 7002", &mut themes).is_err());
         editor.command("UNSET", "UseServerPassword", &mut themes)?;

@@ -126,13 +126,6 @@ mod tests {
         let root = exe.parent().unwrap();
         let private = fs::read_to_string(root.join("private-path"))?;
         let peer = fs::read_to_string(root.join("peer"))?.parse::<u32>()?;
-        use crate::certificate_file::CaFile;
-        CaFile::new(root, root.join("certificates/ca.pem")).open()?;
-        assert!(
-            CaFile::new(root, root.join("junction/ca.pem"))
-                .open()
-                .is_err()
-        );
         assert_eq!(fs::read(root.join("public"))?, b"fixture");
         assert_eq!(
             fs::File::open(&private).unwrap_err().kind(),

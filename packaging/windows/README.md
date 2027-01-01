@@ -140,7 +140,7 @@ $profilePath = Join-Path $state 'config.json'
 [IO.File]::Copy((Resolve-Path config.example.json).Path, $profilePath, $false)
 ```
 
-The settings follow the [profile reference](../../docs/configuration.md#settings). For Libera.Chat use `{"Server":"irc.libera.chat","Nick":"YourNick"}` with your own nickname. The first `/servers` lookup seeds servers.json in LocalState. For a custom public CA bundle, use a `CaFile` path relative to LocalState. Both profile sources require `ClientCertThumbprint` for EXTERNAL. Client PEM paths are rejected. Protect that directory and keep a backup before uninstalling. The server list and JSON fallback are separate from the unpackaged app.
+The settings follow the [profile reference](../../docs/configuration.md#settings). For Libera.Chat use `{"Server":"irc.libera.chat","Nick":"YourNick"}` with your own nickname. The first `/servers` lookup seeds servers.json in LocalState. MSIX verifies remote TLS certificates using the Windows trust store. Remove any `CaFile` setting from the profile before launch. Both profile sources require `ClientCertThumbprint` for EXTERNAL. Client PEM paths are rejected. Protect that directory and keep a backup before uninstalling. The server list and JSON fallback are separate from the unpackaged app.
 
 The isolated build stores [editable themes](../../docs/themes.md) in `LocalState\themes`. Run `/theme path` to locate the folder. At startup rustik creates any missing starter files from the JSON included in the executable. Use `/theme export Harbor Midnight` to make a copy, edit the JSON, then run `/theme reload` and `/theme Midnight`. The same folder holds all user-added themes. No extra package capabilities are needed. Back up any edits before uninstalling.
 

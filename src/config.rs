@@ -123,6 +123,9 @@ pub struct Config {
     pub user: String,
     pub real_name: String,
     pub join: Vec<String>,
+    #[cfg(all(test, windows, feature = "msix"))]
+    pub test_root: Option<tokio_rustls::rustls::pki_types::CertificateDer<'static>>,
+    #[cfg(not(all(windows, feature = "msix")))]
     pub ca_file: Option<crate::certificate_file::CaFile>,
     pub use_server_password: bool,
     pub auth: Authentication,
@@ -154,7 +157,9 @@ fn valid_email(address: &str) -> bool {
 }
 
 impl Profile {
-    fn validate(self, base: &Path) -> Result<Config> {
+    fn validate(self, _base: &Path) -> Result<Config> {
+        #[cfg(not(all(windows, feature = "msix")))]
+        let base = _base;
         if let Some(email) = &self.email {
             ensure!(valid_email(email), "Invalid email address");
         }
@@ -170,15 +175,14 @@ impl Profile {
                 "Invalid Nick, User or RealName"
             );
         }
+        #[cfg(all(windows, feature = "msix"))]
+        ensure!(
+            self.ca_file.is_none(),
+            "Remove CaFile from the MSIX profile. Windows verifies server certificates."
+        );
+        #[cfg(not(all(windows, feature = "msix")))]
         let path = |p: PathBuf| -> Result<PathBuf> {
             ensure!(!p.as_os_str().is_empty(), "Empty certificate path");
-            #[cfg(all(windows, feature = "msix"))]
-            ensure!(
-                p.components()
-                    .all(|part| matches!(part, std::path::Component::Normal(_)))
-                    && !p.as_os_str().to_string_lossy().contains(':'),
-                "MSIX certificate paths must be relative to LocalState"
-            );
             ensure!(
                 p.is_absolute() || !base.as_os_str().is_empty(),
                 "Registry certificate paths must be absolute"
@@ -299,6 +303,9 @@ impl Profile {
             user: self.user,
             real_name: self.real_name,
             join: self.join,
+            #[cfg(all(test, windows, feature = "msix"))]
+            test_root: None,
+            #[cfg(not(all(windows, feature = "msix")))]
             ca_file: self
                 .ca_file
                 .map(path)
@@ -965,16 +972,7 @@ mod registry {
                 "Wrong identity type"
             );
             key.set_value("CaFile", &r"tls\root.pem")?;
-            if cfg!(feature = "msix") {
-                ensure!(
-                    read()?.ca_file.map(|ca| ca.path) == Some(base.join(r"tls\root.pem")),
-                    "Wrong LocalState path"
-                );
-                key.set_value("CaFile", &r"..\root.pem")?;
-                ensure!(read().is_err(), "Traversal was accepted");
-            } else {
-                ensure!(read().is_err(), "Relative registry path was accepted");
-            }
+            ensure!(read().is_err(), "Relative registry path was accepted");
             key.set_value("CaFile", &r"C:\root.pem")?;
             ensure!(
                 read().is_err() == cfg!(feature = "msix"),
@@ -1231,8 +1229,9 @@ mod tests {
     }
     #[cfg(all(windows, feature = "msix"))]
     #[test]
-    fn certificate_paths_stay_relative_to_package_state() {
+    fn msix_rejects_all_profile_ca_files() {
         for file in [
+            "tls/root.pem",
             "../root.pem",
             "C:/root.pem",
             "//host/share/root.pem",
@@ -1245,7 +1244,7 @@ mod tests {
                 .is_err()
             );
         }
-        assert!(parse(r#"{"Server":"example.test","Nick":"me","CaFile":"tls/root.pem"}"#).is_ok());
+        assert!(parse(r#"{"Server":"example.test","Nick":"me"}"#).is_ok());
     }
     #[test]
     fn thumbprints_are_exact() {

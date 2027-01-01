@@ -80,13 +80,6 @@ def prepare(folder, sid, cleanup):
     (folder / "private-path").write_text(str(private), encoding="utf-8")
     (folder / "public").write_bytes(b"fixture")
     (folder / "peer").write_text(str(os.getpid()), encoding="ascii")
-    (folder / "certificates").mkdir()
-    (folder / "certificates/ca.pem").write_bytes(b"fixture")
-    # An in-tree junction tests rejection independently of the target ACL.
-    subprocess.run(["powershell.exe", "-NoProfile", "-NonInteractive", "-Command",
-                    "$ErrorActionPreference = 'Stop'; New-Item -ItemType Junction "
-                    "-Path junction -Target (Resolve-Path certificates).Path"],
-                   cwd=folder, check=True, stdout=subprocess.DEVNULL)
     scratch = folder / "scratch"
     scratch.mkdir()
     subprocess.run(["icacls", scratch, "/grant", f"*{sid}:(OI)(CI)(M)"], check=True,
