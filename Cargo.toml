@@ -26,7 +26,12 @@ panic = "unwind"
 
 [features]
 hardened = []
-msix = ["windows/Storage_Search", "windows/Win32_Security_Isolation", "windows/Win32_System_Registry"]
+msix = [
+    "windows/Storage_Search",
+    "windows/Win32_Security_Isolation",
+    "windows/Win32_System_Registry",
+    "windows/Win32_System_WindowsProgramming",
+]
 
 [dependencies]
 # Enable key schedule and hash state wiping in the AES-GCM dependencies as well.

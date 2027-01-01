@@ -10,6 +10,13 @@ use windows::Win32::System::{
 };
 use windows::core::Result;
 
+#[cfg(feature = "msix")]
+#[cfg_attr(
+    not(test),
+    expect(dead_code, reason = "LPAC declarations only; no process creation")
+)]
+mod lpac;
+
 // Each policy used below is a single DWORD union in winnt.h. Keep selectors
 // private so a larger structure (e.g. PROCESS_MITIGATION_DEP_POLICY) cannot
 // accidentally be passed through these bindings.
