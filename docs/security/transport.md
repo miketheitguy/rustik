@@ -8,10 +8,10 @@ Rustik separates reaching a TCP endpoint, authenticating a TLS peer, and signing
 
 1. [Resolve the destination](../../src/servers.rs). Network names prefer `ircs://`. The startup profile uses TLS. A plaintext-only directory entry or explicit `irc://` selects plaintext.
 2. [Apply endpoint policy](../../src/session.rs). Compare transport, host, and port before carrying over startup secrets. A numeric IP obtained from DNS does not replace the selected TLS name.
-3. [Validate the server](../../src/tls.rs). Rustik verifies the configured server name. [Windows MSIX](windows.md#certificate-access) uses the Windows certificate chain engine and trust store. It rejects `CaFile`. Windows desktop and Linux use WebPKI roots by default. A configured PEM `CaFile` **replaces** those roots for that profile. Empty or invalid bundles fail.
+3. [Validate the server](../../src/tls.rs). Rustik verifies the configured server name. On [Windows desktop and MSIX](windows.md#certificate-access), Rustik uses the Windows certificate chain engine and trust store. It rejects `CaFile`. Linux uses WebPKI roots by default. A configured PEM `CaFile` **replaces** those roots for that profile. Empty or invalid bundles fail.
 4. [Begin IRC registration](../../src/login.rs) only after the selected transport succeeds. TLS errors stop the attempt. A user must explicitly select a different transport.
 
-A custom CA expands trust in whoever controls that CA for the selected endpoint. Protect the file and its directory. Windows Personal store lookup is for client identity and does not supply the default TLS server root list.
+On Linux, a custom CA expands trust in whoever controls that CA for the selected endpoint. Protect the file and its directory. Windows Personal store lookup is for client identity and does not supply the default TLS server root list.
 
 ## TLS policy
 

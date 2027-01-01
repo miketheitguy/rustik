@@ -123,9 +123,9 @@ pub struct Config {
     pub user: String,
     pub real_name: String,
     pub join: Vec<String>,
-    #[cfg(all(test, windows, feature = "msix"))]
+    #[cfg(all(test, windows))]
     pub test_root: Option<tokio_rustls::rustls::pki_types::CertificateDer<'static>>,
-    #[cfg(not(all(windows, feature = "msix")))]
+    #[cfg(target_os = "linux")]
     pub ca_file: Option<crate::certificate_file::CaFile>,
     pub use_server_password: bool,
     pub auth: Authentication,
@@ -158,7 +158,7 @@ fn valid_email(address: &str) -> bool {
 
 impl Profile {
     fn validate(self, _base: &Path) -> Result<Config> {
-        #[cfg(not(all(windows, feature = "msix")))]
+        #[cfg(target_os = "linux")]
         let base = _base;
         if let Some(email) = &self.email {
             ensure!(valid_email(email), "Invalid email address");
@@ -175,12 +175,12 @@ impl Profile {
                 "Invalid Nick, User or RealName"
             );
         }
-        #[cfg(all(windows, feature = "msix"))]
+        #[cfg(windows)]
         ensure!(
             self.ca_file.is_none(),
-            "Remove CaFile from the MSIX profile. Windows verifies server certificates."
+            "Remove CaFile from the Windows profile. Windows verifies server certificates."
         );
-        #[cfg(not(all(windows, feature = "msix")))]
+        #[cfg(target_os = "linux")]
         let path = |p: PathBuf| -> Result<PathBuf> {
             ensure!(!p.as_os_str().is_empty(), "Empty certificate path");
             ensure!(
@@ -303,9 +303,9 @@ impl Profile {
             user: self.user,
             real_name: self.real_name,
             join: self.join,
-            #[cfg(all(test, windows, feature = "msix"))]
+            #[cfg(all(test, windows))]
             test_root: None,
-            #[cfg(not(all(windows, feature = "msix")))]
+            #[cfg(target_os = "linux")]
             ca_file: self
                 .ca_file
                 .map(path)
@@ -974,10 +974,7 @@ mod registry {
             key.set_value("CaFile", &r"tls\root.pem")?;
             ensure!(read().is_err(), "Relative registry path was accepted");
             key.set_value("CaFile", &r"C:\root.pem")?;
-            ensure!(
-                read().is_err() == cfg!(feature = "msix"),
-                "Wrong absolute path policy"
-            );
+            ensure!(read().is_err(), "Absolute registry CA path was accepted");
             key.delete_value("CaFile")?;
             let (_, mut editor) = load_at(&path, base, json_profile)?;
             let (mut themes, _) = theme::Themes::open(Err(anyhow::anyhow!("test")), "Harbor")?;
@@ -1104,6 +1101,23 @@ mod tests {
     }
 
     #[test]
+    #[cfg(all(windows, not(feature = "msix")))]
+    #[ignore = "requires tests/terminal.py and its temporary loopback server"]
+    fn loopback_terminal() -> Result<()> {
+        use base64::{Engine, engine::general_purpose::STANDARD};
+        crate::windows_security::initialize();
+        let der = STANDARD.decode(env::var("RUSTIK_LOOPBACK_TEST_DER")?)?;
+        let path = PathBuf::from(env::var_os("RUSTIK_CONFIG").context("Missing test profile")?);
+        let (mut profile, editor) = load_file(&path)?;
+        ensure!(profile.server == "127.0.0.1", "Expected loopback fixture");
+        profile.test_root = Some(der.into());
+        tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()?
+            .block_on(crate::start(profile, editor))
+    }
+
+    #[test]
     fn registration_errors_are_distinct_from_invalid_profile_data() -> Result<()> {
         for field in [
             r#""Nick":"two words""#,
@@ -1227,9 +1241,9 @@ mod tests {
         assert!(matches!(c.auth, Authentication::None));
         assert!(json(&[0xff], Path::new("")).is_err());
     }
-    #[cfg(all(windows, feature = "msix"))]
+    #[cfg(windows)]
     #[test]
-    fn msix_rejects_all_profile_ca_files() {
+    fn windows_rejects_all_profile_ca_files() {
         for file in [
             "tls/root.pem",
             "../root.pem",

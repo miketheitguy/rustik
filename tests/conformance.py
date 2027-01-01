@@ -217,10 +217,10 @@ def main(binary):
     openssl = shutil.which("openssl") or r"C:\Program Files\Git\usr\bin\openssl.exe"
     with tempfile.TemporaryDirectory() as tmp, loopback() as listener:
         listener.settimeout(8)
-        cert, _, context = tls_fixture(openssl, tmp)
+        cert, _, context = tls_fixture(openssl, tmp, binary)
         profile = dict(Server="127.0.0.1", Nick="Tester", AltNick="Backup",
                        Email="private@example.invalid", Port=listener.getsockname()[1],
-                       CaFile=str(cert), Join=["#lab"])
+                       Join=["#lab"])
         results = []
 
         def exercise(terminal):
@@ -229,7 +229,7 @@ def main(binary):
             with raw, context.wrap_socket(raw, server_side=True) as stream, stream.makefile("rb") as reader:
                 results.extend(audit(stream, reader, terminal))
 
-        launch(binary, Path(tmp), profile, exercise)
+        launch(binary, Path(tmp), profile, exercise, tls_cert=cert)
         print(f"{sum(results)} passed, {results.count(False)} failed")
         return 0 if results and all(results) else 1
 

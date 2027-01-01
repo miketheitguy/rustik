@@ -26,7 +26,7 @@ panic = "unwind"
 
 [features]
 hardened = []
-msix = ["dep:rustls-platform-verifier", "windows/Storage_Search", "windows/Win32_Security_Isolation", "windows/Win32_System_Registry"]
+msix = ["windows/Storage_Search", "windows/Win32_Security_Isolation", "windows/Win32_System_Registry"]
 
 [dependencies]
 # Enable key schedule and hash state wiping in the AES-GCM dependencies as well.
@@ -55,7 +55,6 @@ getrandom = "0.3"
 roxmltree = "0.21"
 httparse = "1"
 tokio-rustls = "0.26"
-webpki-roots = "1"
 unicode-segmentation = "1"
 unicode-width = "0.2"
 ratatui = { version = "0.30", default-features = false, features = ["crossterm"] }
@@ -79,7 +78,7 @@ windows = { version = "0.62.2", features = [
 ] }
 crossterm_winapi = "0.9"
 rustls-cng = "0.8"
-rustls-platform-verifier = { version = "0.7.1", optional = true }
+rustls-platform-verifier = "0.7.1"
 winreg = { version = "0.56", features = ["transactions"] }
 winapi = { version = "0.3", features = ["winuser", "wincon"] }
 
@@ -89,6 +88,7 @@ futures-util = "0.3"
 [target.'cfg(target_os = "linux")'.dependencies]
 libloading = "0.9"
 cryptoki = "0.12.1"
+webpki-roots = "1"
 webpki = { package = "rustls-webpki", version = "0.103", features = ["aws-lc-rs"] }
 landlock = "0.4.8"
 libc = "0.2"

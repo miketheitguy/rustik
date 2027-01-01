@@ -1,4 +1,5 @@
-"""Exercise the real binary over a native PTY and a loopback IRC connection."""
+"""Exercise Windows server trust and the interactive client on a native PTY."""
+from functools import cache
 import base64
 import errno
 import hashlib
@@ -369,7 +370,7 @@ def run(binary, cert, context, version, group=None, identity=None):
     with loopback() as listener:
         listener.settimeout(8)
         profile = dict(Server="127.0.0.1", Nick="Tester", Port=listener.getsockname()[1],
-                       CaFile=str(cert), Join=["#lab"])
+                       Join=["#lab"])
         if isinstance(identity, str):
             profile.update(Sasl="EXTERNAL", ClientCertThumbprint=identity)
         elif identity:
@@ -377,18 +378,42 @@ def run(binary, cert, context, version, group=None, identity=None):
         else:
             profile.update(Sasl="PLAIN", SaslAccount="Tester")
         launch(binary, cert.parent, profile,
-               lambda terminal: exchange(listener, terminal, context, version, group))
+               lambda terminal: exchange(listener, terminal, context, version, group), tls_cert=cert)
         print("Loopback IRC terminal test passed")
 
 
-def launch(binary, home, profile, exercise):
+@cache
+def windows_fixture_command():
+    # Only the Rust test executable can accept a private, in-memory test anchor.
+    result = subprocess.run(
+        ["cargo", "test", "--locked", "--bin", "rustik", "--no-run", "--message-format=json"],
+        cwd=Path(__file__).resolve().parents[1], check=True, stdout=subprocess.PIPE)
+    artifacts = [json.loads(line) for line in result.stdout.splitlines()]
+    exe, = [a["executable"] for a in artifacts
+            if a.get("executable") and a["target"]["name"] == "rustik"]
+    return [exe, "--ignored", "--exact", "config::tests::loopback_terminal", "--nocapture"]
+
+
+def launch(binary, home, profile, exercise, *, tls_cert=None):
     args = [binary]
+    if tls_cert is not None:
+        if os.name == "nt":
+            args = windows_fixture_command()
+        else:
+            profile = dict(profile, CaFile=str(tls_cert))
     config = home / "config.json"
     config.write_text(json.dumps(profile), encoding="utf-8")
     os.environ["RUSTIK_CONFIG"] = str(config)
     os.environ["USERPROFILE" if os.name == "nt" else "HOME"] = str(home)
     if os.name == "nt":
-        return windows_test(args, exercise)
+        if tls_cert is None:
+            return windows_test(args, exercise)
+        der = ssl.PEM_cert_to_DER_cert(tls_cert.read_text(encoding="ascii"))
+        os.environ["RUSTIK_LOOPBACK_TEST_DER"] = base64.b64encode(der).decode("ascii")
+        try:
+            return windows_test(args, exercise)
+        finally:
+            del os.environ["RUSTIK_LOOPBACK_TEST_DER"]
     master, slave = pty.openpty()
     try:
         termios.tcsetwinsize(slave, (24, 100))
@@ -411,7 +436,7 @@ def launch(binary, home, profile, exercise):
         os.close(slave)
 
 
-def tls_fixture(openssl, tmp):
+def tls_fixture(openssl, tmp, binary):
     cert, key = Path(tmp) / "tls.pem", Path(tmp) / "key.pem"
     subprocess.run([
         openssl, "req", "-new", "-x509", "-newkey", "ec", "-pkeyopt",
@@ -422,7 +447,33 @@ def tls_fixture(openssl, tmp):
     ], check=True)
     context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
     context.load_cert_chain(cert, key)
+    if os.name == "nt":
+        windows_fixture_command()
+        check_windows_trust(binary, Path(tmp), context)
     return cert, key, context
+
+
+def check_windows_trust(binary, home, context):
+    # The shipped executable must refuse the self-signed fixture before IRC login.
+    with loopback() as listener:
+        listener.settimeout(8)
+        profile = dict(Server="127.0.0.1", Nick="Tester", Port=listener.getsockname()[1])
+
+        def exercise(term):
+            conn, _ = listener.accept()
+            with conn:
+                conn.settimeout(8)
+                try:
+                    with context.wrap_socket(conn, server_side=True):
+                        raise AssertionError("Release client trusted an unknown issuer")
+                except ssl.SSLError as err:
+                    assert err.reason in ("TLSV1_ALERT_UNKNOWN_CA", "SSLV3_ALERT_BAD_CERTIFICATE",
+                                          "SSLV3_ALERT_CERTIFICATE_UNKNOWN"), err
+            expect_screen(term, b"offline")
+            type_line(term, "/quit")
+
+        launch(binary, home, profile, exercise)
+        print("Release client rejected an untrusted TLS issuer")
 
 
 def main(binary):
@@ -430,7 +481,7 @@ def main(binary):
     os.environ["RUSTIK_SASL_PASSWORD"] = "test-秘密"
     openssl = shutil.which("openssl") or r"C:\Program Files\Git\usr\bin\openssl.exe"
     with tempfile.TemporaryDirectory() as tmp:
-        cert, key, context = tls_fixture(openssl, tmp)
+        cert, key, context = tls_fixture(openssl, tmp, binary)
         run(binary, cert, context, "TLSv1.3")
         context.maximum_version = ssl.TLSVersion.TLSv1_2
         for cipher in ("AES256-GCM-SHA384", "AES128-GCM-SHA256", "CHACHA20-POLY1305"):

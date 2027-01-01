@@ -78,7 +78,7 @@ impl ClientCertVerifier for Pin {
 #[derive(PartialEq, Debug, Clone, Copy)]
 enum Mode {
     Valid,
-    #[cfg(all(windows, feature = "msix"))]
+    #[cfg(windows)]
     Untrusted,
     NoRequest,
     WrongHost,
@@ -187,11 +187,11 @@ async fn connect(
         cert: params.self_signed(&signing_key)?,
         signing_key,
     };
-    #[cfg(all(windows, feature = "msix"))]
+    #[cfg(windows)]
     if mode != Mode::Untrusted {
         profile.test_root = Some(server.cert.der().clone());
     }
-    #[cfg(not(all(windows, feature = "msix")))]
+    #[cfg(target_os = "linux")]
     let path = {
         let path = std::env::temp_dir().join(format!("rustik-{}.pem", digest(&random::<32>()?)));
         fs::File::create_new(&path)?.write_all(server.cert.pem().as_bytes())?;
@@ -309,7 +309,7 @@ async fn connect(
         tokio::join!(accept, dial, ui)
     })
     .await;
-    #[cfg(not(all(windows, feature = "msix")))]
+    #[cfg(target_os = "linux")]
     fs::remove_file(path)?;
     let (server, client, ui) = res?;
     ui?;
@@ -338,7 +338,7 @@ async fn authenticated_tls_and_external() -> Result<()> {
 #[tokio::test]
 async fn failed_handshakes_send_no_irc() -> Result<()> {
     for mode in [
-        #[cfg(all(windows, feature = "msix"))]
+        #[cfg(windows)]
         Mode::Untrusted,
         Mode::NoRequest,
         Mode::WrongHost,

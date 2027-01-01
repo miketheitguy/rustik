@@ -57,4 +57,4 @@ Prefer [separate assignments](authentication.md#assign-certificates-to-networks)
 /connectcert ircs://irc.one.example ircs://irc.two.example
 ```
 
-Both servers can correlate the public certificate. Rustik refuses a conflicting assignment. Sharing leaves the startup password, custom trust roots, authorization ID, and autojoin list scoped to the original endpoint.
+Both servers can correlate the public certificate. Rustik refuses a conflicting assignment. Sharing leaves the startup password, custom Linux trust roots, authorization ID, and autojoin list scoped to the original endpoint.

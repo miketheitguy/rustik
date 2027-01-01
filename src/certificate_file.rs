@@ -16,23 +16,11 @@ impl CaFile {
     }
 
     pub fn open(&self) -> Result<File> {
-        #[cfg(windows)]
-        {
-            let file = File::open(&self.path)?;
-            ensure!(
-                file.metadata()?.is_file(),
-                "Expected a regular certificate file"
-            );
-            Ok(file)
-        }
-        #[cfg(target_os = "linux")]
-        {
-            open(&self.path)
-        }
+        open(&self.path)
     }
 }
 
-#[cfg(all(test, target_os = "linux"))]
+#[cfg(test)]
 #[test]
 fn certificate_paths_reject_redirection() -> Result<()> {
     use std::{fs, io::Read};
@@ -47,7 +35,6 @@ fn certificate_paths_reject_redirection() -> Result<()> {
     assert_eq!(data, "fixture");
     assert!(open(&dir).is_err());
     assert!(open(&dir.join("../tls/é.pem")).is_err());
-    #[cfg(target_os = "linux")]
     {
         use std::os::unix::fs::symlink;
         symlink(&dir, root.join("alias"))?;
@@ -59,7 +46,6 @@ fn certificate_paths_reject_redirection() -> Result<()> {
     Ok(())
 }
 
-#[cfg(target_os = "linux")]
 #[allow(unsafe_code)]
 pub fn open(path: &Path) -> Result<File> {
     use std::{

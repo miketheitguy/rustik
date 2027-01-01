@@ -4,12 +4,12 @@ If you want Windows to keep Rustik out of your personal files, install the [MSIX
 
 Even inside the MSIX sandbox, someone who takes control of the client can read your chats, change your Rustik settings, and send data over the network.
 
-[Watch the MSIX security animation](msix-isolation.gif) (3 minutes 19 seconds, plays once). Each slide pairs a public incident or vulnerability with the same type of operation in Rustik’s x64 or ARM64 package. The diagrams illustrate one step at a time. They do not show malware running in Rustik.
+[Watch the MSIX security animation](msix-isolation.gif) (3 minutes 9 seconds, plays once). Each slide pairs a public incident or vulnerability with the same type of operation in Rustik’s x64 or ARM64 package. The diagrams illustrate one step at a time. They do not show malware running in Rustik.
 
 [Watch the compiler and linker chapter](msix-compiler-options.gif) (1 minute 24 seconds) or [open the write isolation diagram](msix-write-isolation.png). The chapter keeps the original slide numbers.
 
 <details>
-<summary>Find a case and its source in the 22-slide walkthrough</summary>
+<summary>Find a case and its source in the 21-slide walkthrough</summary>
 
 **Slides 1–5 · AppContainer isolation**
 
@@ -20,38 +20,37 @@ Even inside the MSIX sandbox, someone who takes control of the client can read y
 | 4 | [QakBot](https://www.cisecurity.org/insights/blog/surge-of-qakbot-activity-using-malspam-malicious-xlsb-files) · The trojan used [process injection](https://attack.mitre.org/techniques/T1055/) to run code in Windows Explorer. | Rustik lacks the [process rights](#what-can-a-low-integrity-app-read) to read an unsaved Notepad draft or write code into File Explorer. Both examples use Medium integrity processes. |
 | 5 | [Putter Panda](https://attack.mitre.org/groups/G0024/) · A registry Run entry let malware restart at sign-in. | In this [virtualized registry](https://learn.microsoft.com/en-us/windows/msix/msix-containerization-overview) example, the package writes to a private copy. The user's actual `Run` key gains no startup command. |
 
-**Slides 6–9 · Network and key protection**
+**Slides 6–8 · Network and key protection**
 
 | Slide | Public example | What happens in Rustik |
 | --- | --- | --- |
-| 7 | [DigiNotar](https://learn.microsoft.com/en-us/security-updates/securityadvisories/2011/2607712) · Microsoft withdrew trust after attackers used a fraudulent certificate. | [Windows verifies the server](#certificate-access) using its certificate trust store and the requested hostname. An untrusted chain or a name mismatch stops the TLS handshake before IRC login. |
-| 8 | [Stuxnet](https://www.welivesecurity.com/2016/06/07/infrastructure-attacks-next-generation/) · Attackers signed malicious drivers with stolen credentials. | The [Windows provider](#certificate-access) can sign a challenge while refusing a [private key export](https://www.virusbulletin.com/virusbulletin/2016/01/paper-can-we-trust-trustee-depth-look-digitally-signed-malware-industry/). The Stuxnet example shows the value of stolen keys. How the attackers obtained them remains uncertain. |
-| 9 | [Logitech Options](https://digital.nhs.uk/cyber-alerts/2018/cc-2849) · A website could send commands to a local keyboard service. | [Loopback isolation](#why-the-package-asks-for-three-permissions) blocks the direct connection to `127.0.0.1` by default. |
+| 7 | [Stuxnet](https://www.welivesecurity.com/2016/06/07/infrastructure-attacks-next-generation/) · Attackers signed malicious drivers with stolen credentials. | The [Windows provider](#certificate-access) can sign a challenge while refusing a [private key export](https://www.virusbulletin.com/virusbulletin/2016/01/paper-can-we-trust-trustee-depth-look-digitally-signed-malware-industry/). The Stuxnet example shows the value of stolen keys. How the attackers obtained them remains uncertain. |
+| 8 | [Logitech Options](https://digital.nhs.uk/cyber-alerts/2018/cc-2849) · A website could send commands to a local keyboard service. | [Loopback isolation](#why-the-package-asks-for-three-permissions) blocks the direct connection to `127.0.0.1` by default. |
 
-**Slides 10–13 · Process protections**
+**Slides 9–12 · Process protections**
 
 These examples assume Windows enabled the requested [process mitigations](https://learn.microsoft.com/en-us/defender-endpoint/exploit-protection-reference).
 
 | Slide | Public example | What happens in Rustik |
 | --- | --- | --- |
-| 11 | [CVE-2011-1980](https://learn.microsoft.com/en-us/security-updates/securitybulletins/2011/ms11-073) · Office could load a [planted DLL](https://learn.microsoft.com/en-us/windows/win32/dlls/dynamic-link-library-security) from a network share. | [Image load restrictions](#dll-loading) reject a DLL from a network share and a local DLL marked Low integrity. |
-| 12 | [WebHancer](https://www.microsoft.com/en-us/wdsi/threats/malware-encyclopedia-description?Name=Spyware%3AWin32%2FWebHancer) · This spyware used a Winsock provider to monitor browsing. | With [legacy extension points disabled](https://learn.microsoft.com/en-us/windows/win32/api/processthreadsapi/nf-processthreadsapi-updateprocthreadattribute), Windows blocks DLL injection through global hooks and legacy Winsock layered service providers (LSPs). |
-| 13 | [CVE-2010-3962](https://www.microsoft.com/en-us/msrc/blog/2010/11/dep-emet-protect-against-attacks-on-the-latest-internet-explorer-vulnerability/) · Microsoft reported that IE8’s default DEP setting would have blocked the observed heap spray attacks. | [Data Execution Prevention](#executable-memory) blocks execution from a non-executable buffer. Arbitrary Code Guard blocks the attempt to make it executable. |
+| 10 | [CVE-2011-1980](https://learn.microsoft.com/en-us/security-updates/securitybulletins/2011/ms11-073) · Office could load a [planted DLL](https://learn.microsoft.com/en-us/windows/win32/dlls/dynamic-link-library-security) from a network share. | [Image load restrictions](#dll-loading) reject a DLL from a network share and a local DLL marked Low integrity. |
+| 11 | [WebHancer](https://www.microsoft.com/en-us/wdsi/threats/malware-encyclopedia-description?Name=Spyware%3AWin32%2FWebHancer) · This spyware used a Winsock provider to monitor browsing. | With [legacy extension points disabled](https://learn.microsoft.com/en-us/windows/win32/api/processthreadsapi/nf-processthreadsapi-updateprocthreadattribute), Windows blocks DLL injection through global hooks and legacy Winsock layered service providers (LSPs). |
+| 12 | [CVE-2010-3962](https://www.microsoft.com/en-us/msrc/blog/2010/11/dep-emet-protect-against-attacks-on-the-latest-internet-explorer-vulnerability/) · Microsoft reported that IE8’s default DEP setting would have blocked the observed heap spray attacks. | [Data Execution Prevention](#executable-memory) blocks execution from a non-executable buffer. Arbitrary Code Guard blocks the attempt to make it executable. |
 
-**Slides 14–22 · Compiler and linker options**
+**Slides 13–21 · Compiler and linker options**
 
 The [MSIX release script](../../packaging/windows/release.ps1) uses the [Windows target flags](../../.cargo/config.toml) and [nightly settings](../../.cargo/windows-nightly.toml). See [Windows build checks](builds.md#windows) for the full list.
 
 | Slide | Public example | What happens in Rustik |
 | --- | --- | --- |
-| 15 | [CVE-2013-7353](https://nvd.nist.gov/vuln/detail/CVE-2013-7353) · A crafted PNG caused an integer overflow in libpng. | With [release overflow checks](../../Cargo.toml), adding one to an 8-bit unsigned length of 255 aborts the process before the length wraps to zero. |
-| 16 | [SQL Slammer](https://www.kb.cert.org/vuls/id/484891) · One network packet overflowed a SQL Server stack buffer. | An overwrite changes a marker called a canary on the stack. `-Z stack-protector=all` adds a check before return. The x64 native C build uses `/GS` and [`/sdl`](https://learn.microsoft.com/en-us/cpp/build/reference/sdl-enable-additional-security-checks). |
-| 17 | [CVE-2012-4969](https://www.microsoft.com/en-us/msrc/blog/2012/09/more-information-on-security-advisory-2757760s-fix-it/) · A use-after-free bug in Internet Explorer let an attacker control a function pointer. | [Control Flow Guard](https://learn.microsoft.com/en-us/cpp/build/reference/guard-enable-guard-checks) blocks a call to an invalid target. On ARM64, [branch target identification](https://doc.rust-lang.org/unstable-book/compiler-flags/branch-protection.html) rejects an incompatible landing site when enforced. |
-| 18 | [CVE-2013-3893](https://www.microsoft.com/en-us/msrc/blog/2013/09/cve-2013-3893-fix-it-workaround-available) · An Internet Explorer attack relied on fixed DLL addresses. | `/DYNAMICBASE` and [`/HIGHENTROPYVA`](https://learn.microsoft.com/en-us/cpp/build/reference/highentropyva) let Windows vary where it loads code. The attacker’s guessed address misses when the code moves. |
-| 19 | [CVE-2014-1761](https://www.microsoft.com/en-us/msrc/blog/2014/03/security-advisory-2953095-recommendation-to-stay-protected-and-for-detections) · A malicious Word document used return-oriented programming to allocate executable memory. | With hardware enforcement, [x64 shadow stacks](https://learn.microsoft.com/en-us/cpp/build/reference/cetcompat) detect a changed return address. ARM64 [return address signing](https://doc.rust-lang.org/unstable-book/compiler-flags/branch-protection.html) detects a forged signature. |
-| 20 | [Win32k leak](https://project-zero.issues.chromium.org/issues/42450198) · Project Zero found old stack data leaking from Windows 7. | In ARM64 AWS-LC code, `/clang:-ftrivial-auto-var-init=zero` clears the example local buffer before use. |
-| 21 | [Spectre v1](https://learn.microsoft.com/en-us/cpp/build/reference/qspectre) · A processor could speculatively read beyond a buffer before the bounds check finished (CVE-2017-5753). | In x64 AWS-LC C code, [`/Qspectre`](https://learn.microsoft.com/en-us/cpp/build/reference/qspectre) adds barriers at selected bounds checks. Here `LFENCE` delays the read until the processor rejects index 12 for an eight-byte buffer. |
-| 22 | [CVE-2020-13844](https://nvd.nist.gov/vuln/detail/CVE-2020-13844) · Arm CPUs could briefly run code after a return instruction. | In ARM64 AWS-LC C code, `/clang:-mharden-sls=retbr` adds barriers after returns and indirect branches. Here `DSB SY` and `ISB` stop the processor from speculatively executing the code that follows the return. |
+| 14 | [CVE-2013-7353](https://nvd.nist.gov/vuln/detail/CVE-2013-7353) · A crafted PNG caused an integer overflow in libpng. | With [release overflow checks](../../Cargo.toml), adding one to an 8-bit unsigned length of 255 aborts the process before the length wraps to zero. |
+| 15 | [SQL Slammer](https://www.kb.cert.org/vuls/id/484891) · One network packet overflowed a SQL Server stack buffer. | An overwrite changes a marker called a canary on the stack. `-Z stack-protector=all` adds a check before return. The x64 native C build uses `/GS` and [`/sdl`](https://learn.microsoft.com/en-us/cpp/build/reference/sdl-enable-additional-security-checks). |
+| 16 | [CVE-2012-4969](https://www.microsoft.com/en-us/msrc/blog/2012/09/more-information-on-security-advisory-2757760s-fix-it/) · A use-after-free bug in Internet Explorer let an attacker control a function pointer. | [Control Flow Guard](https://learn.microsoft.com/en-us/cpp/build/reference/guard-enable-guard-checks) blocks a call to an invalid target. On ARM64, [branch target identification](https://doc.rust-lang.org/unstable-book/compiler-flags/branch-protection.html) rejects an incompatible landing site when enforced. |
+| 17 | [CVE-2013-3893](https://www.microsoft.com/en-us/msrc/blog/2013/09/cve-2013-3893-fix-it-workaround-available) · An Internet Explorer attack relied on fixed DLL addresses. | `/DYNAMICBASE` and [`/HIGHENTROPYVA`](https://learn.microsoft.com/en-us/cpp/build/reference/highentropyva) let Windows vary where it loads code. The attacker’s guessed address misses when the code moves. |
+| 18 | [CVE-2014-1761](https://www.microsoft.com/en-us/msrc/blog/2014/03/security-advisory-2953095-recommendation-to-stay-protected-and-for-detections) · A malicious Word document used return-oriented programming to allocate executable memory. | With hardware enforcement, [x64 shadow stacks](https://learn.microsoft.com/en-us/cpp/build/reference/cetcompat) detect a changed return address. ARM64 [return address signing](https://doc.rust-lang.org/unstable-book/compiler-flags/branch-protection.html) detects a forged signature. |
+| 19 | [Win32k leak](https://project-zero.issues.chromium.org/issues/42450198) · Project Zero found old stack data leaking from Windows 7. | In ARM64 AWS-LC code, `/clang:-ftrivial-auto-var-init=zero` clears the example local buffer before use. |
+| 20 | [Spectre v1](https://learn.microsoft.com/en-us/cpp/build/reference/qspectre) · A processor could speculatively read beyond a buffer before the bounds check finished (CVE-2017-5753). | In x64 AWS-LC C code, [`/Qspectre`](https://learn.microsoft.com/en-us/cpp/build/reference/qspectre) adds barriers at selected bounds checks. Here `LFENCE` delays the read until the processor rejects index 12 for an eight-byte buffer. |
+| 21 | [CVE-2020-13844](https://nvd.nist.gov/vuln/detail/CVE-2020-13844) · Arm CPUs could briefly run code after a return instruction. | In ARM64 AWS-LC C code, `/clang:-mharden-sls=retbr` adds barriers after returns and indirect branches. Here `DSB SY` and `ISB` stop the processor from speculatively executing the code that follows the return. |
 
 </details>
 
@@ -192,7 +191,7 @@ To stop answering ident requests, run `/set IdentEnabled off` and restart. This 
 
 ### Certificate access
 
-**Server trust.** For every TLS connection, the MSIX client uses the [Windows certificate verifier](https://docs.rs/rustls-platform-verifier/latest/rustls_platform_verifier/) to check the certificate chain and the requested server name. The package ships no CA file and has no fallback to embedded roots. Remove any `CaFile` setting from your MSIX profile before starting Rustik. A profile that specifies a CA file fails validation.
+**Server trust.** For every TLS connection, the desktop and MSIX clients use the [Windows certificate verifier](https://docs.rs/rustls-platform-verifier/latest/rustls_platform_verifier/) to check the certificate chain and the requested server name. Rustik has no fallback to embedded roots on Windows. Remove any `CaFile` value from the active registry or JSON profile before starting Rustik. Windows profiles that specify a CA file fail validation.
 
 **Client identity.** The Personal store holds certificates you can use to sign in.
 
@@ -206,7 +205,7 @@ Use `/cert assignments` to review which TLS hosts and ports get each identity. R
 
 Press **F2** to check the current server and account. You can have up to 16 connections open. Switching to another server changes which conversation you see, but `/set` still edits the same startup profile.
 
-Before you [change the saved server or port](../configuration.md#edit-settings-in-rustik), clear SASL and the server password setting. On desktop, also clear any custom CA. This applies to `/unset Port` if it changes the port.
+Before you [change the saved server or port](../configuration.md#edit-settings-in-rustik), clear SASL and the server password setting. This applies to `/unset Port` if it changes the port.
 
 Another server doesn't inherit your startup credentials or autojoin list. To share a YubiKey identity with another TLS destination, type `/connectcert` directly. Rustik rejects that command in aliases.
 

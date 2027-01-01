@@ -34,7 +34,7 @@ Connecting to another destination while online leaves the original session runni
 
 URLs accept bracketed IPv6 addresses and one UTF-8 channel. Rustik rejects embedded credentials. A failed TLS handshake never triggers a plaintext retry. Check **F2** before sending private information.
 
-The startup password, trust roots, automatic joins, and SASL settings stay with the configured TLS endpoint. Use [certificate assignments](authentication.md#assign-certificates-to-networks) to authenticate elsewhere.
+The startup password, custom Linux trust roots, automatic joins, and SASL settings stay with the configured TLS endpoint. Use [certificate assignments](authentication.md#assign-certificates-to-networks) to authenticate elsewhere.
 
 ## Edit the directory
 

@@ -40,7 +40,7 @@ const FIELDS: &[&str] = &[
     "Theme",
     "Server",
     "Port",
-    #[cfg(not(all(windows, feature = "msix")))]
+    #[cfg(target_os = "linux")]
     "CaFile",
     "Join",
     "IdentUser",
@@ -97,6 +97,7 @@ fn clear_auth(values: &mut Values) {
 
 fn change(values: &mut Values, name: &str, input: &str) -> Result<()> {
     let value = match name {
+        #[cfg(target_os = "linux")]
         "CaFile" => bail!("Use /unset CaFile to remove custom trust or edit the profile to set it"),
         "Port" | "IdentLocalPort" | "IdentTimeoutSeconds" => Value::from(
             input
@@ -355,7 +356,11 @@ impl Editor {
                 next.get("Sasl").and_then(Value::as_str).unwrap_or("NONE") == "NONE"
                     && next.get("UseServerPassword") != Some(&Value::Bool(true))
                     && next.get("CaFile").is_none_or(Value::is_null),
-                "Remove authentication and custom CA settings before changing servers or ports"
+                if cfg!(windows) {
+                    "Remove authentication before changing servers or ports"
+                } else {
+                    "Remove authentication and custom CA settings before changing servers or ports"
+                }
             );
         }
         let candidate = validate(&next, &self.base)?;
@@ -629,7 +634,7 @@ mod tests {
         let mut file = fs::File::create_new(&path)?;
         use std::io::Write;
         let mut profile = serde_json::json!({"Server":"localhost","Nick":"old","Port":7000});
-        if !cfg!(all(windows, feature = "msix")) {
+        if cfg!(target_os = "linux") {
             profile["CaFile"] = "ca.pem".into();
         }
         file.write_all(format!("\u{feff}{profile}").as_bytes())?;
@@ -717,7 +722,7 @@ mod tests {
             Some("alias")
         );
         assert!(matches!(saved.auth, Authentication::Plain(account) if account == "test"));
-        #[cfg(not(all(windows, feature = "msix")))]
+        #[cfg(target_os = "linux")]
         assert_eq!(
             saved.ca_file.map(|ca| ca.path),
             path.parent().map(|p| p.join("ca.pem"))
@@ -757,7 +762,7 @@ mod tests {
             [r#"Nick = "Étoile""#]
         );
         editor.command("UNSET", "Sasl", &mut themes)?;
-        #[cfg(not(all(windows, feature = "msix")))]
+        #[cfg(target_os = "linux")]
         {
             assert!(editor.command("UNSET", "Port", &mut themes).is_err());
             editor.command("UNSET", "CaFile", &mut themes)?;

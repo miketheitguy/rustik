@@ -115,6 +115,12 @@ def check_image(path, arch, *, packaged):
                 b"CertSetCertificateContextProperty", b"CryptAcquireCertificatePrivateKey"):
         assert api + b"\0" in image, f"Missing {api!r} in {path}"
     assert b"CertCreateSelfSignCertificate\0" not in image, "Unexpected implicit certificate signing"
+    # Check the release verifier, independently of the loopback test binary.
+    for api in (b"CertGetCertificateChain", b"CertVerifyCertificateChainPolicy"):
+        assert api + b"\x00" in image, f"Missing Windows trust API {api!r} in {path}"
+    assert b"Opening CA certificate bundle" not in image, f"CA file loader in {path}"
+    assert b"ISRG Root X1" not in image, f"Embedded WebPKI root sample in {path}"
+    assert b"RUSTIK_LOOPBACK_TEST_DER" not in image, f"Test trust override in {path}"
     # Smoke checks for the pinned toolchain. Samples do not prove coverage.
     for i in range(sections):
         header = opt + size + 40*i
@@ -159,11 +165,6 @@ def check_package(bundle, identity, entry):
         assert image == binary.read_bytes()
         assert b"AppContainer registry (RustikProfile)" in image
         assert b"GetAppContainerRegistryLocation\x00" in image
-        # Check the packaged verifier, independently of the loopback test binary.
-        for api in (b"CertGetCertificateChain", b"CertVerifyCertificateChainPolicy"):
-            assert api + b"\x00" in image, f"Missing Windows trust API {api!r} in {package}"
-        assert b"Opening CA certificate bundle" not in image, f"CA file loader in {package}"
-        assert b"ISRG Root X1" not in image, f"Embedded WebPKI root sample in {package}"
         for api in (b"RegCreateKeyTransactedW", b"RegOpenKeyTransactedW"):
             assert api + b"\x00" not in image, f"Transactional registry API in {package}"
         root = ET.fromstring(z.read("AppxManifest.xml"))

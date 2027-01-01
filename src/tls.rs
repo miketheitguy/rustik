@@ -2,11 +2,11 @@
 mod deferred;
 use crate::config::{Authentication, Config, Identity};
 use anyhow::{Context, Result, ensure};
-#[cfg(all(windows, feature = "msix"))]
+#[cfg(windows)]
 use rustls_platform_verifier::BuilderVerifierExt;
 use std::{sync::Arc, time::Duration};
 use tokio::{net::TcpStream, time::timeout};
-#[cfg(not(all(windows, feature = "msix")))]
+#[cfg(target_os = "linux")]
 use tokio_rustls::rustls::{
     RootCertStore,
     pki_types::{CertificateDer, pem::PemObject},
@@ -92,7 +92,7 @@ fn configured(options: &Config, deferred: Option<&deferred::Identity>) -> Result
             "Unexpected client certificate"
         );
     }
-    #[cfg(not(all(windows, feature = "msix")))]
+    #[cfg(target_os = "linux")]
     let roots = if let Some(path) = &options.ca_file {
         let mut store = RootCertStore::empty();
         let file = path.open().context("Opening CA certificate bundle")?;
@@ -140,11 +140,11 @@ fn configured(options: &Config, deferred: Option<&deferred::Identity>) -> Result
         };
     let builder =
         ClientConfig::builder_with_provider(Arc::new(provider)).with_protocol_versions(versions)?;
-    #[cfg(not(all(windows, feature = "msix")))]
+    #[cfg(target_os = "linux")]
     let builder = builder.with_root_certificates(roots);
-    #[cfg(all(windows, feature = "msix", not(test)))]
+    #[cfg(all(windows, not(test)))]
     let builder = builder.with_platform_verifier()?;
-    #[cfg(all(test, windows, feature = "msix"))]
+    #[cfg(all(test, windows))]
     let builder = if let Some(root) = &options.test_root {
         // Loopback fixtures use an in-memory trust anchor, never the user's store.
         let verifier = rustls_platform_verifier::Verifier::new_with_extra_roots(

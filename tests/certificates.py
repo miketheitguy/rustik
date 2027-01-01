@@ -271,11 +271,12 @@ if __name__ == "__main__":
     os.environ.pop("RUSTIK_PKCS11_PIN_FILE", None)
     with tempfile.TemporaryDirectory() as folder:
         home = Path(folder)
-        ca, _, _ = tls_fixture(shutil.which("openssl") or r"C:\Program Files\Git\usr\bin\openssl.exe", home)
-        profile = dict(Server="127.0.0.1", Port=1, CaFile=str(ca), Nick="Tester", Join=["#lab"])
+        profile = dict(Server="127.0.0.1", Port=1, Nick="Tester", Join=["#lab"])
         if os.name == "nt":
             windows_store(sys.argv[1], home, profile)
         else:
+            ca, _, _ = tls_fixture(shutil.which("openssl"), home, sys.argv[1])
+            profile["CaFile"] = str(ca)
             managed(sys.argv[1], home, profile)
             if module:
                 token(sys.argv[1], home, profile, module)

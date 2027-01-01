@@ -1,7 +1,7 @@
 #[cfg(windows)]
 pub mod attachment;
 mod cert;
-#[cfg(not(all(windows, feature = "msix")))]
+#[cfg(target_os = "linux")]
 mod certificate_file;
 mod chat;
 mod commands;

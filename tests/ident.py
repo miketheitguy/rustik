@@ -117,11 +117,11 @@ def main(binary):
     openssl = shutil.which("openssl") or r"C:\Program Files\Git\usr\bin\openssl.exe"
     with tempfile.TemporaryDirectory() as tmp, loopback() as first, loopback() as second, \
             socket.create_server(("::1", 0), family=socket.AF_INET6) as third:
-        cert, _, context = tls_fixture(openssl, tmp)
+        cert, _, context = tls_fixture(openssl, tmp, binary)
         a, b, c = [s.getsockname()[1] for s in (first, second, third)]
         for sock in (first, second, third):
             sock.settimeout(10)
-        settings = dict(Server="127.0.0.1", Port=a, Nick="Tester", CaFile=str(cert),
+        settings = dict(Server="127.0.0.1", Port=a, Nick="Tester",
                         IdentEnabled=True, IdentUser="alpha", IdentTimeoutSeconds=25, IdentLocalPort=PORT,
                         IdentGatewayMode="Auto" if PORT == 113 else "Direct",
                         IdentUsers={f"irc://127.0.0.1:{b}": "beta", f"irc://[::1]:{c}": "gamma"})
@@ -156,7 +156,7 @@ def main(binary):
                         assert plain.recv(1024) == b"QUIT\r\n"
                         assert v6.recv(1024) == b"QUIT\r\n"
 
-        launch(binary, Path(tmp), settings, exercise)
+        launch(binary, Path(tmp), settings, exercise, tls_cert=cert)
         print("PASS direct IRC peer only, pre-TLS callback, 001 retirement, concurrent ident, aliases, IPv4, IPv6, cleanup and switching")
 
 
