@@ -4,12 +4,12 @@ If you want Windows to keep Rustik out of your personal files, install the [MSIX
 
 Even inside the MSIX sandbox, someone who takes control of the client can read your chats, change your Rustik settings, and send data over the network.
 
-[Watch the MSIX security animation](msix-isolation.gif) (2 minutes 11 seconds, plays once). Each example names the attack and shows what happens to a specific request. The diagrams illustrate the installed Windows package on x64 and ARM64.
+[Watch the MSIX security animation](msix-isolation.gif) (2 minutes 45 seconds, plays once). Each example names the attack and shows what happens to a specific request. The diagrams illustrate the installed Windows package on x64 and ARM64.
 
-[Watch the compiler and linker chapter](msix-compiler-options.gif) (51 seconds) or [open the write isolation diagram](msix-write-isolation.png). The chapter keeps the original slide numbers.
+[Watch the compiler and linker chapter](msix-compiler-options.gif) (1 minute 9 seconds) or [open the write isolation diagram](msix-write-isolation.png). The chapter keeps the original slide numbers.
 
 <details>
-<summary>Find an attack in the 18-slide walkthrough</summary>
+<summary>Find an attack in the 22-slide walkthrough</summary>
 
 **Slides 1–5 · AppContainer isolation**
 
@@ -20,34 +20,38 @@ Even inside the MSIX sandbox, someone who takes control of the client can read y
 | 4 | Memory theft and [process injection](https://attack.mitre.org/techniques/T1055/) | Rustik lacks the [process rights](#what-can-a-low-integrity-app-read) to read an unsaved Notepad draft or write code into File Explorer. Both examples use Medium integrity processes. |
 | 5 | Shared settings tampering | Windows [redirects the registry write](#profile-access) to a private copy. Other apps keep the original setting. |
 
-**Slides 6–8 · Network and key protection**
+**Slides 6–9 · Network and key protection**
 
 | Slide | Attack | What happens |
 | --- | --- | --- |
-| 7 | Private key theft | The [Windows provider](#certificate-access) signs an approved challenge and refuses to export the non-exportable key. |
-| 8 | Unauthorized access to local services | [Loopback isolation](#why-the-package-asks-for-three-permissions) blocks the direct connection to `127.0.0.1` by default. |
+| 7 | Certificate substitution through file links | Rustik checks that the [custom CA file](#files-and-folders) resolves inside `LocalState` and reads it through the same handle. It rejects folder junctions, symbolic links and files with extra hard links. |
+| 8 | Private key theft | The [Windows provider](#certificate-access) signs an approved challenge and refuses to export the non-exportable key. |
+| 9 | Unauthorized access to local services | [Loopback isolation](#why-the-package-asks-for-three-permissions) blocks the direct connection to `127.0.0.1` by default. |
 
-**Slides 9–11 · Process protections**
+**Slides 10–13 · Process protections**
 
 These examples show the [Windows mitigations](https://learn.microsoft.com/en-us/defender-endpoint/exploit-protection-reference) active.
 
 | Slide | Attack | What happens |
 | --- | --- | --- |
-| 10 | [DLL planting](https://learn.microsoft.com/en-us/windows/win32/dlls/dynamic-link-library-security) | [Image load restrictions](#dll-loading) reject a DLL from a network share and a local DLL marked Low integrity. |
-| 11 | Shellcode execution | [Data Execution Prevention](#executable-memory) blocks execution from a non-executable buffer. Arbitrary Code Guard blocks the attempt to make it executable. |
+| 11 | [DLL planting](https://learn.microsoft.com/en-us/windows/win32/dlls/dynamic-link-library-security) | [Image load restrictions](#dll-loading) reject a DLL from a network share and a local DLL marked Low integrity. |
+| 12 | DLL injection through legacy APIs | With [legacy extension points disabled](https://learn.microsoft.com/en-us/windows/win32/api/processthreadsapi/nf-processthreadsapi-updateprocthreadattribute), Windows blocks DLL injection through global hooks and legacy Winsock layered service providers (LSPs). |
+| 13 | Shellcode execution | [Data Execution Prevention](#executable-memory) blocks execution from a non-executable buffer. Arbitrary Code Guard blocks the attempt to make it executable. |
 
-**Slides 12–18 · Compiler and linker options**
+**Slides 14–22 · Compiler and linker options**
 
 The [MSIX release script](../../packaging/windows/release.ps1) uses the [Windows target flags](../../.cargo/config.toml) and [nightly settings](../../.cargo/windows-nightly.toml). See [Windows build checks](builds.md#windows) for the full list.
 
 | Slide | Attack | What happens |
 | --- | --- | --- |
-| 13 | Integer overflow | With [release overflow checks](../../Cargo.toml), adding one to an 8-bit unsigned length of 255 aborts the process before the length wraps to zero. |
-| 14 | Stack smashing | An overwrite changes a marker on the stack. `-Z stack-protector=all` adds a check before return. The x64 native C build uses `/GS` and [`/sdl`](https://learn.microsoft.com/en-us/cpp/build/reference/sdl-enable-additional-security-checks). |
-| 15 | Indirect call hijacking | [Control Flow Guard](https://learn.microsoft.com/en-us/cpp/build/reference/guard-enable-guard-checks) blocks a call to an invalid target. On ARM64, [branch target identification](https://doc.rust-lang.org/unstable-book/compiler-flags/branch-protection.html) rejects an incompatible landing site when enforced. |
-| 16 | Code reuse at predictable addresses | `/DYNAMICBASE` and [`/HIGHENTROPYVA`](https://learn.microsoft.com/en-us/cpp/build/reference/highentropyva) let Windows vary where it loads code. The attacker's guessed address misses. |
-| 17 | Return-oriented programming | With hardware enforcement, [x64 shadow stacks](https://learn.microsoft.com/en-us/cpp/build/reference/cetcompat) detect a changed return address. ARM64 [return address signing](https://doc.rust-lang.org/unstable-book/compiler-flags/branch-protection.html) detects a forged signature. |
-| 18 | Disclosure of old stack data | In ARM64 AWS-LC code, `/clang:-ftrivial-auto-var-init=zero` clears the example local buffer before use. |
+| 15 | Integer overflow | With [release overflow checks](../../Cargo.toml), adding one to an 8-bit unsigned length of 255 aborts the process before the length wraps to zero. |
+| 16 | Stack smashing | An overwrite changes a marker on the stack. `-Z stack-protector=all` adds a check before return. The x64 native C build uses `/GS` and [`/sdl`](https://learn.microsoft.com/en-us/cpp/build/reference/sdl-enable-additional-security-checks). |
+| 17 | Indirect call hijacking | [Control Flow Guard](https://learn.microsoft.com/en-us/cpp/build/reference/guard-enable-guard-checks) blocks a call to an invalid target. On ARM64, [branch target identification](https://doc.rust-lang.org/unstable-book/compiler-flags/branch-protection.html) rejects an incompatible landing site when enforced. |
+| 18 | Code reuse at predictable addresses | `/DYNAMICBASE` and [`/HIGHENTROPYVA`](https://learn.microsoft.com/en-us/cpp/build/reference/highentropyva) let Windows vary where it loads code. The attacker's guessed address misses. |
+| 19 | Return-oriented programming | With hardware enforcement, [x64 shadow stacks](https://learn.microsoft.com/en-us/cpp/build/reference/cetcompat) detect a changed return address. ARM64 [return address signing](https://doc.rust-lang.org/unstable-book/compiler-flags/branch-protection.html) detects a forged signature. |
+| 20 | Disclosure of old stack data | In ARM64 AWS-LC code, `/clang:-ftrivial-auto-var-init=zero` clears the example local buffer before use. |
+| 21 | Speculative bounds check bypass | In x64 AWS-LC C code, [`/Qspectre`](https://learn.microsoft.com/en-us/cpp/build/reference/qspectre) adds barriers at selected bounds checks. Here `LFENCE` delays the read until the processor rejects index 12 for an eight-byte buffer. |
+| 22 | Straight-line speculation | In ARM64 AWS-LC C code, `/clang:-mharden-sls=retbr` adds barriers after returns and indirect branches. Here `DSB SY` and `ISB` stop the processor from speculatively executing the code that follows the return. |
 
 </details>
 
