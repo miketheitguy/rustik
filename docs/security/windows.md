@@ -4,6 +4,19 @@ If you want Windows to keep Rustik out of your personal files, install the [MSIX
 
 Even inside the MSIX sandbox, someone who takes control of the client can read your chats, change your Rustik settings, and send data over the network.
 
+[Watch Windows check file access and code execution](windows-protections.gif) (45-second GIF, plays once). The animation illustrates the rules for Rustik's Windows releases on x64 and ARM64. It uses example requests.
+
+<details>
+<summary>Read the five examples</summary>
+
+1. **Opening a spreadsheet.** Your account can read `Documents\budget.xlsx`. The desktop client can open it too. The installed MSIX app lacks permission, so Windows denies the request. This example assumes you started Rustik outside Documents.
+2. **Using the MSIX sandbox.** Windows launches Rustik in an app silo with [AppContainer permissions](#what-windows-keeps-separate). Rustik can read a theme in `LocalState` and connect to IRC. Its Low integrity level prevents it from writing to the memory of a Medium integrity text editor.
+3. **Returning from a function.** Both builds use [`-Z stack-protector=all`](../../.cargo/windows-nightly.toml). A protected function checks a marker called a [canary](https://llvm.org/docs/LangRef.html#function-attributes) before it returns. If a write changed the marker, the process stops. A write that misses it can go undetected.
+4. **Calling a function through a pointer.** In both builds, [`-C control-flow-guard=yes`](https://doc.rust-lang.org/rustc/codegen-options/#control-flow-guard) adds checks and the linker enables [`/GUARD:CF`](https://learn.microsoft.com/en-us/cpp/build/reference/guard-enable-guard-checks). A checked call can reach a valid target. An invalid target ends the process. A valid address can still point to the wrong function.
+5. **Trying to run chat text as code.** [`/NXCOMPAT`](https://learn.microsoft.com/en-us/cpp/build/reference/nxcompat-compatible-with-data-execution-prevention) marks both executables as compatible with Data Execution Prevention, which blocks execution on a non-executable page. At startup, Rustik also requests [Arbitrary Code Guard](#executable-memory) to prevent making that page executable. Startup continues if Windows rejects the request.
+
+</details>
+
 ## Running the isolated build
 
 The package requires Windows 11 24H2, build 26100.2161 or later. If you've also installed the desktop build, check which copy PowerShell finds first.
