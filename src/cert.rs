@@ -169,8 +169,7 @@ fn check_dir(dir: &Path) -> Result<()> {
 
 #[cfg(target_os = "linux")]
 fn read_cert(path: &Path) -> Result<CertificateDer<'static>> {
-    let file = fs::File::open(path)?;
-    ensure!(file.metadata()?.is_file(), "Expected certificate file");
+    let file = crate::certificate_file::open(path)?;
     let mut data = zeroize::Zeroizing::new(Vec::new());
     file.take(262145).read_to_end(&mut data)?;
     ensure!(data.len() <= 262144, "Certificate exceeds 256 KiB");
@@ -178,15 +177,15 @@ fn read_cert(path: &Path) -> Result<CertificateDer<'static>> {
 }
 
 #[cfg(target_os = "linux")]
-fn private_file(path: &Path) -> Result<()> {
+fn private_file(path: &Path) -> Result<fs::File> {
     use std::os::unix::fs::MetadataExt;
-    let meta = path.symlink_metadata()?;
-    ensure!(meta.is_file(), "Expected regular key file");
+    let file = crate::certificate_file::open(path)?;
+    let meta = file.metadata()?;
     ensure!(
         meta.uid() == crate::linux::user_id() && meta.nlink() == 1 && meta.mode() & 0o077 == 0,
         "Expected a private key owned by this user with no other links"
     );
-    Ok(())
+    Ok(file)
 }
 
 impl Catalog {
@@ -276,10 +275,9 @@ impl Catalog {
                             crypto::aws_lc_rs::default_provider, pki_types::PrivateKeyDer,
                             sign::CertifiedKey,
                         };
-                        private_file(key)?;
                         let signing = CertifiedKey::from_der(
                             vec![entry.der.clone()],
-                            PrivateKeyDer::from_pem_file(key)?,
+                            PrivateKeyDer::from_pem_reader(private_file(key)?)?,
                             &default_provider(),
                         )
                         .with_context(|| format!("Loading identity {}", cert.display()))?;

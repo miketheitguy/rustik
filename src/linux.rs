@@ -83,6 +83,29 @@ pub fn drop_capabilities() -> Result<()> {
     Ok(())
 }
 
+// Resolve distribution symlinks once. Load the resolved name only after
+// checking every directory from the root down, then the library itself.
+pub fn trusted_module(path: &Path) -> Result<std::path::PathBuf> {
+    ensure!(path.is_absolute(), "Expected absolute module path");
+    let resolved = path.canonicalize()?;
+    let mut part = std::path::PathBuf::new();
+    for name in resolved.components() {
+        part.push(name);
+        let meta = part.symlink_metadata()?;
+        ensure!(
+            meta.uid() == 0
+                && meta.mode() & 0o022 == 0
+                && if part == resolved {
+                    meta.is_file()
+                } else {
+                    meta.is_dir()
+                },
+            "Native library and parent directories must be root-owned and protected from group and other writes"
+        );
+    }
+    Ok(resolved)
+}
+
 // Check the same directory descriptor that Landlock receives. A symlink
 // substituted for an application directory must not expand the policy.
 fn directory(path: &Path, private: bool) -> Result<fs::File> {
@@ -158,7 +181,7 @@ fn client_policy(options: &Config, root: &Path, version: i32) -> Result<()> {
     rules = rules.add_rule(PathBeneath::new(PathFd::new("/dev/tty")?, terminal))?;
     let mut files: Vec<_> = options.linux.managed_keys.iter().collect();
     if let Some(ca) = &options.ca_file {
-        files.push(ca);
+        files.push(&ca.path);
     }
     if let Authentication::External {
         identity: Identity::Pem { cert, key },
@@ -168,8 +191,9 @@ fn client_policy(options: &Config, root: &Path, version: i32) -> Result<()> {
         files.extend([cert, key]);
     }
     for file in files {
-        ensure!(file.is_file(), "Expected regular TLS file");
-        rules = rules.add_rule(PathBeneath::new(PathFd::new(file)?, Fs::ReadFile))?;
+        let checked =
+            crate::certificate_file::open(file).context("Checking TLS file for Landlock")?;
+        rules = rules.add_rule(PathBeneath::new(checked, Fs::ReadFile))?;
     }
     if abi >= ABI::V4 {
         for port in options.linux.ports.iter().copied().chain([53]) {
@@ -273,6 +297,10 @@ pub fn prepare(
     if version < 12 {
         notices
             .push("Landlock capability and namespace rules unavailable (requires ABI 12)".into());
+    }
+    #[cfg(test)]
+    if strict {
+        kernel::check_memory_policy();
     }
     filter::install(false, child).context("Installing seccomp filter")?;
     let mode = if strict { "strict" } else { "compatibility" };

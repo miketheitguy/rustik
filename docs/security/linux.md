@@ -12,6 +12,12 @@ On Ubuntu, [check AppArmor separately](#check-enforcement). It can block access 
 
 Even with all three protections, a compromised client can read your chats, change writable settings, and send data over the network.
 
+## Certificate files and native libraries
+
+Use regular files for `CaFile`, PEM client certificates, private keys and token PINs. Rustik rejects `..` and symbolic links anywhere in these paths. If a path used to point through a symbolic link, configure its real path. Relative certificate paths start at the profile directory. Absolute paths are still supported.
+
+Install PKCS#11 modules and libfido2 in system directories. Rustik resolves distribution symlinks and checks that root owns the library and every directory in the resolved path. Group and other users must have no write permission there. A module in a user-writable directory will fail this check.
+
 ## AppArmor on Ubuntu
 
 The Ubuntu package includes two profiles on both amd64 and arm64. When AppArmor enforces them, the restrictions start as soon as Linux runs each program.

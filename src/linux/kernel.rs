@@ -84,6 +84,18 @@ pub fn check_udp_filter() -> io::Result<()> {
 }
 
 #[cfg(test)]
+pub fn check_memory_policy() {
+    let read = |option| {
+        // SAFETY: The three PR_GET operations return a scalar with no pointers.
+        unsafe { libc::prctl(option, 0_usize, 0_usize, 0_usize, 0_usize) }
+    };
+    assert_eq!(read(libc::PR_GET_NO_NEW_PRIVS), 1);
+    assert_eq!(read(libc::PR_GET_DUMPABLE), 0);
+    let mdwe = read(libc::PR_GET_MDWE);
+    assert!(mdwe >= 0 && mdwe & libc::PR_MDWE_REFUSE_EXEC_GAIN as i32 != 0);
+}
+
+#[cfg(test)]
 pub fn check_no_exec_mapping() -> io::Result<()> {
     // SAFETY: Allocate our own private page. Never read or execute its contents.
     let page = unsafe {

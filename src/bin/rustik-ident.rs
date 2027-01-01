@@ -30,9 +30,7 @@ fn main() -> anyhow::Result<()> {
     use anyhow::ensure;
     use protocol::{GatewayPorts, Mode};
     use std::os::{fd::AsFd, unix::net::UnixStream};
-    kernel::set(libc::PR_SET_NO_NEW_PRIVS, 1)?;
-    kernel::set(libc::PR_SET_DUMPABLE, 0)?;
-    kernel::set(libc::PR_SET_MDWE, libc::PR_MDWE_REFUSE_EXEC_GAIN.into())?;
+    memory_policy()?;
     ensure!(std::env::args_os().len() == 1, "No command-line options");
     let port = std::env::var("RUSTIK_IDENT_PORT")?.parse::<u16>()?;
     ensure!(port == 113 || port >= 1024, "Invalid ident port");
@@ -52,6 +50,14 @@ fn main() -> anyhow::Result<()> {
             let stream = tokio::net::UnixStream::from_std(stream)?;
             worker::run(stream, if auto { Mode::Auto } else { Mode::Direct }, port).await
         })
+}
+
+#[cfg(target_os = "linux")]
+fn memory_policy() -> anyhow::Result<()> {
+    kernel::set(libc::PR_SET_NO_NEW_PRIVS, 1)?;
+    kernel::set(libc::PR_SET_DUMPABLE, 0)?;
+    kernel::set(libc::PR_SET_MDWE, libc::PR_MDWE_REFUSE_EXEC_GAIN.into())?;
+    Ok(())
 }
 
 #[cfg(target_os = "linux")]
@@ -144,7 +150,8 @@ fn helper_policy() -> anyhow::Result<()> {
         }
     }
     let port = if auto { 113 } else { 9113 };
-    kernel::set(libc::PR_SET_NO_NEW_PRIVS, 1)?;
+    memory_policy()?;
+    kernel::check_memory_policy();
     let bind = capabilities::restrict(Some(port))?;
     assert!(!bind || auto);
     let ports = protocol::GatewayPorts::try_from(ports).map_err(anyhow::Error::msg)?;

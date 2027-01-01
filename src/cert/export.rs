@@ -139,15 +139,7 @@ impl Export {
                 let mut data = Zeroizing::new(vec![0; 262145]);
                 let count = match source {
                     Source::File(path) => {
-                        private_file(path)?;
-                        let mut opts = fs::OpenOptions::new();
-                        opts.read(true);
-                        {
-                            use std::os::unix::fs::OpenOptionsExt;
-                            opts.custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK);
-                        }
-                        let mut file = opts.open(path)?;
-                        ensure!(file.metadata()?.is_file(), "Expected regular key file");
+                        let mut file = private_file(path)?;
                         let mut n = 0;
                         while n < data.len() {
                             let read = file.read(&mut data[n..])?;

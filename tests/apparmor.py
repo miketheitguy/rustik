@@ -3,11 +3,9 @@ import ctypes
 import json
 import os
 from pathlib import Path
-import pty
 import socket
 import subprocess
 import sys
-import termios
 
 import linux_setup
 from terminal import expect_screen, type_line
@@ -23,39 +21,23 @@ def check_label(pid, name, mode):
 
 def check_pair(home, config, mode, upgrade, password):
     # Observe exec attachment and the real Px transition, not just loaded names.
-    profile = json.loads(config.read_text())
-    profile.update(IdentEnabled=True, IdentUser="fixture", IdentLocalPort=9113)
     env = dict(HOME=str(home), TERM="xterm-256color", LANG="C.UTF-8")
     if password:
+        profile = json.loads(config.read_text())
         profile.update(UseServerPassword=True)
+        config.write_text(json.dumps(profile))
         env["RUSTIK_SERVER_PASSWORD_FILE"] = str(config.with_name("server-password"))
-    config.write_text(json.dumps(profile))
-    master, slave = pty.openpty()
-    try:
-        termios.tcsetwinsize(slave, (24, 100))
-        with subprocess.Popen([CLIENT], stdin=slave, stdout=slave, stderr=slave, env=env) as proc:
-            try:
-                expect_screen(master, b"offline")
-                check_label(proc.pid, "rustik", mode)
-                children = Path(f"/proc/{proc.pid}/task/{proc.pid}/children")
-                worker, = children.read_text().split()
-                check_label(int(worker), "rustik-ident", mode)
-                if upgrade:
-                    subprocess.run(["sudo", "dpkg", "-i", upgrade], check=True)
-                    check_label(proc.pid, "rustik", "enforce")
-                    check_label(int(worker), "rustik-ident", "enforce")
-                    type_line(master, "/set Nick AfterUpgrade")
-                    expect_screen(master, b"restart")
-                    assert json.loads(config.read_text())["Nick"] == "AfterUpgrade"
-                    print("PASS live client and worker switched to enforce on upgrade")
-                type_line(master, "/quit")
-                assert proc.wait(timeout=10) == 0
-            finally:
-                if proc.poll() is None:
-                    proc.kill()
-    finally:
-        os.close(master)
-        os.close(slave)
+    with linux_setup.confined_pair(CLIENT, config, env) as (master, pid, worker):
+        check_label(pid, "rustik", mode)
+        check_label(worker, "rustik-ident", mode)
+        if upgrade:
+            subprocess.run(["sudo", "dpkg", "-i", upgrade], check=True)
+            check_label(pid, "rustik", "enforce")
+            check_label(worker, "rustik-ident", "enforce")
+            type_line(master, "/set Nick AfterUpgrade")
+            expect_screen(master, b"restart")
+            assert json.loads(config.read_text())["Nick"] == "AfterUpgrade"
+            print("PASS live client and worker switched to enforce on upgrade")
     print(f"PASS installed client and ident worker labels ({mode})", flush=True)
 
 

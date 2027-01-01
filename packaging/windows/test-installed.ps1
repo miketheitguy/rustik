@@ -1,11 +1,16 @@
 # Verify the installed alias with redirected input, without creating a profile.
 [CmdletBinding()]
-param()
+param([ValidateRange(1, 2147483647)][int]$RunningProcessId)
 
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 $packages = @(Get-AppxPackage -Name Rustik.Client)
 if ($packages.Count -ne 1) { throw 'Expected one registered Rustik.Client package.' }
+if ($PSBoundParameters.ContainsKey('RunningProcessId')) {
+    & python -B "$PSScriptRoot\..\..\tests\windows_isolation.py" --pid $RunningProcessId --package $packages[0].PackageFullName
+    if ($LASTEXITCODE) { throw 'Installed Rustik isolation check failed.' }
+    return
+}
 $family = $packages[0].PackageFamilyName
 $config = Join-Path $env:LOCALAPPDATA "Packages\$family\LocalState\config.json"
 $hadJson = Test-Path -LiteralPath $config

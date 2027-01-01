@@ -5,6 +5,7 @@ Follow the [repository instructions](../../AGENTS.md). Code paths and commands s
 - Use the release scripts with `nightly-2026-10-01` and `rust-src` for hardened artifacts. They rebuild the standard library with stack protection. Ordinary `cargo build --release` does not provide equivalent coverage. Check `build.rs` and `.cargo/` when changing toolchains or flags.
 
 - Keep release path trimming, Rust UB checks and fatal linker warnings. Inspect the [release binaries](../../docs/security/builds.md) for local source paths and the pinned toolchain's safety diagnostics. Retest native C flags and assembly coverage separately after toolchain updates.
+- Preserve native C speculation barriers with MSVC `/Qspectre` on x64 and clang-cl `-mharden-sls=retbr` on ARM64. Check samples in the final PE files. Use GCC `-fzero-call-used-regs=used-gpr` for Linux native C on both architectures.
 
 ## Windows desktop and MSIX
 

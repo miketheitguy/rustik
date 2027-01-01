@@ -11,7 +11,7 @@ use cryptoki::{
     types::AuthPin,
 };
 use std::{
-    env, fs,
+    env,
     io::Read,
     path::Path,
     sync::{Arc, Mutex},
@@ -170,11 +170,7 @@ pub(super) struct Object {
 }
 
 pub(super) fn discover(path: &Path, entries: &mut Vec<Entry>) -> Result<()> {
-    ensure!(
-        path.is_absolute() && path.is_file(),
-        "Expected absolute PKCS#11 module path"
-    );
-    let module = Pkcs11::new(path)?;
+    let module = Pkcs11::new(crate::linux::trusted_module(path)?)?;
     module.initialize(CInitializeArgs::new(CInitializeFlags::OS_LOCKING_OK))?;
     let slots = module.get_slots_with_token()?;
     ensure!(slots.len() <= 64, "Too many PKCS#11 slots");
@@ -256,23 +252,10 @@ impl Object {
         if guard.is_none() {
             let session = self.module.open_ro_session(self.slot)?;
             if let Some(path) = env::var_os("RUSTIK_PKCS11_PIN_FILE") {
-                use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
                 let path = Path::new(&path);
                 ensure!(path.is_absolute(), "Use an absolute PIN file path");
-                private_file(path)?;
                 let mut pin = Zeroizing::new(String::new());
-                let file = fs::OpenOptions::new()
-                    .read(true)
-                    .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
-                    .open(path)?;
-                let meta = file.metadata()?;
-                ensure!(
-                    meta.is_file()
-                        && meta.nlink() == 1
-                        && meta.uid() == crate::linux::user_id()
-                        && meta.mode() & 0o077 == 0,
-                    "Expected private PIN file"
-                );
+                let file = private_file(path).context("Expected private PIN file")?;
                 file.take(1025).read_to_string(&mut pin)?;
                 ensure!(pin.len() <= 1024, "PIN file too long");
                 let value = pin.trim_end_matches(['\n', '\r']);

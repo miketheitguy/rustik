@@ -1,8 +1,9 @@
 //! Server-authenticated TLS with mandatory client support for hybrid key exchange.
 mod deferred;
+use crate::certificate_file::CaFile;
 use crate::config::{Authentication, Config, Identity};
 use anyhow::{Context, Result, ensure};
-use std::{path::Path, sync::Arc, time::Duration};
+use std::{sync::Arc, time::Duration};
 use tokio::{net::TcpStream, time::timeout};
 use tokio_rustls::{
     TlsConnector,
@@ -71,12 +72,12 @@ fn windows_identity(hash: &[u8]) -> Result<rustls_cng::config::CngCredentials> {
 }
 
 #[cfg(test)]
-fn config(ca_file: Option<&Path>, identity: Option<&Identity>) -> Result<ClientConfig> {
+fn config(ca_file: Option<&CaFile>, identity: Option<&Identity>) -> Result<ClientConfig> {
     configured(ca_file, identity, None)
 }
 
 fn configured(
-    ca_file: Option<&Path>,
+    ca_file: Option<&CaFile>,
     identity: Option<&Identity>,
     deferred: Option<&deferred::Identity>,
 ) -> Result<ClientConfig> {
@@ -92,7 +93,8 @@ fn configured(
     }
     let roots = if let Some(path) = ca_file {
         let mut store = RootCertStore::empty();
-        for cert in CertificateDer::pem_file_iter(path).context("Opening CA certificate bundle")? {
+        let file = path.open().context("Opening CA certificate bundle")?;
+        for cert in CertificateDer::pem_reader_iter(file) {
             store
                 .add(cert.context("Reading CA certificate")?)
                 .context("Invalid CA certificate")?;
@@ -162,13 +164,14 @@ fn configured(
         Some(Identity::Managed(_)) => anyhow::bail!("Unresolved client certificate"),
         Some(Identity::Pem { cert, key }) => {
             use tokio_rustls::rustls::pki_types::PrivateKeyDer;
-            let chain = CertificateDer::pem_file_iter(cert)
-                .context("Opening client certificate chain")?
-                .collect::<Result<Vec<_>, _>>()
-                .context("Reading client certificate chain")?;
+            let chain = CertificateDer::pem_reader_iter(
+                crate::certificate_file::open(cert).context("Opening client certificate chain")?,
+            )
+            .collect::<Result<Vec<_>, _>>()
+            .context("Reading client certificate chain")?;
             ensure!(!chain.is_empty(), "Missing client certificate");
-            let key =
-                PrivateKeyDer::from_pem_file(key).context("Reading PEM client private key")?;
+            let key = PrivateKeyDer::from_pem_reader(crate::certificate_file::open(key)?)
+                .context("Reading PEM client private key")?;
             builder
                 .with_client_auth_cert(chain, key)
                 .context("Invalid client certificate or mismatched key")
@@ -190,7 +193,7 @@ pub async fn connect(
     let name = ServerName::try_from(host.to_owned())?;
     let deferred = locked.map(deferred::Identity::new);
     let connector = TlsConnector::from(Arc::new(configured(
-        options.ca_file.as_deref(),
+        options.ca_file.as_ref(),
         identity,
         deferred.as_ref(),
     )?));

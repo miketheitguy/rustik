@@ -45,6 +45,7 @@ macro_rules! api {
         impl Api{
             fn load()->Result<Self>{
                 let path=[LIB,"/usr/lib64/libfido2.so.1","/usr/lib/libfido2.so.1"].into_iter().find(|p|Path::new(p).is_file()).context("Install libfido2.so.1")?;
+                let path = crate::linux::trusted_module(Path::new(path))?;
                 // SAFETY: Only system library paths. These signatures follow Yubico fido.h,
                 // all symbols are resolved before use, and the library outlives every handle.
                 unsafe {

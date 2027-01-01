@@ -67,7 +67,7 @@ else
         echo "ld.bfd lacks -z memory-seal. ELF mapping sealing unavailable." >&2
     fi
 fi
-native="-O2 -fPIC -U_FORTIFY_SOURCE -D_FORTIFY_SOURCE=3 -fstack-protector-all -fstack-clash-protection -ftrivial-auto-var-init=zero $native_flags"
+native="-O2 -fPIC -U_FORTIFY_SOURCE -D_FORTIFY_SOURCE=3 -fstack-protector-all -fstack-clash-protection -ftrivial-auto-var-init=zero -fzero-call-used-regs=used-gpr $native_flags"
 export "CFLAGS_$target_key=$native"
 cargo +"$toolchain" --config .cargo/linux-nightly.toml build --locked --release --bin rustik --bin rustik-ident --example cfi_probe --target "$target" \
     --features hardened -Zbuild-std=std,panic_abort

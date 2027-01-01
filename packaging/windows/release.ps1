@@ -34,9 +34,9 @@ try {
     if ($Architecture -eq 'arm64') {
         $output = 'target/release/arm64'
         # AWS-LC's Windows ARM64 assembly requires clang-cl.
-        $env:CFLAGS_aarch64_pc_windows_msvc = "$previousFlags /guard:cf /clang:-fstack-protector-all /clang:-mbranch-protection=bti+pac-ret+leaf+b-key /clang:-ftrivial-auto-var-init=zero $maps".Trim()
+        $env:CFLAGS_aarch64_pc_windows_msvc = "$previousFlags /guard:cf /clang:-fstack-protector-all /clang:-mbranch-protection=bti+pac-ret+leaf+b-key /clang:-mharden-sls=retbr /clang:-ftrivial-auto-var-init=zero $maps".Trim()
     } else {
-        $env:CFLAGS_x86_64_pc_windows_msvc = "$previousX64 /guard:cf /GS /sdl /experimental:deterministic $maps".Trim()
+        $env:CFLAGS_x86_64_pc_windows_msvc = "$previousX64 /guard:cf /GS /sdl /Qspectre /experimental:deterministic $maps".Trim()
     }
     $options = @('--bin', 'rustik', '--target-dir', 'target', '-Z', 'unstable-options', '--artifact-dir', $output)
     if ($Msix) {

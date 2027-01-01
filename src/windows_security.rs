@@ -4,8 +4,8 @@ use windows::Win32::System::{
     LibraryLoader::{LOAD_LIBRARY_SEARCH_DEFAULT_DIRS, SetDefaultDllDirectories},
     Threading::{
         GetCurrentProcess, GetProcessMitigationPolicy, PROCESS_MITIGATION_POLICY,
-        ProcessDynamicCodePolicy, ProcessImageLoadPolicy, ProcessStrictHandleCheckPolicy,
-        SetProcessMitigationPolicy,
+        ProcessDynamicCodePolicy, ProcessExtensionPointDisablePolicy, ProcessImageLoadPolicy,
+        ProcessStrictHandleCheckPolicy, SetProcessMitigationPolicy,
     },
 };
 use windows::core::Result;
@@ -18,6 +18,8 @@ struct Policy(PROCESS_MITIGATION_POLICY);
 
 const DYNAMIC: Policy = Policy(ProcessDynamicCodePolicy);
 const IMAGE: Policy = Policy(ProcessImageLoadPolicy);
+const EXTENSIONS: Policy = Policy(ProcessExtensionPointDisablePolicy);
+const DISABLE_EXTENSION_POINTS: u32 = 1;
 const HANDLE: Policy = Policy(ProcessStrictHandleCheckPolicy);
 const PROHIBIT_DYNAMIC: u32 = 1;
 const THREAD_OPT_OUT: u32 = 2;
@@ -59,6 +61,7 @@ fn apply_policies(
 ) {
     for (policy, required, forbidden) in [
         (IMAGE, NO_REMOTE | NO_LOW_LABEL | SYSTEM_FIRST, 0),
+        (EXTENSIONS, DISABLE_EXTENSION_POINTS, 0),
         (HANDLE, RAISE_INVALID | PERMANENT, 0),
         (DYNAMIC, PROHIBIT_DYNAMIC, THREAD_OPT_OUT | REMOTE_DOWNGRADE),
     ] {
@@ -103,8 +106,71 @@ mod tests {
                 Err(windows::core::Error::empty())
             },
         );
-        assert_eq!(reads, [IMAGE.0, HANDLE.0, DYNAMIC.0]);
-        assert_eq!(writes, [(HANDLE.0, 3), (DYNAMIC.0, 0b1001)]);
+        assert_eq!(reads, [IMAGE.0, EXTENSIONS.0, HANDLE.0, DYNAMIC.0]);
+        assert_eq!(
+            writes,
+            [(EXTENSIONS.0, 1), (HANDLE.0, 3), (DYNAMIC.0, 0b1001)]
+        );
+    }
+
+    #[cfg(feature = "msix")]
+    #[test]
+    #[ignore = "requires the disposable fixtures in tests/windows_isolation.py"]
+    fn resource_boundaries() -> anyhow::Result<()> {
+        use std::{fs, io::ErrorKind};
+        use windows::Win32::System::Threading::{
+            OpenProcess, PROCESS_VM_OPERATION, PROCESS_VM_READ, PROCESS_VM_WRITE,
+        };
+        initialize();
+        let exe = std::env::current_exe()?;
+        let root = exe.parent().unwrap();
+        let private = fs::read_to_string(root.join("private-path"))?;
+        let peer = fs::read_to_string(root.join("peer"))?.parse::<u32>()?;
+        use crate::certificate_file::CaFile;
+        CaFile::new(root, root.join("certificates/ca.pem")).open()?;
+        assert!(
+            CaFile::new(root, root.join("junction/ca.pem"))
+                .open()
+                .is_err()
+        );
+        assert_eq!(fs::read(root.join("public"))?, b"fixture");
+        assert_eq!(
+            fs::File::open(&private).unwrap_err().kind(),
+            ErrorKind::PermissionDenied
+        );
+        for path in [std::path::Path::new(&private), &root.join("public")] {
+            assert_eq!(
+                fs::OpenOptions::new()
+                    .write(true)
+                    .open(path)
+                    .unwrap_err()
+                    .kind(),
+                ErrorKind::PermissionDenied
+            );
+        }
+        // Request access only. Never read or modify another process's memory.
+        for rights in [PROCESS_VM_READ, PROCESS_VM_WRITE | PROCESS_VM_OPERATION] {
+            #[allow(unsafe_code)]
+            // SAFETY: The test requests a handle to the fixture owner by ID. No pointers are passed.
+            let result = unsafe { OpenProcess(rights, false, peer) };
+            match result {
+                Err(e) => assert_eq!(e.code(), windows::Win32::Foundation::E_ACCESSDENIED),
+                Ok(handle) => {
+                    #[allow(unsafe_code)]
+                    // SAFETY: Release the owned handle even if the expected denial regresses.
+                    unsafe { windows::Win32::Foundation::CloseHandle(handle) }?;
+                    anyhow::bail!("Unexpected process access grant");
+                }
+            }
+        }
+        fs::write(root.join("scratch/ready"), b"fixture")?;
+        for _ in 0..200 {
+            if root.join("scratch/checked").try_exists()? {
+                return Ok(());
+            }
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
+        anyhow::bail!("External policy check timed out")
     }
 
     #[test]
@@ -115,6 +181,7 @@ mod tests {
             initialize();
             assert_eq!(DYNAMIC.read().unwrap() & 7, 1);
             assert_eq!(IMAGE.read().unwrap() & 7, 7);
+            assert_eq!(EXTENSIONS.read().unwrap() & DISABLE_EXTENSION_POINTS, 1);
             assert_eq!(HANDLE.read().unwrap() & 3, 3);
             return;
         }

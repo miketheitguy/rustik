@@ -35,6 +35,8 @@ The release profiles use Cargo's `trim-paths = "object"` and `-Z ub-checks=yes`.
 | ARM64 BTI and PAC-RET | Restrict branch landing sites and sign return addresses using the B key | Inspect emitted landing pads and signed returns. Assembly needs independent review. |
 | Native x64 [`/sdl`](https://learn.microsoft.com/en-us/cpp/build/reference/sdl-enable-additional-security-checks?view=msvc-170) | Catch additional C mistakes and apply stricter stack checks | Inspect the MSVC compilation of AWS-LC |
 | Native ARM64 [automatic initialization](https://clang.llvm.org/docs/UsersManual.html) | Reduce accidental disclosure of old stack contents | Check Clang's `-ftrivial-auto-var-init=zero` option |
+| Native x64 [`/Qspectre`](https://learn.microsoft.com/en-us/cpp/build/reference/qspectre) | Add barriers at selected speculative bounds checks in AWS-LC C code | Check the compiler flags and look for an LFENCE sample in the executable |
+| Native ARM64 `-mharden-sls=retbr` | Limit straight-line speculation after returns and indirect branches in AWS-LC C code | Look for a return followed by DSB SY and ISB in the executable |
 | Desktop [startup DLL search](https://learn.microsoft.com/en-us/cpp/build/reference/dependentloadflag?view=msvc-170) | Loading an unexpected library from the working directory or `PATH` before Rustik starts | Check `DependentLoadFlags` for `0x1000` on desktop and the default value on MSIX |
 
 The desktop search includes the application folder, Windows system directory and explicitly registered directories. A System32-only search would also remove the application folder from that list. MSIX keeps the [packaged search order](https://learn.microsoft.com/en-us/windows/win32/dlls/dynamic-link-library-search-order#search-order-for-packaged-apps) so Windows can resolve the VCLibs dependency. Both builds use `/WX` at link time.
@@ -49,6 +51,8 @@ The release script checks position-independent executables, full RELRO, a non-ex
 
 GCC [initializes eligible C variables to zero](https://gcc.gnu.org/onlinedocs/gcc/Optimize-Options.html#index-ftrivial-auto-var-init). This reduces the chance of sending old stack contents when native code forgets to fill in a field. It doesn't wipe a password after use or cover handwritten assembly.
 
+For native C code, [`-fzero-call-used-regs=used-gpr`](https://gcc.gnu.org/onlinedocs/gcc/Optimize-Options.html#index-fzero-call-used-regs) clears eligible caller-saved general-purpose registers used by the function on return. Inspect GCC output separately for x86-64 and ARM64. These flags apply to compiled C functions only.
+
 LLVM control-flow integrity (CFI) checks types at indirect calls. Rustik enables it by default on both architectures with linker-plugin LTO and LLD. A runtime probe exercises a valid call and a deliberately mismatched one. A successful negative test traps the latter.
 
 **Coverage limits.** The Rust instrumentation excludes native AWS-LC code. [The exception list](../../packaging/linux/cfi.ignore) covers specific dynamically resolved functions and provider boundaries where matching LLVM type metadata is unavailable. Review it whenever the toolchain or native dependencies change. The pinned LLD lacks the GNU memory-seal ELF property. Runtime MDWE and `mseal` remain separate controls.
@@ -62,8 +66,6 @@ Keep each experiment separate from production until it passes the release checks
 | Option | What still needs verification |
 | --- | --- |
 | Windows [exception continuation protection](https://learn.microsoft.com/en-us/cpp/build/reference/guard-enable-eh-continuation-metadata?view=msvc-170) | Even with the C compiler option, x64 AWS-LC assembly triggers `LNK2047`. Retry after the dependency supplies compatible metadata. Never force the link. |
-| Windows [Spectre mitigation](https://learn.microsoft.com/en-us/cpp/build/reference/qspectre?view=msvc-170) | The compiler accepts the option. Check runtime library availability and measure coverage and cost across Rust, C and assembly before adopting it. |
-| Linux register clearing | GCC can clear selected registers on return. Measure signing and connection costs and check the remaining assembly coverage. |
 | Linux native CFI and ELF sealing | Extending CFI to AWS-LC needs compatible native LLVM objects and provider tests. The bundled LLD rejects `-z memory-seal`. The GNU ld comparison build can emit it but lacks Rust CFI. |
 
 ## Release checks

@@ -714,7 +714,10 @@ mod tests {
             Some("alias")
         );
         assert!(matches!(saved.auth, Authentication::Plain(account) if account == "test"));
-        assert_eq!(saved.ca_file, path.parent().map(|p| p.join("ca.pem")));
+        assert_eq!(
+            saved.ca_file.map(|ca| ca.path),
+            path.parent().map(|p| p.join("ca.pem"))
+        );
         let bytes = fs::read(path)?;
         for (op, cmd) in [
             ("SET", "Nick #bad"),

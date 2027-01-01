@@ -187,7 +187,10 @@ async fn connect(
     };
     let path = std::env::temp_dir().join(format!("rustik-{}.pem", digest(&random::<32>()?)));
     fs::File::create_new(&path)?.write_all(server.cert.pem().as_bytes())?;
-    profile.ca_file = Some(path.clone());
+    profile.ca_file = Some(crate::certificate_file::CaFile::new(
+        &std::env::temp_dir(),
+        path.clone(),
+    ));
 
     let version = if tls12 {
         &rustls::version::TLS12

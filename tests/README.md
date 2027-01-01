@@ -69,6 +69,8 @@ export RUSTFLAGS="-Cpanic=abort -Zpanic-abort-tests"
 cargo +nightly-2026-10-01 test --locked -Zpanic-abort-tests --bin rustik -- --ignored --exact linux::tests::strict_policy --nocapture
 cargo +nightly-2026-10-01 test --locked -Zpanic-abort-tests --bin rustik-ident -- --ignored --exact helper_policy --nocapture
 )
+# This also starts the adjacent ident worker on an unprivileged port
+# and checks the capabilities, no_new_privs and seccomp state of each thread.
 python3 tests/linux_setup.py "$binary"
 python3 tests/terminal.py "$binary"
 python3 tests/certificates.py "$binary"
@@ -123,7 +125,17 @@ Hardware qualification requires disposable real keys, a test account and a contr
 
 ## Windows native checks
 
-Run `python tests/msix.py` after building the bundle. It inspects the x64 and ARM64 binaries and checks each manifest for AppContainer trust, the app silo runtime, the alias and the required capabilities without launching either binary. After installation, run [test-installed.ps1](../packaging/windows/test-installed.ps1) on each native architecture to check alias activation and profile loading or first-run setup. Neither test verifies the isolation flags on a running process.
+Run `python tests/msix.py` after building the bundle. It inspects the x64 and ARM64 binaries and checks each manifest for AppContainer trust, the app silo runtime, the alias and the required capabilities without launching either binary.
+
+Run `python tests/windows_isolation.py` as an ordinary user. A disposable AppContainer reads a shared fixture, writes in a scratch directory and rejects a certificate junction. Windows must deny reads and writes to a separate private file, edits to the shared fixture and requests for memory access to the test parent. The test never reads or writes process memory.
+
+After installation, run [test-installed.ps1](../packaging/windows/test-installed.ps1) on each native architecture for alias activation. To check actual confinement, start one installed Rustik client normally. After the interface appears, run the following in another PowerShell window from the repository.
+
+```powershell
+./packaging/windows/test-installed.ps1 -RunningProcessId (Get-Process -Name rustik).Id
+```
+
+The live check matches the package full name against registration and queries the process token for Low integrity, AppContainer and app silo. It verifies dynamic code, image load, extension point, strict handle and CFG policies. This mode leaves the client running. The temporary test covers file and process denials separately and does not establish installed app silo activation.
 
 The regular unit suite covers unsafe attachment names, cancellation, rejection, scanner removal and destination collisions. On Windows with NTFS zone marking enabled, these optional checks submit disposable text files to Attachment Manager. Zone checks are test-only.
 
@@ -133,7 +145,7 @@ The regular unit suite covers unsafe attachment names, cancellation, rejection, 
 
 The [Windows MSIX build](../packaging/windows/README.md#build) runs `tests/msix.py --bundle <candidate> --publisher <publisher>` before publishing the unsigned bundle. Use `python tests/msix.py` to repeat inspection of the default output. The test checks that the bundle contains exactly the x64 and ARM64 packages, with matching identities, the full capability set, isolated app declarations and the console alias. It compares both executables to the hardened builds, checks the Windows minimum version, PE security flags and x64 CET compatibility, and inspects ARM64 instructions for signed returns and branch landing pads. To include the desktop tools, build them with `./packaging/windows/release.ps1` and `./packaging/windows/release.ps1 -Architecture arm64`, then run `python tests/msix.py --desktop`. Native ARM64 runtime tests require an ARM64 machine.
 
-Run these optional checks in PowerShell after building the release binaries and installing pywinpty. The registry test creates a unique volatile test key under HKCU\Software and removes it afterward. Run it with both feature sets to check registry reads, writes, resets, SASL transitions, JSON fallback and certificate path rules. These tests run outside AppContainer. The [installed alias test](../packaging/windows/README.md#sign-and-verify-on-a-test-system) checks alias activation and profile selection after signing and installation. Verifying the isolation flags of an installed process requires a separate runtime check. The store test runs `/cert setup` and creates a disposable Software KSP certificate. It verifies that the profile stays unchanged until `/cert use`, compares the displayed SHA-512 fingerprint with the saved value, clears the selection, then tests SASL EXTERNAL by Windows thumbprint, SHA-256 fingerprint and SHA-512 fingerprint. It deletes the newly generated client certificate and private key in a cleanup block. It never enrolls Windows Hello or provisions TPM keys.
+Run these optional checks in PowerShell after building the release binaries and installing pywinpty. The registry test creates a unique volatile test key under HKCU\Software and removes it afterward. Run it with both feature sets to check registry reads, writes, resets, SASL transitions, JSON fallback and certificate path rules. These tests run outside AppContainer. The [installed alias test](../packaging/windows/README.md#sign-and-verify-on-a-test-system) checks alias activation and profile selection after signing and installation. Use the live PID check above to verify the installed token. The store test runs `/cert setup` and creates a disposable Software KSP certificate. It verifies that the profile stays unchanged until `/cert use`, compares the displayed SHA-512 fingerprint with the saved value, clears the selection, then tests SASL EXTERNAL by Windows thumbprint, SHA-256 fingerprint and SHA-512 fingerprint. It deletes the newly generated client certificate and private key in a cleanup block. It never enrolls Windows Hello or provisions TPM keys.
 
 ```powershell
 cargo test --locked --bin rustik config::registry::native_ -- --ignored

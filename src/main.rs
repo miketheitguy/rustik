@@ -1,6 +1,7 @@
 #[cfg(windows)]
 pub mod attachment;
 mod cert;
+mod certificate_file;
 mod chat;
 mod commands;
 mod config;

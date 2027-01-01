@@ -123,7 +123,7 @@ pub struct Config {
     pub user: String,
     pub real_name: String,
     pub join: Vec<String>,
-    pub ca_file: Option<PathBuf>,
+    pub ca_file: Option<crate::certificate_file::CaFile>,
     pub use_server_password: bool,
     pub auth: Authentication,
 }
@@ -299,7 +299,11 @@ impl Profile {
             user: self.user,
             real_name: self.real_name,
             join: self.join,
-            ca_file: self.ca_file.map(path).transpose()?,
+            ca_file: self
+                .ca_file
+                .map(path)
+                .transpose()?
+                .map(|file| crate::certificate_file::CaFile::new(base, file)),
             use_server_password: self.use_server_password,
             auth,
         })
@@ -963,7 +967,7 @@ mod registry {
             key.set_value("CaFile", &r"tls\root.pem")?;
             if cfg!(feature = "msix") {
                 ensure!(
-                    read()?.ca_file == Some(base.join(r"tls\root.pem")),
+                    read()?.ca_file.map(|ca| ca.path) == Some(base.join(r"tls\root.pem")),
                     "Wrong LocalState path"
                 );
                 key.set_value("CaFile", &r"..\root.pem")?;

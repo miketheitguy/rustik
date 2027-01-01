@@ -7,6 +7,19 @@ use std::{
 };
 
 #[test]
+fn native_modules_require_protected_paths() -> Result<()> {
+    assert!(trusted_module(Path::new("module.so")).is_err());
+    assert!(trusted_module(Path::new("/usr/lib")).is_err());
+    let tmp = env::temp_dir().join(format!("rustik-module-{}", std::process::id()));
+    fs::File::create_new(&tmp)?;
+    let rejected = trusted_module(&tmp).is_err();
+    fs::remove_file(tmp)?;
+    assert!(rejected);
+    assert!(trusted_module(Path::new("/bin/sh"))?.is_file());
+    Ok(())
+}
+
+#[test]
 fn validate_policy() {
     assert!(Policy::default().mode == Mode::Strict);
     assert!(serde_json::from_str::<Policy>(r#"{"Mode":"Off"}"#).is_err());
@@ -115,6 +128,11 @@ fn strict_policy() -> Result<()> {
         fs::write(&other, "unrelated")?;
         profile.linux.cert_dir = Some(certs.clone());
         profile.linux.managed_keys.push(allowed.clone());
+        let redirected = certs.join("redirected.pem");
+        std::os::unix::fs::symlink(&other, &redirected)?;
+        profile.ca_file = Some(crate::certificate_file::CaFile::new(&certs, redirected));
+        assert!(client_policy(&profile, &root, abi).is_err());
+        profile.ca_file = None;
         profile.linux.ports.insert(7001);
         let listener = TcpListener::bind("127.0.0.1:0")?;
         profile.linux.ports.insert(listener.local_addr()?.port());
@@ -123,10 +141,10 @@ fn strict_policy() -> Result<()> {
         assert_eq!(fs::read_dir(&root).unwrap_err().kind(), denied);
         fs::read_dir(root.join("themes")).context("Enumerating themes")?;
         assert_eq!(fs::read_dir(&certs).unwrap_err().kind(), denied);
-        assert_eq!(
-            fs::read(&allowed).context("Reading a catalogued key")?,
-            b"fixture"
-        );
+        let mut data = Vec::new();
+        use std::io::Read;
+        crate::certificate_file::open(&allowed)?.read_to_end(&mut data)?;
+        assert_eq!(data, b"fixture");
         assert_eq!(fs::read(&other).unwrap_err().kind(), denied);
         assert_eq!(fs::remove_file(&other).unwrap_err().kind(), denied);
         let new = certs.join("new");

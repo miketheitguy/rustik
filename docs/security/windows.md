@@ -61,6 +61,8 @@ The package requires Windows 11 24H2, build 26100.2161 or later. If you've also 
 
 The path should end in `\Microsoft\WindowsApps\rustik.exe` under your local app data folder. A path to a build or download folder means the desktop copy takes precedence. The [alias test](../../packaging/windows/test-installed.ps1) checks package registration and startup without connecting to IRC or creating a profile.
 
+To inspect a running client, use the [live package check](../../tests/README.md#windows-native-checks). It checks the package identity, Low integrity, AppContainer, app silo and effective process mitigations from outside Rustik.
+
 ## What Windows keeps separate
 
 The MSIX package runs in an [AppContainer](https://learn.microsoft.com/en-us/windows/win32/secauthz/implementing-an-appcontainer). Windows checks permissions for both your account and the app. That's why you can open a spreadsheet in Documents while Windows denies Rustik access to the same file.
@@ -95,6 +97,8 @@ A Low integrity AppContainer can write to a Medium integrity resource when the a
 ### Files and folders
 
 The package keeps the server list and themes in `LocalState`. Run `/theme path` to find the folder. **Keep unrelated files out of it.** If you copy a private key there, Rustik may be able to read the copy.
+
+For a custom `CaFile`, put a regular PEM file under `LocalState` and specify a relative path. Rustik rejects junctions, symbolic links and multiply linked files. It checks the resolved location and reads the bundle through the same file handle.
 
 Windows can also give a [console app access to its launch folder](https://learn.microsoft.com/en-us/windows/uwp/launch-resume/console-uwp#uwp-console-app-behavior). Start Rustik in a folder that doesn't contain secrets.
 
@@ -230,6 +234,8 @@ Opening a terminal in Downloads doesn't put that folder on Rustik's [library sea
 Windows loads some libraries before Rustik starts. The desktop release embeds [search flags](https://learn.microsoft.com/en-us/cpp/build/reference/dependentloadflag?view=msvc-170) that exclude folders found only through the working directory or `PATH`. MSIX uses the [package dependency list](https://learn.microsoft.com/en-us/windows/win32/dlls/dynamic-link-library-search-order#search-order-for-packaged-apps) to find the Visual C++ runtime.
 
 Once Rustik starts, it asks Windows to prefer `System32`, allow explicitly registered folders, and block libraries from remote shares or files marked Low integrity.
+
+Rustik also asks Windows to [disable legacy DLL extension points](https://learn.microsoft.com/en-us/windows/win32/api/winnt/ns-winnt-process_mitigation_extension_point_disable_policy). This reduces opportunities for unrelated programs to inject DLLs through legacy hooks.
 
 ### Executable memory
 

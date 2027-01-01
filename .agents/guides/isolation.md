@@ -8,7 +8,8 @@ Follow the [repository instructions](../../AGENTS.md). Code paths and commands s
 - Windows applies AppContainer trust and the app silo runtime through the MSIX manifest. Keep these declarations in package tests. Rustik does not query either token flag at startup. `src/config.rs` requires an absolute package-local folder before profile access. Never add a full-trust fallback.
 - Preserve `internetClientServer` for IRC and inbound ident, `privateNetworkClientServer` for local network and router access, and `sharedUserCertificates` for user certificates. Keep profile-relative files inside LocalState. Use the Downloads broker for files the user agrees to receive. Avoid broad filesystem grants.
 - An isolated certificate can appear in Rustik but be absent from the desktop certificate manager. Preserve the existing store behavior. A Windows Hello prompt depends on OS and provider policy. Reproduce package-specific issues under the installed alias and distinguish them from ordinary desktop or temporary AppContainer results.
-- Before configuration or worker startup, both Windows builds request ACG without opt-outs, strict handles, image load restrictions and restricted DLL search. Treat each request independently. Continue startup on failure and preserve unrelated policy bits. Test irreversible settings in a fresh process. ARM64 PAC-RET includes leaf functions.
+- Before configuration or worker startup, both Windows builds request ACG without opt-outs, strict handles, image load restrictions, restricted DLL search and disabled legacy extension points. Treat each request independently. Continue startup on failure and preserve unrelated policy bits. Test irreversible settings in a fresh process. ARM64 PAC-RET includes leaf functions.
+- Keep the MSIX profile base with its CA file. Reject reparse points, multiple links and resolved paths outside LocalState on the opened handle. Run `python tests/windows_isolation.py` with disposable fixtures. Use `test-installed.ps1 -RunningProcessId` for live token and policy checks separately.
 
 ## Windows file handling for future DCC transfers
 
@@ -16,6 +17,8 @@ Follow the [repository instructions](../../AGENTS.md). Code paths and commands s
 - Use `IAttachmentExecute::Save` with the real local path and stable client GUID. Leave source and referrer unset because DCC supplies no verifiable URL. With Win32 access review the destination. For broker-only access review the staged file first and copy it over only the empty reservation. Never retry a rejected review or execute a download. Check Mark of the Web in tests. Windows policy controls marking and scanning, so do not promise SmartScreen enforcement.
 
 ## GNU/Linux client and ident worker
+
+- Open each certificate and PIN path component relative to a pinned parent without following links. Grant Landlock access to the checked file descriptor. Resolve PKCS#11 and libfido2 to a root-owned file under root-owned directories with no group or other writes. Check the client and ident worker threads in the release and installed tests.
 
 - Ship the AppArmor source profiles in `packaging/linux/apparmor` by default. Keep the client and worker in separate profiles from exec. Use a mandatory `Px` transition and preserve administrator overrides. AppArmor adds to the controls below. Never derive privileged policy from a user profile or grant the client low-port capabilities. Exercise the installed package in complain and enforce modes on both native Ubuntu architectures.
 

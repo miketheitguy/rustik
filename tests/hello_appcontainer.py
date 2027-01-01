@@ -63,7 +63,7 @@ def test_binary(test=TEST):
     return binary
 
 
-def run(binary, test=TEST, prepare=None):
+def run(binary, test=TEST, prepare=None, observe=None):
     name = "Rustik.IsolationTest." + uuid.uuid4().hex
     sid = HANDLE()
     with ExitStack() as cleanup:
@@ -108,6 +108,14 @@ def run(binary, test=TEST, prepare=None):
         handle = HANDLE(proc.process)
         cleanup.callback(kernel.CloseHandle, handle)
         cleanup.callback(kernel.CloseHandle, HANDLE(proc.thread))
+        if observe is not None:
+            try:
+                observe(handle, Path(folder))
+            except BaseException:
+                if kernel.WaitForSingleObject(handle, 0) == 258:
+                    check(kernel.TerminateProcess(handle, 1))
+                    kernel.WaitForSingleObject(handle, 5000)
+                raise
         if kernel.WaitForSingleObject(handle, 15000) != 0:
             check(kernel.TerminateProcess(handle, 1))
             kernel.WaitForSingleObject(handle, 5000)

@@ -115,24 +115,27 @@ def check_image(path, arch, *, packaged):
                 b"CertSetCertificateContextProperty", b"CryptAcquireCertificatePrivateKey"):
         assert api + b"\0" in image, f"Missing {api!r} in {path}"
     assert b"CertCreateSelfSignCertificate\0" not in image, "Unexpected implicit certificate signing"
-    if arch == "arm64":
-        # Smoke check for B-key signed returns and BTI landing pads in executable code.
-        for i in range(sections):
-            header = opt + size + 40*i
-            if image[header:header+8].rstrip(b"\0") == b".text":
-                length, start = struct.unpack_from("<II", image, header+16)
-                # ARM64 instructions occupy aligned little-endian 32-bit words.
-                instructions = struct.iter_unpack("<I", image[start:start+length])
-                signing, auth = 0xD503237F, 0xD50323FF
-                bti = {0xD503245F, 0xD503249F, 0xD50324DF}
-                expected = bti | {signing, auth}
-                found = {word for word, in instructions if word in expected}
-                assert signing in found, "Missing PACIBSP"
-                assert auth in found, "Missing AUTIBSP"
-                assert found & bti, "Missing BTI"
-                break
-        else:
-            raise AssertionError("Missing code section")
+    # Smoke checks for the pinned toolchain. Samples do not prove coverage.
+    for i in range(sections):
+        header = opt + size + 40*i
+        if image[header:header+8].rstrip(b"\0") == b".text":
+            length, start = struct.unpack_from("<II", image, header+16)
+            code = image[start:start+length]
+            break
+    else:
+        raise AssertionError("Missing code section")
+    if arch == "x64":
+        assert b"\x0f\xae\xe8" in code, "Missing LFENCE sample"
+    else:
+        signing, auth = 0xD503237F, 0xD50323FF
+        bti = {0xD503245F, 0xD503249F, 0xD50324DF}
+        expected = bti | {signing, auth}
+        found = {word for word, in struct.iter_unpack("<I", code) if word in expected}
+        assert signing in found, "Missing PACIBSP"
+        assert auth in found, "Missing AUTIBSP"
+        assert found & bti, "Missing BTI"
+        barrier = struct.pack("<III", 0xD65F03C0, 0xD5033F9F, 0xD5033FDF)
+        assert code.find(barrier) % 4 == 0, "Missing RET / DSB SY / ISB sample"
     print("PASS", arch, path)
 
 

@@ -100,6 +100,8 @@ Run the [installed package tests](../../tests/README.md#installed-apparmor-profi
 
 ### Certificate access
 
+Use real file paths for CA bundles, PEM files and PIN files. Rustik rejects symbolic links and parent traversal in those paths. For libfido2 and PKCS#11, the resolved library file and all its parent directories must be owned by root and must not permit group or other writes. See [Linux file and library checks](../../docs/security/linux.md#certificate-files-and-native-libraries).
+
 The [certificate manager](../../docs/certificates.md#linux-pem-files) runs in the client. Only load PKCS#11 libraries you trust with the full application and its secrets. The module initializes and opens the selected key before Landlock and seccomp take effect. Rustls signs using the retained session under the sandbox and verifies each returned signature against the selected public certificate. Device prompts can block the client. A provider that needs to reopen a device, load plugins or start threads later can fail under isolation.
 
 For [YubiKey identities](../../docs/yubikey.md), connect the original and any backup USB keys before launch. Rustik filters sysfs for the USB Yubico vendor ID and FIDO HID report descriptor. It opens up to four matching devices with the system libfido2 runtime before confinement. Existing handles remain available to the process. No new raw device, sysfs or ioctl permissions are added. A device change requires restarting Rustik. The terminal PIN buffer uses locked, dump-excluded pages. Enrollment and unlocking run in a blocking worker. PIN cancellation during a device call discards its result when the call returns. The encrypted files use exclusive creation with mode 0600 under `~/.rustik`.
