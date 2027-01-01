@@ -4,26 +4,30 @@ If you want Windows to keep Rustik out of your personal files, install the [MSIX
 
 Even inside the MSIX sandbox, someone who takes control of the client can read your chats, change your Rustik settings, and send data over the network.
 
-[Watch how Windows limits a compromised Rustik client](windows-protections.gif) (2 minutes 15 seconds, plays once). The animation uses simulated requests on Windows x64 and ARM64. It shows what the installed MSIX sandbox contains and how both release builds try to prevent a takeover.
+[Watch how Windows limits a compromised Rustik client](windows-reads-and-writes.gif) (2 minutes 51 seconds, plays once). The animation uses simulated requests on Windows x64 and ARM64. It shows what the installed MSIX sandbox contains and how both release builds try to prevent a takeover.
 
 <details>
-<summary>Read the 15 scenes</summary>
+<summary>Read the 19 scenes</summary>
 
 1. **A compromised client.** Suppose malicious code takes control of Rustik. It can read your open chats. Windows still checks requests to read other files or change another process.
 2. **Package launch.** Windows reads [Rustik's manifest](../../packaging/windows/AppxManifest.xml) and starts the installed app in an app silo. Its access token identifies your account, the AppContainer, its integrity level, and the package capabilities. Other MSIX packages can request different permissions.
 3. **Opening a spreadsheet.** Your account can read `Documents\budget.xlsx`. The desktop client can open it too. The installed MSIX app lacks permission, so Windows denies the request. This example assumes you started Rustik outside Documents.
 4. **Integrity levels.** Windows checks integrity before ordinary permissions. Under the default rule, a Low integrity process can't write to a Medium integrity process. A Medium integrity process faces the same restriction when it tries to modify a High integrity process, such as PowerShell running as administrator. Matching levels alone don't grant access.
-5. **Everyday apps.** Suppose you open Notepad and File Explorer normally. Both run at Medium integrity in this example. Windows blocks direct writes from the Low integrity client into either process. The unsaved grocery list and folder window stay unchanged. Access to the files in that folder is a separate question.
-6. **A private file.** The package can't read the original file in this example. If you copy it into `LocalState`, malicious code inside Rustik can read the copy. Keep secrets out of [app storage and the launch folder](#files-and-folders).
-7. **Registry changes.** When Windows [redirects a registry write](#profile-access), the isolated app sees its new theme, Dusk. Other apps still see Harbor. Rustik normally saves its profile directly in its private registry.
-8. **Signing keys.** A [key provider](#certificate-access) can sign without exporting a non-exportable private key. A compromised client can still request a signature. Decline unexpected prompts.
-9. **Network access.** Both [network permissions](#why-the-package-asks-for-three-permissions) apply to the whole process. Malicious code could send chats to an internet host or contact a local server. Firewall rules still apply.
-10. **Loading libraries.** Both builds [ask Windows](#dll-loading) to reject remote DLLs and those marked Low integrity. If Windows rejects the policy request, startup continues.
-11. **Closing a file twice.** With [strict handle checks](#invalid-handles) active, closing an already invalid handle raises an exception. An unhandled exception ends the process.
-12. **Returning from a function.** Both builds use [`-Z stack-protector=all`](../../.cargo/windows-nightly.toml). A protected function checks a marker called a [canary](https://llvm.org/docs/LangRef.html#function-attributes) before it returns. If a write changed the marker, the process stops. A write that misses it can go undetected.
-13. **Calling a function through a pointer.** In both builds, [`-C control-flow-guard=yes`](https://doc.rust-lang.org/rustc/codegen-options/#control-flow-guard) adds checks and the linker enables [`/GUARD:CF`](https://learn.microsoft.com/en-us/cpp/build/reference/guard-enable-guard-checks). A checked call can reach a valid target. An invalid target ends the process. A valid address can still point to the wrong function.
-14. **Trying to run chat text as code.** [`/NXCOMPAT`](https://learn.microsoft.com/en-us/cpp/build/reference/nxcompat-compatible-with-data-execution-prevention) marks both executables as compatible with Data Execution Prevention, which blocks execution on a non-executable page. At startup, Rustik also requests [Arbitrary Code Guard](#executable-memory) to prevent making that page executable. Startup continues if Windows rejects the request.
-15. **What remains exposed.** The sandbox blocks the write into Notepad, but Rustik can still read and send your messages. [Check which build you launch](#running-the-isolated-build) and start it in a folder without secrets.
+5. **Reading and changing the same file.** Suppose a Medium integrity file grants both you and the app read and write access. Under the default integrity policy, the Low integrity client can read the text. Windows blocks the write.
+6. **Reading process memory.** In this example, Rustik lacks permission to read memory from Notepad or File Explorer. Neither request returns data. The unsaved draft and the folder view stay private.
+7. **Reading a saved draft.** Windows checks file access separately. The app can't read the original in Documents in this example. It can read a copy in the launch folder if Windows grants access there.
+8. **Reading chat text.** [TLS](transport.md) protects a message in transit. Once Rustik decrypts it for display, malicious code inside the client can read and copy it.
+9. **Everyday apps.** Suppose you open Notepad and File Explorer normally. Both run at Medium integrity in this example. Windows blocks direct writes from the Low integrity client into either process. The unsaved grocery list and folder window stay unchanged. Access to the files in that folder is a separate question.
+10. **A private SSH key.** The package can't read the original file in this example. If you copy it into `LocalState`, malicious code inside Rustik can read the copy. Keep secrets out of [app storage and the launch folder](#files-and-folders).
+11. **Registry changes.** When Windows [redirects a registry write](#profile-access), the isolated app sees its new theme, Dusk. Other apps still see Harbor. Rustik normally saves its profile directly in its private registry.
+12. **Signing keys.** A [key provider](#certificate-access) can sign without exporting a non-exportable private key. A compromised client can still request a signature. Decline unexpected prompts.
+13. **Network access.** Both [network permissions](#why-the-package-asks-for-three-permissions) apply to the whole process. Malicious code could send chats to an internet host or contact a local server. Firewall rules still apply.
+14. **Loading libraries.** Both builds [ask Windows](#dll-loading) to reject remote DLLs and those marked Low integrity. If Windows rejects the policy request, startup continues.
+15. **Closing a file twice.** With [strict handle checks](#invalid-handles) active, closing an already invalid handle raises an exception. An unhandled exception ends the process.
+16. **Returning from a function.** Both builds use [`-Z stack-protector=all`](../../.cargo/windows-nightly.toml). A protected function checks a marker called a [canary](https://llvm.org/docs/LangRef.html#function-attributes) before it returns. If a write changed the marker, the process stops. A write that misses it can go undetected.
+17. **Calling a function through a pointer.** In both builds, [`-C control-flow-guard=yes`](https://doc.rust-lang.org/rustc/codegen-options/#control-flow-guard) adds checks and the linker enables [`/GUARD:CF`](https://learn.microsoft.com/en-us/cpp/build/reference/guard-enable-guard-checks). A checked call can reach a valid target. An invalid target ends the process. A valid address can still point to the wrong function.
+18. **Trying to run chat text as code.** [`/NXCOMPAT`](https://learn.microsoft.com/en-us/cpp/build/reference/nxcompat-compatible-with-data-execution-prevention) marks both executables as compatible with Data Execution Prevention, which blocks execution on a non-executable page. At startup, Rustik also requests [Arbitrary Code Guard](#executable-memory) to prevent making that page executable. Startup continues if Windows rejects the request.
+19. **What remains exposed.** The sandbox blocks the write into Notepad, but Rustik can still read and send your messages. [Check which build you launch](#running-the-isolated-build) and start it in a folder without secrets.
 
 </details>
 
@@ -42,6 +46,16 @@ The path should end in `\Microsoft\WindowsApps\rustik.exe` under your local app 
 The MSIX package runs in an [AppContainer](https://learn.microsoft.com/en-us/windows/win32/secauthz/implementing-an-appcontainer). Windows checks permissions for both your account and the app. That's why you can open a spreadsheet in Documents while Windows denies Rustik access to the same file.
 
 ![Rustik can read its themes and server list. Windows blocks access to a spreadsheet in Documents and a private SSH key.](windows-file-scope.drawio.png)
+
+### What can a Low integrity app read?
+
+**Low integrity alone doesn't keep data private.** The [default Windows integrity rule](https://learn.microsoft.com/en-us/windows/win32/secauthz/mandatory-integrity-control) blocks writes to higher integrity targets. It can still allow reads. [AppContainer](https://learn.microsoft.com/en-us/windows/win32/secauthz/appcontainer-isolation) limits which resources the app can open.
+
+| Can a compromised MSIX client read this? | What determines access |
+| --- | --- |
+| An unsaved Notepad draft or File Explorer's folder view | A direct memory read requires a handle with [`PROCESS_VM_READ`](https://learn.microsoft.com/en-us/windows/win32/procthread/process-security-and-access-rights) for that process. Without it, the read fails, even if you run both apps. |
+| A saved copy of the draft | Windows checks permissions on the file. Rustik can read a copy you put in its app storage even when it can't read the original. |
+| A chat message on your screen | Yes. Rustik already holds the text in memory. Windows doesn't isolate malicious code inside Rustik from the rest of that process. |
 
 ### Files and folders
 
