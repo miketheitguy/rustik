@@ -45,8 +45,6 @@ ARM64 releases request BTI and B-key PAC-RET including leaf functions in Rust, t
 
 Check both packages against [AppxManifest.xml](AppxManifest.xml). Each must declare exactly `internetClientServer`, `privateNetworkClientServer`, and `sharedUserCertificates`. See the [MSIX diagram and permission guide](../../docs/security/windows.md) for what each allows and why.
 
-The [Less Privileged AppContainer (LPAC) declarations](../../src/windows_security/lpac.rs) record the Windows process creation attributes and two candidate capabilities, `registryRead` and `lpacCom`. They grant no permissions. Rustik does not request [LPAC at process creation](https://learn.microsoft.com/en-us/windows/win32/secauthz/implementing-an-appcontainer) or check for it at startup.
-
 Provision certificates separately. Rustik requests no full-trust helper, broad file access, or loopback exemption. Use the desktop build for loopback IRC tests.
 
 ## How isolation works
