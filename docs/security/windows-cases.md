@@ -1,18 +1,18 @@
 # Windows protections illustrated by past incidents
 
-[Security overview](README.md) · [Windows access rules](windows.md)
+[Documentation](../README.md) / [Security](README.md)
 
 ## MSIX walkthrough
 
-[Full animation · 3 min 25 s](msix-isolation.gif) · [Nested isolation diagram](msix-write-isolation.png)
+[Full animation · 3 min 25 s](media/msix-isolation.gif) · [Nested isolation diagram](media/msix-write-isolation.png)
 
 | Question | Short animation | Implementation |
 | --- | --- | --- |
-| What can the package read or change? | [File and process access · 43 s](windows-reads-and-writes.gif) | [Manifest](../../packaging/windows/AppxManifest.xml) |
-| How does Windows protect a signing key? | [Key providers · 53 s](msix-key-providers.gif) | [Provider comparison](credentials.md#windows-providers) |
-| What about keys and local services? | [Isolation through networking · 1 min 47 s](msix-appcontainer.gif) | [Capability decisions](windows.md#why-the-package-asks-for-three-permissions) |
-| Which operations can Windows block at runtime? | [Process policies · 25 s](windows-protections.gif) | [Policy requests](../../src/windows_security.rs) |
-| Which checks come from the build? | [Compiler options · 61 s](msix-compiler-options.gif) | [Release evidence](builds.md#windows) |
+| What can the package read or change? | [File and process access · 43 s](media/windows-reads-and-writes.gif) | [Manifest](../../packaging/windows/AppxManifest.xml) |
+| How does Windows protect a signing key? | [Key providers · 53 s](media/msix-key-providers.gif) | [Provider comparison](credentials.md#windows-providers) |
+| What about keys and local services? | [Isolation through networking · 1 min 47 s](media/msix-appcontainer.gif) | [Capability decisions](windows.md#why-the-package-asks-for-three-permissions) |
+| Which operations can Windows block at runtime? | [Process policies · 25 s](media/windows-protections.gif) | [Policy requests](../../src/windows_security.rs) |
+| Which checks come from the build? | [Compiler options · 61 s](media/msix-compiler-options.gif) | [Release evidence](builds.md#windows) |
 
 The animations play once. The chapter clips use the full walkthrough’s numbering. Each incident illustrates a technique. The result describes the specific example operation under the stated policy. None of the incidents involved Rustik.
 
@@ -23,7 +23,7 @@ The animations play once. The chapter clips use the full walkthrough’s numberi
 | Slide | Public example | What happens in Rustik |
 | --- | --- | --- |
 | 2 | [WannaCry](https://www.microsoft.com/en-us/wdsi/threats/malware-encyclopedia-description?Name=Ransom%3AWin32%2FWannaCrypt) · The ransomware encrypted spreadsheets and other files. | Rustik runs in user mode and cannot write directly to kernel memory. Windows protects system files and [restricts writes to higher integrity processes](windows.md#processes-services-and-devices). The boxes group resources by protection. |
-| 3 | [AppContainer SID overlap](msix-sid-overlap.png) · The same spreadsheet. | The [user and package permissions](windows.md#how-appcontainer-checks-a-file) overlap on read access only. Rustik can read `budget.xlsx` but cannot encrypt it in place. |
+| 3 | [AppContainer SID overlap](media/msix-sid-overlap.png) · The same spreadsheet. | The [user and package permissions](windows.md#how-appcontainer-checks-a-file) overlap on read access only. Rustik can read `budget.xlsx` but cannot encrypt it in place. |
 | 4 | [RedLine Stealer](https://attack.mitre.org/software/S1240/) · The malware stole browser cookies used to stay signed in. | Your account can read the example cookie file. Rustik has [no applicable app grant](windows.md#how-appcontainer-checks-a-file), so the direct read fails. It can still open its own network list. |
 | 5 | [QakBot](https://www.cisecurity.org/insights/blog/surge-of-qakbot-activity-using-malspam-malicious-xlsb-files) · The trojan used [process injection](https://attack.mitre.org/techniques/T1055/) to run code in Windows Explorer. | Rustik lacks the [process rights](windows.md#what-can-a-low-integrity-app-read) to read an unsaved Notepad draft or write code into File Explorer. Both examples use Medium integrity processes. |
 | 6 | [Putter Panda](https://attack.mitre.org/groups/G0024/) · A registry Run entry let malware restart at sign-in. | In this [virtualized registry](https://learn.microsoft.com/en-us/windows/msix/msix-containerization-overview) example, the package writes to a private copy. The user's actual `Run` key gains no startup command. |
@@ -46,9 +46,9 @@ These examples assume Windows enabled the requested [process mitigations](https:
 
 | Slide | Public example | What happens in Rustik |
 | --- | --- | --- |
-| 16 | [CVE-2011-1980](https://learn.microsoft.com/en-us/security-updates/securitybulletins/2011/ms11-073) · Office could load a [planted DLL](https://learn.microsoft.com/en-us/windows/win32/dlls/dynamic-link-library-security) from a network share. | [Image load restrictions](windows.md#dll-loading) reject a DLL from a network share and a local DLL marked Low integrity. |
+| 16 | [CVE-2011-1980](https://learn.microsoft.com/en-us/security-updates/securitybulletins/2011/ms11-073) · Office could load a [planted DLL](https://learn.microsoft.com/en-us/windows/win32/dlls/dynamic-link-library-security) from a network share. | [Image load restrictions](windows-process.md#dll-loading) reject a DLL from a network share and a local DLL marked Low integrity. |
 | 17 | [WebHancer](https://www.microsoft.com/en-us/wdsi/threats/malware-encyclopedia-description?Name=Spyware%3AWin32%2FWebHancer) · This spyware used a Winsock provider to monitor browsing. | With [legacy extension points disabled](https://learn.microsoft.com/en-us/windows/win32/api/processthreadsapi/nf-processthreadsapi-updateprocthreadattribute), Windows blocks DLL injection through global hooks and legacy Winsock layered service providers (LSPs). |
-| 18 | [CVE-2010-3962](https://www.microsoft.com/en-us/msrc/blog/2010/11/dep-emet-protect-against-attacks-on-the-latest-internet-explorer-vulnerability/) · Microsoft reported that IE8’s default DEP setting would have blocked the observed heap spray attacks. | [Data Execution Prevention](windows.md#executable-memory) blocks execution from a non-executable buffer. Arbitrary Code Guard blocks the attempt to make it executable. |
+| 18 | [CVE-2010-3962](https://www.microsoft.com/en-us/msrc/blog/2010/11/dep-emet-protect-against-attacks-on-the-latest-internet-explorer-vulnerability/) · Microsoft reported that IE8’s default DEP setting would have blocked the observed heap spray attacks. | [Data Execution Prevention](windows-process.md#executable-memory) blocks execution from a non-executable buffer. Arbitrary Code Guard blocks the attempt to make it executable. |
 
 ### Slides 19–27 · Compiler and linker options
 

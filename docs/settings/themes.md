@@ -1,12 +1,12 @@
 # Themes
 
-Use `/theme` to list palettes. Try `/theme Ember` in this session or use `/set Theme Ember` to keep it at startup. `/unset Theme` restores Harbor.
+[Documentation](../README.md) / [Settings](README.md)
 
-[Documentation](README.md) · [Configuration](configuration.md)
+Use `/theme` to list palettes. Try `/theme Ember` in this session or use `/set Theme Ember` to keep it at startup. `/unset Theme` restores Harbor.
 
 ## Create a theme
 
-Rustik loads the [starter palettes](../themes/) and user themes through the same JSON loader. Each launch restores missing starters and preserves existing files.
+Rustik loads the [starter palettes](../../themes/) and user themes through the same JSON loader. Each launch restores missing starters and preserves existing files.
 
 | Build | Theme folder |
 | --- | --- |
@@ -15,13 +15,13 @@ Rustik loads the [starter palettes](../themes/) and user themes through the same
 | Linux | `~/.rustik/themes` |
 
 1. Run `/theme export Harbor Midnight` to make a copy called `Midnight.json`. Use `/theme path` to find the folder.
-2. Edit the copy with a UTF-8 text editor. You can also add your own JSON file using [Harbor.json](../themes/Harbor.json) as a template. Give it a unique `Name`. Rustik selects themes by that field, ignoring case.
+2. Edit the copy with a UTF-8 text editor. You can also add your own JSON file using [Harbor.json](../../themes/Harbor.json) as a template. Give it a unique `Name`. Rustik selects themes by that field, ignoring case.
 3. Run `/theme validate Midnight` to check the file on disk and see its minimum text contrast. A ratio below 4.5 to 1 produces a warning.
 4. Run `/theme reload` and `/theme Midnight`. Later edits to the active theme only need `/theme reload`.
 
 ## Palette fields
 
-All seven colors use `#RRGGBB`. The [Harbor palette](../themes/Harbor.json) provides a complete example.
+All seven colors use `#RRGGBB`. The [Harbor palette](../../themes/Harbor.json) provides a complete example.
 
 | Field | Use |
 | --- | --- |

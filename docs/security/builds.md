@@ -1,16 +1,18 @@
 # Binary hardening and evidence
 
+[Documentation](../README.md) / [Security](README.md)
+
 A bug can change where a program sends the processor next. Rustik's release builds add checks that can stop the program before it follows some damaged instructions or addresses. Losing a chat session is preferable to continuing under someone else's control.
 
-For a release review, separate three questions. What did the [build scripts](../development.md#build-rustik) request? What did the compiler and linker put in the executable? Which protections did the operating system and processor activate when the program ran? The [release checks](#release-checks) explain what evidence each test supplies.
+For a release review, separate three questions. What did the [build scripts](../development/build.md#build-rustik) request? What did the compiler and linker put in the executable? Which protections did the operating system and processor activate when the program ran? The [release checks](#release-checks) explain what evidence each test supplies.
 
-[Security model](README.md) · [Windows isolation](windows.md) · [Linux isolation](linux.md)
+[Shared protections](#shared-baseline) · [Windows](#windows) · [Linux](#linux) · [Release checks](#release-checks)
 
 ## Trace an indirect call
 
 An indirect call gets its destination from a function pointer. Suppose a bug changes that pointer. The CPU sees an address. The compiler can add a check before the CPU jumps there.
 
-![Windows CFG checks valid call targets. The Linux CFI probe traps when the expected pointer type differs from the function signature.](calls.drawio.png)
+![Windows CFG checks valid call targets. The Linux CFI probe traps when the expected pointer type differs from the function signature.](media/calls.drawio.png)
 
 | Question | Windows | Linux |
 | --- | --- | --- |
@@ -101,7 +103,7 @@ Keep each experiment separate from production until it passes the release checks
 
 ## Release checks
 
-1. Run the [Rust checks](../development.md#check-a-change) for the target platform and feature set.
+1. Run the [Rust checks](../development/testing.md#check-a-change) for the target platform and feature set.
 2. Build with the release scripts. Inspect the actual PE or ELF files and test the packaged paths.
 3. Run a loopback TLS session and compare **F2** with the server-side result.
 4. Record which checks used a guest, an installed package, a native CPU, and a physical authenticator. Keep skipped hardware checks separate from passed tests.

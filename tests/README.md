@@ -1,6 +1,6 @@
 # Test Rustik
 
-[Development guide](../docs/development.md) · [Security model](../docs/security/README.md)
+[Development guide](../docs/development/README.md) · [Security model](../docs/security/README.md)
 
 Run these commands from the repository root.
 
@@ -13,7 +13,7 @@ python tests/documentation.py
 
 The documentation check resolves local Markdown links and headings, parses JSON examples, and compares the documented downloads with the release workflow.
 
-Before running terminal tests, build the release binaries with [the Windows release script](../docs/development.md#windows-desktop) or [the Linux release script](../packaging/linux/README.md).
+Before running terminal tests, build the release binaries with [the Windows release script](../docs/development/build.md#windows-desktop) or [the Linux release script](../packaging/linux/README.md).
 
 For [both Debian packages](../packaging/linux/README.md#build-a-debian-package), run `bash packaging/linux/build-deb.sh --all` on Linux. Check `dpkg-deb -c` and `dpkg-deb -f` for the expected pair of executables, architecture, permissions and target runtime dependencies. The cross-target CFI probe uses `tests/cfi.py <probe> enabled --qemu x86_64` or `--qemu aarch64`. Require the matching call to pass and the mismatched call to trap, even under emulation. Report native client and worker policy tests separately.
 
@@ -21,7 +21,7 @@ For [both Debian packages](../packaging/linux/README.md#build-a-debian-package),
 
 Exercise the Linux release on hosts with both Clang and GCC available. Target C objects must still use GCC. Verify the link and both CFI probe outcomes before packaging.
 
-After building both Debian packages and the Windows bundle, rehearse the [release workflow](../docs/development.md#publish-a-github-release) on Linux with Python 3.11+ and `dpkg-deb`. The output directory must be new.
+After building both Debian packages and the Windows bundle, rehearse the [release workflow](../docs/development/releases.md#publish-a-github-release) on Linux with Python 3.11+ and `dpkg-deb`. The output directory must be new.
 
 ```bash
 python3 tools/release_assets.py --output target/release-preview

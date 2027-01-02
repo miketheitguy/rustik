@@ -1,10 +1,10 @@
 # From a public channel to your screen
 
-[Security overview](README.md) · [Deployment review](deployment.md) · [Protocol details](input.md)
+[Documentation](../README.md) / [Security](README.md)
 
 Imagine someone posts a line that includes instructions to clear your terminal. The server forwards it over an encrypted connection. Should Rustik display it?
 
-![A verified server forwards a line. Rustik checks the complete line, drops malformed data and displays supported text without terminal commands.](message.svg)
+![A verified server forwards a line. Rustik checks the complete line, drops malformed data and displays supported text without terminal commands.](media/message.svg)
 
 ## 1. The server delivers a message
 
@@ -32,12 +32,12 @@ Now assume the worst for this example. Someone can run code inside Rustik and tr
 | A browser cookie file on Windows | A stolen cookie could expose an existing web session. With the installed MSIX build, a direct open fails if the package lacks the necessary grant. The desktop build has different permissions. |
 | An unrelated SSH private key on Linux | The Strict client's Landlock rules exclude that path. The same process can still read its own server list. |
 
-[Watch the Windows access checks](windows-reads-and-writes.gif) or [compare the Windows incident examples](windows-cases.md#incident-index). The Linux drawing shows two different requests. Landlock checks the file being opened. Seccomp can reject the operation of launching a shell.
+[Watch the Windows access checks](media/windows-reads-and-writes.gif) or [compare the Windows incident examples](windows-cases.md#incident-index). The Linux drawing shows two different requests. Landlock checks the file being opened. Seccomp can reject the operation of launching a shell.
 
-![Linux permits the server list, denies an unrelated SSH key and blocks starting a shell.](linux-access-checks.drawio.png)
+![Linux permits the server list, denies an unrelated SSH key and blocks starting a shell.](media/linux-access-checks.drawio.png)
 
 ## Further reading
 
 - [Microsoft's AppContainer access model](https://learn.microsoft.com/en-us/windows/win32/secauthz/implementing-an-appcontainer#appcontainer-overview) explains how user and package permissions interact.
 - The Linux kernel guides explain [Landlock resource rules](https://docs.kernel.org/userspace-api/landlock.html) and [seccomp system call filters](https://docs.kernel.org/userspace-api/seccomp_filter.html).
-- [Follow a line through Rustik](../architecture.md#where-a-line-goes) connects the example to the implementation.
+- [Follow a line through Rustik](../development/architecture.md#where-a-line-goes) connects the example to the implementation.

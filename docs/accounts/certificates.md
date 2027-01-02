@@ -1,12 +1,14 @@
 # Certificate providers
 
-Use this guide to create, inspect, or export a client certificate. Register the public fingerprint with the network before you [enable SASL EXTERNAL](authentication.md#set-up-sasl-external). Generated certificates last 20 calendar years. Rotation and revocation remain your responsibility.
+[Documentation](../README.md) / [Accounts](README.md)
 
-[Documentation](README.md) · [Key custody](security/credentials.md) · [YubiKey guide](yubikey.md)
+Use this guide to create, inspect, or export a client certificate. Register the public fingerprint with the network before you [enable SASL EXTERNAL](authentication.md#set-up-sasl-external). Generated certificates last 20 calendar years. Rotation and revocation remain your responsibility.
 
 Jump to [Windows CNG](#windows-key-storage), [Linux PEM](#linux-pem-files), [Linux PKCS#11](#linux-pkcs11), [export](#export-an-eligible-key), or the [command reference](#command-reference).
 
 Use `/cert create` for help. Adding a provider or Linux identity name starts creation immediately. Commands, provider names, options, and algorithms are case-insensitive. Rustik preserves Linux filenames and subject text as typed, except that country codes are uppercased.
+
+[Windows](#windows-key-storage) · [Linux files](#linux-pem-files) · [Linux tokens](#linux-pkcs11) · [Export](#export-an-eligible-key) · [Commands](#command-reference)
 
 ## Choose a provider
 
@@ -31,7 +33,7 @@ Rustik creates signing keys through Windows Cryptography Next Generation (CNG) a
 | `/cert create hello` | Microsoft Passport KSP, RSA-2048 by default |
 | `/cert create tpm` | Microsoft Platform Crypto Provider, RSA-2048 by default |
 
-[Compare the key protections](security/credentials.md#windows-providers) or [watch the 53-second walkthrough](security/msix-key-providers.gif).
+[Compare the key protections](../security/credentials.md#windows-providers) or [watch the 53-second walkthrough](../security/media/msix-key-providers.gif).
 
 The setup checks recommend Windows Hello, required virtualization-based security (VBS), then software, in that order when available. You can select a Trusted Platform Module (TPM) explicitly. Availability checks cannot guarantee that device policy permits enrollment. Use `/cert show 1` to inspect actual protection and export permissions.
 
@@ -63,7 +65,7 @@ For Windows KSP and Linux PEM creation, put options after the provider or identi
 Certificates on the same token share one authenticated session. Rustik resolves each signing key separately.
 
 1. Provision the token with the vendor’s tools. You need a public X.509 certificate and a P-256 or P-384 private key with the same object ID and `CKM_ECDSA` support.
-2. Set `RUSTIK_PKCS11_MODULE` to the absolute path of a trusted module such as [tpm2-pkcs11](https://github.com/tpm2-software/tpm2-pkcs11) or [YKCS11](https://developers.yubico.com/yubico-piv-tool/YKCS11/). The module loads before the [Linux sandbox](../packaging/linux/README.md#certificate-access).
+2. Set `RUSTIK_PKCS11_MODULE` to the absolute path of a trusted module such as [tpm2-pkcs11](https://github.com/tpm2-software/tpm2-pkcs11) or [YKCS11](https://developers.yubico.com/yubico-piv-tool/YKCS11/). The module loads before the [Linux sandbox](../../packaging/linux/README.md#certificate-access).
 3. If the token requires login, use its protected authentication path or set `RUSTIK_PKCS11_PIN_FILE` to a private, user-owned, single-line file outside writable state.
 4. Restart and check `/cert list` for the expected token.
 
@@ -91,7 +93,7 @@ Only private Linux PEM keys and Windows software keys with encrypted export perm
 3. Save both PEM blocks from the local view, including the markers for `ENCRYPTED PRIVATE KEY` and `CERTIFICATE`. Use **Page Up** and **Page Down** to scroll.
 4. Press **Esc** to dismiss the view. Check your backup before relying on it.
 
-Rustik keeps this output out of IRC and chat history. Terminal capture can still retain it. See [export protection](security/credentials.md#export-protection).
+Rustik keeps this output out of IRC and chat history. Terminal capture can still retain it. See [export protection](../security/credentials.md#export-protection).
 
 ## Command reference
 

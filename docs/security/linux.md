@@ -1,8 +1,10 @@
 # Rustik on Linux
 
-[Security overview](README.md) · [Ubuntu policy](apparmor.md) · [Strict and Compatibility modes](#strict-and-compatibility-modes)
+[Documentation](../README.md) / [Security](README.md)
 
 Rustik needs to read its settings and contact IRC servers. It has no reason to start a shell or read your private SSH key. Linux lets a program give up access it no longer needs. Rustik does this before connecting to IRC, so a bug triggered by network traffic runs with fewer permissions.
+
+[Startup checks](#identify-the-active-restrictions) · [Files](#file-access) · [Ports](#network-access) · [Sandbox modes](#strict-and-compatibility-modes) · [System calls](linux-process.md)
 
 ## How the kernel limits Rustik
 
@@ -20,7 +22,7 @@ The order matters. When Linux opens a file, it gives the program a number called
 | --- | --- | --- |
 | A custom profile fails before the UI appears | [AppArmor](apparmor.md#check-enforcement) and file permissions | These already apply when the process opens the profile. |
 | A new server port fails after editing `servers.json` | [Startup port set](#network-access) | The running client cannot add a port to its Landlock policy. |
-| A terminal operation returns `ENOSYS` | [Seccomp](#what-seccomp-blocks) | Rustik uses this result for filtered calls, even on kernels that implement them. |
+| A terminal operation returns `ENOSYS` | [Seccomp](linux-process.md#what-seccomp-blocks) | Rustik uses this result for filtered calls, even on kernels that implement them. |
 
 Start `/usr/bin/rustik` as your regular user. Look for a line like this when Rustik starts.
 
@@ -52,11 +54,11 @@ AppArmor lets an administrator set limits from the moment Linux launches the ins
 
 Your account may be able to read both `~/.rustik/servers.json` and `~/.ssh/id_ed25519`. Once Rustik applies [Landlock](https://docs.kernel.org/userspace-api/landlock.html), it can open the server list but can't open an unrelated SSH key.
 
-![Landlock allows Rustik to read servers.json and denies access to the SSH key. Seccomp blocks a shell launch.](linux-access-checks.drawio.png)
+![Landlock allows Rustik to read servers.json and denies access to the SSH key. Seccomp blocks a shell launch.](media/linux-access-checks.drawio.png)
 
 Landlock checks the resource a process can access. [Seccomp](https://docs.kernel.org/userspace-api/seccomp_filter.html) filters calls by number and argument values. For example, an open terminal descriptor lets Rustik request the screen size, while seccomp can still reject a request to change it.
 
-The [client](../../src/main.rs) drops inherited capabilities before it reads your profile. It opens the profile, prepares keys and providers, and starts the optional ident worker before applying its own Landlock and seccomp rules. It connects only on request or for networks with [autoconnect](../servers.md#autoconnect) enabled. AppArmor, when enforced, covers that startup work too.
+The [client](../../src/main.rs) drops inherited capabilities before it reads your profile. It opens the profile, prepares keys and providers, and starts the optional ident worker before applying its own Landlock and seccomp rules. It connects only on request or for networks with [autoconnect](../chat/servers.md#autoconnect) enabled. AppArmor, when enforced, covers that startup work too.
 
 ## File access
 
@@ -64,7 +66,7 @@ The [client](../../src/main.rs) drops inherited capabilities before it reads you
 
 Rustik keeps `config.json` open. That's why `/set` can save a nickname even though Rustik can't create `notes.txt` beside the profile.
 
-![AppArmor can restrict access from launch. Rustik opens config.json before applying Landlock and keeps the file open so /set can save changes.](linux-profile.drawio.png)
+![AppArmor can restrict access from launch. Rustik opens config.json before applying Landlock and keeps the file open so /set can save changes.](media/linux-profile.drawio.png)
 
 Run `/config` to find the active profile. A read-only profile works at startup. To save changes, the [editor](../../src/config/editor.rs) needs a writable regular file with one link.
 
@@ -82,7 +84,7 @@ The packaged AppArmor profile narrows access to the server list, its lock and te
 
 ### Certificates and USB keys
 
-[Linux PEM keys](../certificates.md#linux-pem-files) are **unencrypted on disk**. Keep the `certificates/` folder beside your profile private. Protect backups the same way.
+[Linux PEM keys](../accounts/certificates.md#linux-pem-files) are **unencrypted on disk**. Keep the `certificates/` folder beside your profile private. Protect backups the same way.
 
 If certificate creation stops halfway through, restart Rustik. It preserves a marked, unfinished directory under a name starting with `.incomplete-`. Inspect the contents before you retry `/cert create`. A private key may already be there. Rustik leaves unmarked directories alone.
 
@@ -101,11 +103,11 @@ Certificate creation and [export encryption](credentials.md#export-protection) r
 
 ## Network access
 
-If `/connect` fails because a port is outside the sandbox, add the port to [`LinuxSandbox.ExtraPorts`](../configuration.md#linux-sandbox-settings) and restart. Rustik builds its port list at startup. Adding a server to the directory while Rustik is running won't open a new port.
+If `/connect` fails because a port is outside the sandbox, add the port to [`LinuxSandbox.ExtraPorts`](../settings/sandbox.md#linux-sandbox-settings) and restart. Rustik builds its port list at startup. Adding a server to the directory while Rustik is running won't open a new port.
 
 Landlock checks the port. It can't tell which IRC server you meant to reach. If TCP 6697 is allowed, a compromised client could contact another host on 6697. [TLS](transport.md) verifies the server during a normal secure connection.
 
-![Both hosts are reachable on TCP 6697. The connection to port 7001 fails because the port is missing from the startup list.](linux-tcp-ports.drawio.png)
+![Both hosts are reachable on TCP 6697. The connection to port 7001 fails because the port is missing from the startup list.](media/linux-tcp-ports.drawio.png)
 
 <details>
 <summary>IRC ports and DNS</summary>
@@ -122,7 +124,7 @@ The client can read selected resolver settings, including `/etc/hosts` and `/etc
 
 **Leave ident off unless your network needs it.** The IRC client can't listen for incoming TCP connections. When you enable ident, Rustik starts a [separate worker](../../src/bin/rustik-ident.rs) to answer the server during registration.
 
-![The client connects to IRC on TCP 6697. The server calls back to rustik-ident on TCP 113.](linux-ident.drawio.png)
+![The client connects to IRC on TCP 6697. The server calls back to rustik-ident on TCP 113.](media/linux-ident.drawio.png)
 
 The client sends your alias, addresses, and ports to the worker over a private connection. The worker checks the [peer and ports](ident.md#minimize-listener-exposure) before replying. Your alias travels in cleartext, sometimes before TLS verifies the server. The worker closes the listener when the last registration finishes.
 
@@ -141,31 +143,7 @@ If renewal fails, the worker switches that listener to Direct mode and stops acc
 
 ## Chat sessions and private input
 
-[Session state](../architecture.md#state-lifetime) and [input privacy](input.md#local-input) follow the same rules on every platform. Switching sessions changes the visible conversation. `/set` still edits the startup profile. See [endpoint selection](credentials.md#endpoint-selection) before sharing an identity.
-
-## What seccomp blocks
-
-Rustik needs to know the size of your terminal to lay out a chat. Linux uses the same system call, `ioctl`, to read or change the size. The [seccomp filter](../../src/linux/filter.rs) checks which operation Rustik asked for.
-
-![Seccomp allows TIOCGWINSZ to read the terminal size and blocks TIOCSWINSZ from changing it.](linux-terminal.drawio.png)
-
-Both programs filter every thread. A blocked call returns `ENOSYS`. Neither program can start another executable, trace another process, or ask for executable memory after the filter takes effect.
-
-<details>
-<summary>System calls allowed in each process</summary>
-
-| Operation | Client | Ident worker |
-| --- | --- | --- |
-| Create an IPv4 or IPv6 socket | TCP or UDP | TCP or UDP |
-| Create a Unix socket or socket pair | Streams and datagrams. Enforced package policy limits this to streams. | Uses the inherited stream only |
-| Listen for TCP connections | No | One port |
-| Use `ioctl` | Selected terminal and file controls | `FIONBIO` for nonblocking I/O |
-| Use `flock` | Take a nonblocking exclusive lock or release it | No |
-| Start a thread | Restricted `clone` flags | No |
-
-The client can use `/dev/tty`, wait for its own worker with `wait4`, and lock up to 16 KiB per `mlock` request. Seccomp can check arguments to `openat`, but it can't read the filename through a pointer. That's why Rustik also uses Landlock.
-
-</details>
+[Session state](../development/architecture.md#state-lifetime) and [input privacy](input.md#local-input) follow the same rules on every platform. Switching sessions changes the visible conversation. `/set` still edits the startup profile. See [endpoint selection](credentials.md#endpoint-selection) before sharing an identity.
 
 ## Strict and Compatibility modes
 
@@ -174,7 +152,7 @@ Keep **Strict** mode for normal use. It requires Linux 6.12 or later with `procf
 | Missing feature | Strict | Compatibility |
 | --- | --- | --- |
 | Landlock ABI 6 or later | Stops | Warns and uses available rules. ABI 0 means no Landlock. |
-| [Memory protection and code seals](#memory-and-system-calls) (`MDWE` or `mseal`) | Stops | Warns and continues with the remaining protections. |
+| [Memory protection and code seals](linux-process.md#memory-and-system-calls) (`MDWE` or `mseal`) | Stops | Warns and continues with the remaining protections. |
 | Protected storage for a configured password | Stops | Warns and can keep the password in unlocked memory. |
 
 Both modes require Rustik to drop capabilities, prevent privilege gains (`no_new_privs`), disable crash dumps, and apply seccomp to every thread. If Rustik detects Landlock but can't install its rules, startup fails in either mode.
@@ -201,18 +179,6 @@ Before ABI 8, Rustik checks `/proc/self/task` and stops if a provider has alread
 
 </details>
 
-## Memory and system calls
-
-Rustik asks Linux to [prevent data pages from becoming executable](https://man7.org/linux/man-pages/man2/PR_SET_MDWE.2const.html) (MDWE). It uses [`mseal`](https://docs.kernel.org/userspace-api/mseal.html) to stop changes to protected parts of its own executable. Seccomp also rejects `mmap` and `mprotect` requests that include `PROT_EXEC`.
-
-![Rustik can display Hello! but can't make the page containing the message executable.](linux-memory.drawio.png)
-
-For [passwords it keeps in memory](../../src/linux/secret.rs), Rustik tries `memfd_secret` first, then locked pages excluded from dumps. It wipes that copy during normal cleanup. Temporary copies, environment variables, and private keys can have different protections.
-
-The [release checks](builds.md#linux) cover both executables. They require position-independent code, read-only relocation data, and a non-executable stack. They reject memory segments that allow both writing and execution. The build stops on linker warnings and checks for personal paths in the binaries.
-
-Rust checks indirect calls, with [exceptions for some libraries and providers](../../packaging/linux/cfi.ignore). GCC clears eligible local C variables before use. ARM64 builds request branch target checks and signed return addresses. Guarded Control Stack support depends on the compiler, linked code, and hardware.
-
 ## How the package is tested
 
 The [Ubuntu tests](../../tests/README.md#installed-apparmor-profiles) install the package on native amd64 and arm64 runners. They check both process labels in complain and enforce modes. Separate probes check that AppArmor blocks unrelated files and shell launches even without Landlock or seccomp.
@@ -221,4 +187,4 @@ The tests run first launch, TLS, SoftHSM, IPv4 and IPv6 ident, and IRC sessions.
 
 The file tests cover YubiKey filenames, theme extensions, and read-only access to a password file. The USB tests check sample device paths against the loaded policy and initialize libfido2. Testing a real key or router still requires hardware.
 
-[Linux installation](../../packaging/linux/README.md) · [Sandbox settings](../configuration.md#linux-sandbox-settings) · [Troubleshooting](../troubleshooting.md)
+[Linux installation](../../packaging/linux/README.md) · [Sandbox settings](../settings/sandbox.md#linux-sandbox-settings) · [Troubleshooting](../troubleshooting.md)

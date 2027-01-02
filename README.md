@@ -1,35 +1,28 @@
 # Rustik
 
-Rustik is a UTF-8 IRC client for Windows and Linux. Its Ratatui interface supports 24-bit color, up to 16 server connections, and separate conversations with their own drafts, input history, and scrollback.
+Rustik is a terminal client for Internet Relay Chat (IRC) on Windows and Linux. Connect to up to 16 servers, switch between conversations and keep a separate draft and history in each one. Rustik supports UTF-8 and 24-bit color on x86-64 and ARM64.
 
-**[Get started](docs/getting-started.md)** · [Commands](docs/commands.md) · [Configuration](docs/configuration.md) · [Security](docs/security/README.md) · [All documentation](docs/README.md)
-
-**Developing Rustik?** [Trace a message through the client](docs/architecture.md#where-a-line-goes), [compare platform boundaries](docs/security/README.md#where-checks-run), or [choose a regression test](docs/development.md#choose-a-test-by-behavior).
-
-## First connection
-
-1. [Install or build Rustik](docs/getting-started.md#choose-a-build) for x64 or ARM64.
-2. Start `rustik` in Windows Terminal or `./rustik` in a UTF-8 Linux terminal. On first launch, press **Enter** at each prompt to save Libera.Chat as your default TLS server, or choose your own nicknames and network.
-3. Rustik starts offline. Enter `/connect` to connect now or press **F4** to [choose networks for startup](docs/servers.md#autoconnect).
-4. Press **F2** to check the connection. Press **Esc**, then enter `/join #rust` to join a channel.
-
-Use **Tab** to switch conversations, **↑** to recall input, and `/help` to see commands. Rustik takes no command-line arguments.
+**[Install Rustik](docs/install.md)** · [Documentation](docs/README.md) · [Commands](docs/chat/commands.md) · [Troubleshooting](docs/troubleshooting.md)
 
 > [!IMPORTANT]
-> If you use a YubiKey with Rustik 0.1.21 or earlier, [plan the switch to format v2](docs/yubikey.md#replace-a-version-1-identity) before upgrading. Rustik preserves the old files but cannot unlock them.
+> If you use a YubiKey with Rustik 0.1.21 or earlier, [plan the switch to format v2](docs/accounts/yubikey.md#replace-a-version-1-identity) before upgrading. Rustik preserves the old files but cannot unlock them.
 
-## Find a guide
+## Try a guest session
 
-| Task | Start here |
-| --- | --- |
-| Join another network or recover a connection | [Servers and sessions](docs/servers.md) |
-| Sign in with SASL PLAIN or EXTERNAL | [Authentication](docs/authentication.md) |
-| Use Windows Hello, a TPM, PKCS#11, or a YubiKey | [Certificate providers](docs/certificates.md) |
-| Change colors or add a palette | [Themes](docs/themes.md) |
-| Respond to ident checks | [Temporary ident service](docs/identd.md) |
-| Diagnose setup, sign-in, or terminal issues | [Troubleshooting](docs/troubleshooting.md) |
-| Check what Rustik can access on your computer | [Windows MSIX](docs/security/windows.md) · [Linux Landlock and seccomp](docs/security/linux.md) |
-| Build, test, or change the client | [Development](docs/development.md) · [Architecture](docs/architecture.md) |
+Start Rustik without arguments in a UTF-8 terminal. On first launch, accept the suggested profile to use Libera.Chat. Rustik starts offline. Enter these commands one at a time, waiting for the server welcome before joining.
+
+```text
+/connect
+/join #rust
+```
+
+Press **F2** to check the connection, **Esc** to return to chat and **Tab** to switch conversations. The [first channel walkthrough](docs/getting-started.md) explains what other users can see and how to leave.
+
+## Explore Rustik
+
+- [Chat](docs/chat/README.md), [accounts](docs/accounts/README.md) and [settings](docs/settings/README.md) cover everyday use.
+- [Security architecture](docs/security/README.md) explains what Rustik protects. The [deployment review](docs/security/deployment.md) covers organizational risks and verification.
+- [Development](docs/development/README.md) covers source builds, testing and releases.
 
 ## Protocol coverage
 

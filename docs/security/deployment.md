@@ -1,6 +1,6 @@
 # Security review for a Rustik deployment
 
-[Security overview](README.md) · [Message walkthrough](message.md) · [Installation](../getting-started.md)
+[Documentation](../README.md) / [Security](README.md)
 
 Consider a support team that uses IRC to coordinate an outage. An engineer pastes a customer access token into a channel. Even with every protection below active, the server and recipients can receive the token. Clearing the screen cannot recall it. Treat the token as exposed and follow your organization's revocation process.
 
@@ -16,7 +16,7 @@ Record the intended hostname and port, then check the actual connection in **F2*
 
 ## 2. Whose identity is in use?
 
-A server can admit a guest even when certificate-based account sign-in fails. Check the account result in **F2** before relying on network privileges. Review [certificate assignments](../authentication.md#assign-certificates-to-networks) when a network changes hosts or ports.
+A server can admit a guest even when certificate-based account sign-in fails. Check the account result in **F2** before relying on network privileges. Review [certificate assignments](../accounts/authentication.md#assign-certificates-to-networks) when a network changes hosts or ports.
 
 Choose key storage based on what a stolen copy would expose.
 
@@ -24,7 +24,7 @@ Choose key storage based on what a stolen copy would expose.
 | --- | --- |
 | Prevent copying a Windows private key | Inspect the provider and export policy with `/cert show`. A program with permission to sign might still use a key it cannot export. |
 | Back up Linux file-based identities | Managed PEM files store unencrypted private keys. Protect the backup as carefully as the original. |
-| Use a USB authenticator across computers | Rustik's [YubiKey vault](yubikey.md) unlocks a software key in memory. Plan [recovery with a second device](../yubikey.md) before the first is lost. |
+| Use a USB authenticator across computers | Rustik's [YubiKey vault](yubikey.md) unlocks a software key in memory. Plan [recovery with a second device](../accounts/yubikey.md) before the first is lost. |
 
 ## 3. What else could a compromised client reach?
 
@@ -33,7 +33,7 @@ Prefer a restricted client when chat shares a computer with business files. Test
 | Deployment | What to expect | What to verify |
 | --- | --- | --- |
 | [Windows MSIX](windows.md#running-the-isolated-build) | Windows applies package restrictions through AppContainer and the app silo. | Confirm that the alias launched the installed package. Inspect the running process token and policies. |
-| [Windows desktop](windows.md#process-protections) | The client retains the user's ordinary file access. Both Windows builds request process protections independently and can start if a request fails. | Check effective policies. If package isolation is required, use the installed MSIX alias. |
+| [Windows desktop](windows-process.md#process-protections) | The client retains the user's ordinary file access. Both Windows builds request process protections independently and can start if a request fails. | Check effective policies. If package isolation is required, use the installed MSIX alias. |
 | [Linux Strict](linux.md#strict-and-compatibility-modes) | Rustik stops if required kernel features are missing. | Check the startup notice and warnings. On Ubuntu, verify [AppArmor enforcement](apparmor.md#check-enforcement) separately for each running program. |
 | [Linux Compatibility](linux.md#strict-and-compatibility-modes) | Rustik can start with fewer protections. Without Landlock or an enforcing file policy, ordinary account permissions may allow access to unrelated files. | Record each warning and decide whether the missing protection is acceptable. |
 

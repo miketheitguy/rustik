@@ -1,14 +1,16 @@
 # Rustik on Windows
 
-[Security overview](README.md) · [Incident walkthrough](windows-cases.md) · [Release protections](builds.md#windows)
+[Documentation](../README.md) / [Security](README.md)
 
-**Choose the launch method for the access you intend to grant.** Both builds request [process protections](#process-protections). Only the installed MSIX alias gives Rustik the package isolation described here. A desktop copy runs with the ordinary file permissions of the account that launched it.
+**Choose the launch method for the access you intend to grant.** Both builds request [process protections](windows-process.md#process-protections). Only the installed MSIX alias gives Rustik the package isolation described here. A desktop copy runs with the ordinary file permissions of the account that launched it.
+
+[Verify the launch](#running-the-isolated-build) · [File and process access](#what-windows-keeps-separate) · [Settings](#profile-access) · [Package permissions](#why-the-package-asks-for-three-permissions) · [Process protections](windows-process.md)
 
 ## MSIX walkthrough
 
 Suppose a chat message triggers a bug that lets someone run code inside Rustik. The code can read the conversation already in memory. To steal a browser session cookie from disk, it must open another application's file. Windows checks that request against the process's **access token**, a record of who is running the program and which package permissions it has.
 
-[Watch the file and process checks (43 seconds)](windows-reads-and-writes.gif) or [follow the illustrated cases and their sources](windows-cases.md). For the rules behind the examples, compare [opening a file](#how-appcontainer-checks-a-file) with [reading another process](#processes-services-and-devices).
+[Watch the file and process checks (43 seconds)](media/windows-reads-and-writes.gif) or [follow the illustrated cases and their sources](windows-cases.md). For the rules behind the examples, compare [opening a file](#how-appcontainer-checks-a-file) with [reading another process](#processes-services-and-devices).
 
 ## Running the isolated build
 
@@ -26,11 +28,11 @@ To inspect a running client, use the [live package check](../../tests/README.md#
 
 The MSIX package runs in an [AppContainer](https://learn.microsoft.com/en-us/windows/win32/secauthz/implementing-an-appcontainer). Windows checks permissions for both your account and the app. That's why you can open a spreadsheet in Documents while Windows denies Rustik access to the same file.
 
-![Rustik can read its themes and server list. Windows blocks access to a spreadsheet in Documents and a private SSH key.](windows-file-scope.drawio.png)
+![Rustik can read its themes and server list. Windows blocks access to a spreadsheet in Documents and a private SSH key.](media/windows-file-scope.drawio.png)
 
 ### How AppContainer checks a file
 
-![Nested groups separate kernel memory, medium-integrity apps and Rustik. A spreadsheet write fails without the required permission.](msix-write-isolation.png)
+![Nested groups separate kernel memory, medium-integrity apps and Rustik. A spreadsheet write fails without the required permission.](media/msix-write-isolation.png)
 
 The boxes group resources by the checks that protect them. They do not represent a process hierarchy. **User mode** separates ordinary code from kernel memory. **Integrity policy** limits writes across integrity levels. **AppContainer** adds a separate access check for package and capability identities.
 
@@ -41,7 +43,7 @@ Suppose the owner of `budget.xlsx` gives Rustik read access to this one spreadsh
 | User SID | `S-1-5-21-111-222-333-1001` | Read and write |
 | Application SID (Rustik’s package SID) | `S-1-15-2-101-202-303-404-505-606-707` | Read |
 
-![The user SID has read and write access. The application SID has read access. Rustik can only read the spreadsheet.](msix-sid-overlap.png)
+![The user SID has read and write access. The application SID has read access. Rustik can only read the spreadsheet.](media/msix-sid-overlap.png)
 
 [Windows checks the overlap](https://learn.microsoft.com/en-us/windows/win32/secauthz/implementing-an-appcontainer#appcontainer-overview) between the rights granted to the user and their groups and those granted to the app. A read succeeds because both sides allow it. An open requesting **read and write together** fails because the app lacks write access. Assume no other restrictions in these examples.
 
@@ -82,7 +84,7 @@ For a direct [WriteProcessMemory](https://learn.microsoft.com/en-us/windows/win3
 
 The package runs at Low integrity. By default, Windows [blocks writes to processes at higher integrity](https://learn.microsoft.com/en-us/windows/win32/secauthz/mandatory-integrity-control), such as [File Explorer and apps you start normally](https://learn.microsoft.com/en-us/windows/security/identity-protection/user-account-control/how-user-account-control-works). For example, a compromised Rustik process cannot directly change an unsaved draft in a Medium integrity Notepad process. The integrity level belongs to the running process and can vary with how you launch it.
 
-![Reading a draft requires PROCESS_VM_READ. Writing with WriteProcessMemory requires PROCESS_VM_WRITE and PROCESS_VM_OPERATION.](windows-process-boundary.drawio.png)
+![Reading a draft requires PROCESS_VM_READ. Writing with WriteProcessMemory requires PROCESS_VM_WRITE and PROCESS_VM_OPERATION.](media/windows-process-boundary.drawio.png)
 
 Rustik has no elevated helper and asks for no camera or microphone access. A standard user account already lacks permission to install a driver or create a system service.
 
@@ -115,7 +117,7 @@ Windows can let you open your desktop registry key while denying the MSIX app th
 
 MSIX ignores `RUSTIK_CONFIG` and requires a working `LocalState` folder. On desktop, an explicit `RUSTIK_CONFIG` must be an absolute path. If that file is missing, startup fails.
 
-First-run setup defaults to the registry. If the package can't save `RustikProfile`, setup offers a JSON file only after checking that the value is still absent. See [registry errors](../../packaging/windows/README.md#diagnosing-a-registry-denial) and [profile locations](../configuration.md#profile-lookup).
+First-run setup defaults to the registry. If the package can't save `RustikProfile`, setup offers a JSON file only after checking that the value is still absent. See [registry errors](../../packaging/windows/README.md#diagnosing-a-registry-denial) and [profile locations](../settings/configuration.md#profile-lookup).
 
 ### When two windows save settings
 
@@ -132,7 +134,7 @@ MSIX stores the whole profile in one `REG_SZ` value and reads it back after savi
 
 Windows can [redirect a registry write](https://blogs.windows.com/windowsdeveloper/2023/06/14/public-preview-improve-win32-app-security-via-app-isolation/) to a private copy. In this example, the isolated app sees its new theme while other apps still see the original.
 
-![The app reads Dusk from its private copy. The original registry value stays Harbor.](windows-registry-copy.drawio.png)
+![The app reads Dusk from its private copy. The original registry value stays Harbor.](media/windows-registry-copy.drawio.png)
 
 Rustik [opens its private registry directly](../../src/config/package_registry.rs). Instances that share a data folder use `rustik-registry.lock` to coordinate saves.
 
@@ -156,7 +158,7 @@ If a local IRC server works in the desktop build but fails at `127.0.0.1` or `lo
 
 **Ident is off by default.** When you enable it, the IRC server can connect back to your PC during registration. The reply contains your alias in cleartext, sometimes before Rustik has verified the server's TLS certificate.
 
-![Rustik connects to IRC on TCP 6697. The server can make a separate ident connection back to TCP 113.](windows-irc-ident.drawio.png)
+![Rustik connects to IRC on TCP 6697. The server can make a separate ident connection back to TCP 113.](media/windows-irc-ident.drawio.png)
 
 Rustik [checks the peer address and both ports](ident.md#minimize-listener-exposure). The listener closes after the last registration. If a router mapping fails to renew in [Auto mode](ident.md#router-trust), Rustik falls back to Direct mode and stops accepting the old translated port. The router may keep the mapping until it expires.
 
@@ -176,44 +178,8 @@ Use `/cert assignments` to review which TLS hosts and ports get each identity. R
 
 ## Chat sessions and private input
 
-[Session state](../architecture.md#state-lifetime) and [input privacy](input.md#local-input) follow the same rules on every platform. Switching sessions changes the visible conversation. `/set` still edits the startup profile. See [endpoint selection](credentials.md#endpoint-selection) before sharing an identity.
+[Session state](../development/architecture.md#state-lifetime) and [input privacy](input.md#local-input) follow the same rules on every platform. Switching sessions changes the visible conversation. `/set` still edits the startup profile. See [endpoint selection](credentials.md#endpoint-selection) before sharing an identity.
 
 The [Windows input decoder](../../src/windows_input/vt.rs) times out incomplete navigation sequences so the next character can reach the draft. Certificate setup and export work can continue in the background. Finish pending setup in every session before quitting.
 
-## Process protections
-
-Before reading your profile, Rustik [asks Windows to restrict the running process](../../src/windows_security.rs). If a request fails, Rustik continues startup and tries the other protections.
-
-### DLL loading
-
-Opening a terminal in Downloads doesn't put that folder on Rustik's [library search path](https://learn.microsoft.com/en-us/windows/win32/dlls/dynamic-link-library-security). Putting `rustik.exe` itself there does. Keep the desktop executable in a trusted folder.
-
-![Windows prefers the System32 copy of a library and blocks remote and low-integrity copies.](windows-library-loading.drawio.png)
-
-Windows loads some libraries before Rustik starts. The desktop release embeds [search flags](https://learn.microsoft.com/en-us/cpp/build/reference/dependentloadflag?view=msvc-170) that exclude folders found only through the working directory or `PATH`. MSIX uses the [package dependency list](https://learn.microsoft.com/en-us/windows/win32/dlls/dynamic-link-library-search-order#search-order-for-packaged-apps) to find the Visual C++ runtime.
-
-Once Rustik starts, it asks Windows to prefer `System32`, allow explicitly registered folders, and block libraries from remote shares or files marked Low integrity.
-
-Rustik also asks Windows to [disable legacy DLL extension points](https://learn.microsoft.com/en-us/windows/win32/api/winnt/ns-winnt-process_mitigation_extension_point_disable_policy). This reduces opportunities for unrelated programs to inject DLLs through legacy hooks.
-
-### Executable memory
-
-Data Execution Prevention (DEP) blocks instruction fetches from a non-executable page. What if code asks Windows to change the page permissions first?
-
-[Arbitrary Code Guard](https://learn.microsoft.com/en-us/defender-endpoint/exploit-protection-reference#arbitrary-code-guard) stops a process from turning a page of chat text into executable code. Rustik asks Windows to prevent individual threads from opting out and other processes from weakening the rule. Code already running can still read and send messages.
-
-![Windows rejects a request to make the memory containing Hello! executable.](windows-code-guard.drawio.png)
-
-### Invalid handles
-
-Windows gives Rustik a handle when it opens a file. If a bug makes Rustik close the same handle twice, [strict handle checks](https://learn.microsoft.com/en-us/defender-endpoint/exploit-protection-reference#validate-handle-usage) raise an exception. An unhandled exception ends the process. Once enabled, these checks last until Rustik exits.
-
-![The first close releases the handle for servers.json. The second close raises an exception.](windows-handle-lifetime.drawio.png)
-
-### Protections built into the executable
-
-The [release builds](builds.md#windows) use address randomization, non-executable data pages, stack checks, and Control Flow Guard. On supported hardware, x64 can check return addresses against a second copy. ARM64 signs return addresses, including in functions that call no others.
-
-The compiler adds checks for some unsafe Rust operations. Native C code gets stricter stack checks on x64. On ARM64, the compiler clears eligible local variables before use. Linker warnings stop the build. The [binary tests](builds.md#what-the-release-build-adds) also look for personal folder names left over from the build.
-
-[Security model](README.md) · [Windows installation](../../packaging/windows/README.md) · [Troubleshooting](../troubleshooting.md)
+Continue with [DLL loading, executable memory and handles](windows-process.md#process-protections).

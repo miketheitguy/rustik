@@ -1,6 +1,6 @@
 # AppArmor on Ubuntu
 
-[Linux security](linux.md) · [Package installation](../../packaging/linux/README.md)
+[Documentation](../README.md) / [Security](README.md)
 
 A custom profile can fail before the first chat window opens. Check which program Ubuntu confined before changing any file permissions. The client and its optional ident helper have different jobs and separate access rules.
 

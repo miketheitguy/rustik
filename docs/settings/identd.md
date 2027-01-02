@@ -1,8 +1,8 @@
 # Temporary ident service
 
-Rustik can answer [RFC 1413](https://www.rfc-editor.org/rfc/rfc1413.html) queries while registering with an IRC server. It is off by default. **Ident sends the alias in cleartext, potentially before TLS verifies the IRC server.** Choose a pseudonym you are willing to disclose. Ident does not authenticate the server or the person behind an IP address.
+[Documentation](../README.md) / [Settings](README.md)
 
-[Documentation](README.md) · [Ident security decisions](security/ident.md)
+Rustik can answer [RFC 1413](https://www.rfc-editor.org/rfc/rfc1413.html) queries while registering with an IRC server. It is off by default. **Ident sends the alias in cleartext, potentially before TLS verifies the IRC server.** Choose a pseudonym you are willing to disclose. Ident does not authenticate the server or the person behind an IP address.
 
 ## Configuration
 
@@ -62,9 +62,9 @@ Gateway leases are temporary. If renewal fails, registrations sharing that liste
 
 ## Installation
 
-- **Windows** runs the worker inside Rustik. The [MSIX bundle](../packaging/windows/README.md) includes inbound and local-network access on x64 and ARM64. Configure ident in the same profile as the IRC connection.
-- **Linux** requires the matching [rustik-ident executable](../packaging/linux/README.md) beside rustik. The client starts it with a private inherited stream before applying client Landlock and seccomp rules. AppArmor can restrict both programs from launch. The worker restricts TCP binding to the configured port and requires Landlock ABI 6 or later plus the release's memory protection features. It receives aliases and connection data, never the profile, password or private keys. It exits on loss of the control stream.
-- **Linux gateway ports** default to 2189, 5000, 5431 and 49000 in Auto. If a router uses different UPnP description or control ports, verify them and replace [`LinuxSandbox.IdentGatewayPorts`](../packaging/linux/README.md#ident) in the JSON profile. Restart Rustik to apply the change. Direct always denies outbound TCP in the worker.
+- **Windows** runs the worker inside Rustik. The [MSIX bundle](../../packaging/windows/README.md) includes inbound and local-network access on x64 and ARM64. Configure ident in the same profile as the IRC connection.
+- **Linux** requires the matching [rustik-ident executable](../../packaging/linux/README.md) beside rustik. The client starts it with a private inherited stream before applying client Landlock and seccomp rules. AppArmor can restrict both programs from launch. The worker restricts TCP binding to the configured port and requires Landlock ABI 6 or later plus the release's memory protection features. It receives aliases and connection data, never the profile, password or private keys. It exits on loss of the control stream.
+- **Linux gateway ports** default to 2189, 5000, 5431 and 49000 in Auto. If a router uses different UPnP description or control ports, verify them and replace [`LinuxSandbox.IdentGatewayPorts`](../../packaging/linux/README.md#ident) in the JSON profile. Restart Rustik to apply the change. Direct always denies outbound TCP in the worker.
 - On Linux systems where [port 113 is privileged](https://docs.kernel.org/networking/ip-sysctl.html#ip-unprivileged-port-start), an administrator can grant `CAP_NET_BIND_SERVICE` only to a protected, administrator-owned installed copy of `rustik-ident`. Restrict who can execute it. Keep the client unprivileged. Manual forwarding to a high port in Direct mode needs no such capability. Rustik never requests elevation or installs a service.
 
-See the [test instructions](../tests/README.md) for loopback coverage and simulated gateways. Physical gateway compatibility and inbound access in a signed, installed MSIX need verification on the intended network.
+See the [test instructions](../../tests/README.md) for loopback coverage and simulated gateways. Physical gateway compatibility and inbound access in a signed, installed MSIX need verification on the intended network.

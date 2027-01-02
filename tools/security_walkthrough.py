@@ -6,7 +6,7 @@ from typing import NamedTuple
 
 from PIL import Image, ImageDraw, ImageFont
 
-OUT = Path(__file__).resolve().parents[1] / "docs/security"
+OUT = Path(__file__).resolve().parents[1] / "docs/security/media"
 FONTS = Path(os.environ.get("WINDIR", "C:/Windows")) / "Fonts"
 NAVY, PANEL, INK, MUTED = "#0c192b", "#192d47", "#f5f8ff", "#bbcee4"
 BLUE, GREEN, RED, GOLD, PURPLE = "#79caff", "#62edbb", "#ff918a", "#ffd079", "#c9aeff"
@@ -36,7 +36,7 @@ class FileSlide(NamedTuple):
 USER_SID = "S-1-5-21-111-222-333-1001"
 PACKAGE_SID = "S-1-15-2-101-202-303-404-505-606-707"
 
-# Numbering also indexes the incident sources in docs/security/windows.md.
+# Numbering also indexes the incident sources in docs/security/windows-cases.md.
 # Pairs introduce chapters. The three-field row draws the nested isolation diagram.
 SCENES = [
     ("AppContainer isolation", "Which files and processes can Rustik reach?"),

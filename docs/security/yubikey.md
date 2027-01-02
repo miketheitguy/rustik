@@ -1,12 +1,12 @@
 # YubiKey authorization and envelope v2
 
+[Documentation](../README.md) / [Security](README.md)
+
 Rustik stores an encrypted signing key in a file called an **envelope**. Copying that file alone leaves the key locked. To unlock it, Rustik asks an enrolled USB authenticator to verify the user. Rustik then uses the decrypted key in computer memory to prove the client's identity during TLS.
 
 This distinction matters on a shared computer. The USB device helps protect a stolen file. A compromised client could still use the key while it is unlocked. [Unplugging the device](#limit-authorization-reuse) does not cancel an authorization already granted.
 
 The rest of this page describes the version 2 file format. The device's FIDO2 credential supplies a reproducible secret for a particular input through a pseudorandom function (PRF). The separate IRC signing key signs the TLS handshake.
-
-[Security model](README.md) · [Enroll or recover](../yubikey.md) · [Hardware verification](../../tests/README.md#yubikey-verification)
 
 ## Derive a key-specific input
 
@@ -44,7 +44,7 @@ A malformed output fails enrollment.
 2. Derive a 32-byte wrapping key with HKDF-SHA-256 from the PRF output and a fresh 32-byte salt. The domain string is `rustik.invalid\0IRC EXTERNAL\0FIDO2 PRF\0AES-256-GCM\0v2`.
 3. Encrypt the seed with AES-256-GCM and a fresh 12-byte nonce. Authenticate the serialized header, including version, algorithm, certificate, credential ID and public key, salt, and nonce.
 4. Decrypt locally with the same wrapping key and verify the recovered key matches the certificate before saving. This avoids another hardware prompt. Only a later independent unlock proves the authenticator can reproduce the result.
-5. Pin the exact file bytes by SHA-256 and the certificate by SHA-512. Reformatting the JSON invalidates the file pin. Version 1 random-input files require [re-enrollment](../yubikey.md#replace-a-version-1-identity).
+5. Pin the exact file bytes by SHA-256 and the certificate by SHA-512. Reformatting the JSON invalidates the file pin. Version 1 random-input files require [re-enrollment](../accounts/yubikey.md#replace-a-version-1-identity).
 
 The file contains public metadata. Copies can reveal that identities share a credential. A second copy of the file alone does not provide an independent recovery key.
 
@@ -52,7 +52,7 @@ The file contains public metadata. Copies can reveal that identities share a cre
 
 Rustls can resolve a certificate request before authenticating the server. [The deferred signer](../../src/tls/deferred.rs) exposes the public certificate and supported signing scheme first. Only the signature callback requests an unlock. A missing request, incompatible signature scheme, or failed server verification should cause zero prompts.
 
-Rustik disables TLS resumption for this provider. If the server accepts TLS without a client signature, Rustik continues to SASL EXTERNAL. A declined unlock or failed signature allows [one fresh TLS connection](../happy-eyeballs.md#what-happens-when-you-connect) without a client certificate. Handshake and hardware work run on separate blocking workers. The 120-second authorization budget is separate from the 20-second TLS network budget.
+Rustik disables TLS resumption for this provider. If the server accepts TLS without a client signature, Rustik continues to SASL EXTERNAL. A declined unlock or failed signature allows [one fresh TLS connection](../development/happy-eyeballs.md#what-happens-when-you-connect) without a client certificate. Handshake and hardware work run on separate blocking workers. The 120-second authorization budget is separate from the 20-second TLS network budget.
 
 ## Limit authorization reuse
 

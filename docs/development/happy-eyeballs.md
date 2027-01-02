@@ -1,29 +1,29 @@
 # Happy Eyeballs v3 for IRC
 
-[Documentation](README.md) · [Current dialer](architecture.md#connection-lifecycle)
+[Documentation](../README.md) / [Development](README.md)
 
 ## What happens when you connect
 
-Rustik uses an IRC-specific [Happy Eyeballs dialer](../src/session/dial.rs) automatically. If one route stalls, another address can connect before the 20-second dial timeout. A second TCP connection may appear in server logs. Only one receives IRC registration.
+Rustik uses an IRC-specific [Happy Eyeballs dialer](../../src/session/dial.rs) automatically. If one route stalls, another address can connect before the 20-second dial timeout. A second TCP connection may appear in server logs. Only one receives IRC registration.
 
 The implementation follows the TCP and TLS design in [draft 06](https://datatracker.ietf.org/doc/html/draft-ietf-happy-happyeyeballs-v3-06). It uses the selected host, port and transport. It does not perform HTTP, QUIC or IRC service discovery.
 
-1. The [system resolver](../src/session/dial/resolve.rs) requests IPv6 and IPv4 independently. Numeric addresses skip DNS. While answers are pending, Rustik prefers IPv6 unless only IPv4 has a default route. If the other family answers first, Rustik waits up to 25 ms for the preferred family. A negative answer ends the wait.
+1. The [system resolver](../../src/session/dial/resolve.rs) requests IPv6 and IPv4 independently. Numeric addresses skip DNS. While answers are pending, Rustik prefers IPv6 unless only IPv4 has a default route. If the other family answers first, Rustik waits up to 25 ms for the preferred family. A negative answer ends the wait.
 2. Rustik ranks addresses by route availability, scope, label and precedence. It preserves interface scope IDs, removes duplicates and alternates families when possible. The next attempt normally starts after 250 ms. Failure of the latest attempt advances the timer. An older failure leaves it alone.
-3. Each session owns at most two attempts. When both slots are busy and another address is waiting, the oldest pending TCP attempt can give way after one second, or four seconds with ident. When [ident](identd.md) is enabled, each attempt owns a separate registration. Losing registrations end when the attempt is dropped.
-4. For explicit plaintext IRC the first confirmed TCP connection wins. For TLS, Rustik verifies the original hostname using [system trust](security/transport.md). It allows 500 ms after TCP success before starting another attempt and keeps at most one standby. A network failure or a three-second handshake stall can promote a standby. All handshakes share a 20-second network budget.
+3. Each session owns at most two attempts. When both slots are busy and another address is waiting, the oldest pending TCP attempt can give way after one second, or four seconds with ident. When [ident](../settings/identd.md) is enabled, each attempt owns a separate registration. Losing registrations end when the attempt is dropped.
+4. For explicit plaintext IRC the first confirmed TCP connection wins. For TLS, Rustik verifies the original hostname using [system trust](../security/transport.md). It allows 500 ms after TCP success before starting another attempt and keeps at most one standby. A network failure or a three-second handshake stall can promote a standby. All handshakes share a 20-second network budget.
 5. Client certificate selection or deferred YubiKey authorization ends address racing. If local signing fails or you decline a signing prompt during TLS, Rustik opens one fresh connection to the same address and port without a client certificate. It uses the remaining network budget, excluding signing time, and verifies the original hostname again. Server certificate errors and TLS alerts stop the connection. Rustik never switches to plaintext. It releases losing sockets before sending CAP, PASS, NICK or USER.
 
 ## Remaining limitations
 
-- The [route checks](../src/session/dial/route.rs) use UDP source selection without sending packets. They implement part of RFC 6724 and rely on system ordering for ties. A change of default source address can interrupt dialing. DNS-only and split-tunnel VPN changes can escape detection. Use `/reconnect` to start fresh. Rustik keeps no address or prefix cache between dials.
+- The [route checks](../../src/session/dial/route.rs) use UDP source selection without sending packets. They implement part of RFC 6724 and rely on system ordering for ties. A change of default source address can interrupt dialing. DNS-only and split-tunnel VPN changes can escape detection. Use `/reconnect` to start fresh. Rustik keeps no address or prefix cache between dials.
 - For eligible public IPv4 answers without a route, Rustik can discover a NAT64 prefix from paired `ipv4only.arpa.` answers and synthesize an IPv6 destination. It does not read router advertisements, translate literals or fully normalize DNS64 answers across provisioning domains.
 - Cancellation discards late answers. Native lookups already running can finish in the background. Up to 32 calls can occupy blocking workers.
 - The dialer bounds each family to 64 distinct results. A slow path can lose its slot before a delayed response arrives. Live NAT64, VPN transitions, installed MSIX, confined dual-stack lookups, ARM64 runtime and physical signing devices still need validation.
 
 ## Verify the dialer
 
-Run `cargo test --locked session::dial` on a host with IPv4 and IPv6 loopback. The [tests](../src/session/dial/tests.rs) cover resolver timing, late failures, ident cancellation, TLS stalls, early disconnects and certificate rejection. The [route tests](../src/session/dial/route.rs) use synthetic NAT64 prefixes. These checks do not establish full draft conformance or predict public network latency.
+Run `cargo test --locked session::dial` on a host with IPv4 and IPv6 loopback. The [tests](../../src/session/dial/tests.rs) cover resolver timing, late failures, ident cancellation, TLS stalls, early disconnects and certificate rejection. The [route tests](../../src/session/dial/route.rs) use synthetic NAT64 prefixes. These checks do not establish full draft conformance or predict public network latency.
 
 The Windows desktop and MSIX-feature suites passed on x64. The Linux x86-64 suite passed in a loopback-only network namespace. On the default WSL network, three ident worker tests failed during mapping and listener cleanup. When reproducing those failures, isolate the network while preserving the original user and system file ownership for trust checks.
 

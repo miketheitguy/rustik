@@ -1,8 +1,8 @@
 # Servers and sessions
 
-A server session owns its connection, channels, and private conversations. Use `/connections` to find a server and **Tab** to switch conversations within it. Rustik supports up to 16 sessions.
+[Documentation](../README.md) / [Chat](README.md)
 
-[Documentation](README.md) · [Commands](commands.md) · [Connection security](security/transport.md)
+A server session owns its connection, channels, and private conversations. Use `/connections` to find a server and **Tab** to switch conversations within it. Rustik supports up to 16 sessions.
 
 ## Autoconnect
 
@@ -14,7 +14,7 @@ Rustik starts offline by default. Type `/connect` to use your saved server now. 
 
 At the next launch Rustik opens one session per checked network in directory order, up to 16. Use `/connections` and `/switch 2` to move between them. Uncheck all networks to start offline again. If you manually enable more than 16, Rustik stays offline until you reduce the selection.
 
-**Debug a missing connection.** Use `/connections` to distinguish an offline session from an inactive one. Check the preferred URL with `/servers show Office` and compare it with `/cert assignments`. A changed endpoint can trigger the [assignment check](security/credentials.md#endpoint-selection) before Rustik opens a socket. For the implementation, follow [the startup path](architecture.md#startup).
+**Debug a missing connection.** Use `/connections` to distinguish an offline session from an inactive one. Check the preferred URL with `/servers show Office` and compare it with `/cert assignments`. A changed endpoint can trigger the [assignment check](../security/credentials.md#endpoint-selection) before Rustik opens a socket. For the implementation, follow [the startup path](../development/architecture.md#startup).
 
 ## Connect or switch
 
@@ -46,15 +46,15 @@ Connecting to another destination while online leaves the original session runni
 
 Windows and Linux support **6660–6669, 6697, and 7000** by default. Choose the transport explicitly on any of these ports. For example, `/connect ircs://irc.example.org:6667` uses TLS and `/connect irc://irc.example.org:7000` sends plaintext. Use the transport the server offers. A bare hostname with a port uses TLS.
 
-For a hostname, Rustik [tries IPv6 and IPv4 addresses](happy-eyeballs.md) automatically. If one route stalls, another address can connect while the first is pending. After changing VPNs, use `/reconnect` to refresh the addresses.
+For a hostname, Rustik [tries IPv6 and IPv4 addresses](../development/happy-eyeballs.md) automatically. If one route stalls, another address can connect while the first is pending. After changing VPNs, use `/reconnect` to refresh the addresses.
 
 URLs accept bracketed IPv6 addresses and one UTF-8 channel. Rustik rejects embedded credentials. A failed TLS handshake never triggers a plaintext retry. Check **F2** before sending private information.
 
-The startup password, automatic joins, and SASL settings stay with the configured TLS endpoint. Use [certificate assignments](authentication.md#assign-certificates-to-networks) to authenticate elsewhere.
+The startup password, automatic joins, and SASL settings stay with the configured TLS endpoint. Use [certificate assignments](../accounts/authentication.md#assign-certificates-to-networks) to authenticate elsewhere.
 
 ## Edit the directory
 
-Rustik seeds `servers.json` from the [bundled list](../servers.json) on first use and rereads it on lookup. Use `/servers show Libera.Chat` to check the order. Rustik keeps the order within each transport and puts TLS first.
+Rustik seeds `servers.json` from the [bundled list](../../servers.json) on first use and rereads it on lookup. Use `/servers show Libera.Chat` to check the order. Rustik keeps the order within each transport and puts TLS first.
 
 | Platform | Directory |
 | --- | --- |
@@ -71,7 +71,7 @@ An array of URLs keeps the network manual. The menu saves enabled networks with 
 }
 ```
 
-On Linux, restart after introducing a port outside the [startup port list](security/linux.md#network-access). Editing the directory cannot widen the running sandbox.
+On Linux, restart after introducing a port outside the [startup port list](../security/linux.md#network-access). Editing the directory cannot widen the running sandbox.
 
 ## Service routing
 
@@ -83,4 +83,4 @@ Use `/services` for live destinations and `/config ServiceAliases` for saved map
 
 Each mapping applies to both spellings of a shortcut. Use one nickname or a network-supported `nick@server` target. A JSON `null` disables the pair. A URL rule takes precedence over a network rule for the same service. Names come from the local server list. Direct URLs and startup profiles inherit network rules only when the endpoint uniquely matches a directory entry. `/unset ServiceAliases` restores the defaults on restart.
 
-Use [SASL](authentication.md) for automatic sign-in. A shortcut such as `/ns` sends a message to a network service. Its destination matters when you supply account information.
+Use [SASL](../accounts/authentication.md) for automatic sign-in. A shortcut such as `/ns` sends a message to a network service. Its destination matters when you supply account information.

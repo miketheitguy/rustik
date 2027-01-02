@@ -1,14 +1,16 @@
 # Credential scope and key custody
 
+[Documentation](../README.md) / [Security](README.md)
+
 A client certificate is a public identifier. Its matching private key lets you prove that the certificate belongs to you by signing data during the secure connection. A copy of the public certificate alone cannot produce that signature.
 
 Two decisions protect different parts of your identity. **Endpoint selection** determines which server can ask Rustik to use the identity. **Key custody** determines where the private key lives and which component can sign. Even a key that never leaves a device can identify you across networks if you reuse the same certificate.
 
-[Security model](README.md) · [Configure sign-in](../authentication.md) · [Certificate commands](../certificates.md)
+[Endpoint rules](#endpoint-selection) · [Windows providers](#windows-providers) · [Linux providers](#linux-providers) · [Export](#export-protection)
 
 ## Endpoint selection
 
-![Matching TLS endpoints can use the saved login. Another endpoint can use its own assigned identity. An unassigned endpoint receives no profile secrets.](identity.drawio.png)
+![Matching TLS endpoints can use the saved login. Another endpoint can use its own assigned identity. An unassigned endpoint receives no profile secrets.](media/identity.drawio.png)
 
 **Example.** Your profile names `irc.example.org:6697`. You enable Office in `/networks`. If Office points to `irc.example.org:7001`, the matching hostname alone cannot authorize the profile password. If you pinned a different client certificate to Office, Rustik checks that assignment before signing in.
 
@@ -52,7 +54,7 @@ A direct TLS URL can still match the same pinned endpoint after a rename. A matc
 
 ### Windows providers
 
-[Watch the Windows key providers (53 s)](msix-key-providers.gif) · [Certificate commands](../certificates.md)
+[Watch the Windows key providers (53 s)](media/msix-key-providers.gif) · [Certificate commands](../accounts/certificates.md)
 
 [Setup](../../src/cert/windows/setup.rs) checks Windows Hello availability and probes an unfinalized Passport RSA key. For VBS it checks the provider isolation flag and probes P-256 isolation. These probes rank options without keeping a test key. Enrollment still depends on consent, hardware, algorithm support, and policy.
 

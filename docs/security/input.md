@@ -1,10 +1,10 @@
 # IRC input and terminal privacy
 
+[Documentation](../README.md) / [Security](README.md)
+
 A terminal uses the same stream for visible text and instructions such as moving the cursor. A remote user who sets a channel topic should have no control over your terminal. Rustik checks message boundaries before decoding text and decides which formatting reaches the screen.
 
 [Follow an example message](message.md) for the design rationale. For an accidental disclosure, start with [what stays in local history](#local-input).
-
-[Security model](README.md) · [Controls](../commands.md) · [Protocol coverage](../../COMPATIBILITY.md)
 
 ## Incoming bytes
 
@@ -45,7 +45,7 @@ See [chat state](../../src/chat.rs), [input history](../../src/chat/recall.rs), 
 - A local echo means the batch entered the queue. A later write can still fail.
 - [Reply routing](../../src/replies.rs) tracks the original conversation. If you close it, a delayed reply goes to the server window even if you reopen a chat with the same name.
 - Use `/names` to refresh an incomplete roster. Check server replies before relying on a stale ban or exception list.
-- [Reconnect](../servers.md#connect-or-switch) preserves drafts for the same destination. Reusing the session for a different host, port or transport resets conversation state.
+- [Reconnect](../chat/servers.md#connect-or-switch) preserves drafts for the same destination. Reusing the session for a different host, port or transport resets conversation state.
 
 ## Automatic responses
 

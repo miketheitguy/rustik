@@ -1,5 +1,7 @@
 # Transport and IRC registration
 
+[Documentation](../README.md) / [Security](README.md)
+
 You can see a welcome message and still be a guest. To understand why, follow the three decisions Rustik and the server make during a secure connection.
 
 | Question | What answers it | What success means |
@@ -10,18 +12,16 @@ You can see a welcome message and still be a guest. To understand why, follow th
 
 **If sign-in fails**, the mechanism matters. Rustik stops login when a required password exchange (PLAIN) fails. If certificate-based sign-in (EXTERNAL) fails, Rustik warns you and the server may still welcome you as a guest. Rustik never switches to a password automatically.
 
-[Security model](README.md) · [Server selection](../servers.md) · [Account setup](../authentication.md)
-
 ## Destination and trust
 
 1. [Resolve the destination](../../src/servers.rs). Network names prefer `ircs://`. The startup profile uses TLS. A plaintext-only directory entry or explicit `irc://` selects plaintext.
 2. [Apply endpoint policy](../../src/session.rs). Compare transport, host, and port before carrying over startup secrets. A numeric IP obtained from DNS does not replace the selected TLS name.
 3. [Validate the server](../../src/tls.rs). Rustik verifies the configured server name. On [Windows desktop and MSIX](windows.md#certificate-access), Rustik uses the Windows certificate chain engine and trust store. On [Linux](linux.md#certificate-files-and-native-libraries), rustls verifies the chain against the system CA bundle loaded at startup. Rustik rejects `CaFile` on all platforms and has no embedded fallback roots.
-4. [Begin IRC registration](../../src/login.rs) only after the selected transport succeeds. The [dialer](../happy-eyeballs.md) can switch addresses on a transport stall or network failure before client authentication. Certificate rejection and TLS protocol errors end the connection. A user must explicitly select a different transport.
+4. [Begin IRC registration](../../src/login.rs) only after the selected transport succeeds. The [dialer](../development/happy-eyeballs.md) can switch addresses on a transport stall or network failure before client authentication. Certificate rejection and TLS protocol errors end the connection. A user must explicitly select a different transport.
 
 Server trust applies across endpoints. Client certificates, including those in the Windows Personal store, identify you to a server. They do not establish trust in that server.
 
-![Windows uses its platform verifier. Linux loads the CA bundle at startup and verifies against the retained roots after confinement.](trust.drawio.png)
+![Windows uses its platform verifier. Linux loads the CA bundle at startup and verifies against the retained roots after confinement.](media/trust.drawio.png)
 
 **Debug a trust change.** On Linux, [startup](../../src/linux/trust.rs) opens the system bundle once. A reconnect shares that in-memory set. Restart after updating the bundle. On Windows, [the TLS builder](../../src/tls.rs) delegates server verification to the platform. Importing a client certificate into the Personal store solves a different problem.
 

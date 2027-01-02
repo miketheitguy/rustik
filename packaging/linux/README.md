@@ -104,9 +104,9 @@ The Debian package requires `ca-certificates`. Rustik loads `/etc/ssl/certs/ca-c
 
 Use real file paths for client PEM files and PIN files. Rustik rejects symbolic links and parent traversal in those paths. For libfido2 and PKCS#11, the resolved library file and all its parent directories must be owned by root and must not permit group or other writes. See [Linux file and library checks](../../docs/security/linux.md#certificate-files-and-native-libraries).
 
-The [certificate manager](../../docs/certificates.md#linux-pem-files) runs in the client. Only load PKCS#11 libraries you trust with the full application and its secrets. The module initializes and opens the selected key before Landlock and seccomp take effect. Rustls signs using the retained session under the sandbox and verifies each returned signature against the selected public certificate. Device prompts can block the client. A provider that needs to reopen a device, load plugins or start threads later can fail under isolation.
+The [certificate manager](../../docs/accounts/certificates.md#linux-pem-files) runs in the client. Only load PKCS#11 libraries you trust with the full application and its secrets. The module initializes and opens the selected key before Landlock and seccomp take effect. Rustls signs using the retained session under the sandbox and verifies each returned signature against the selected public certificate. Device prompts can block the client. A provider that needs to reopen a device, load plugins or start threads later can fail under isolation.
 
-For [YubiKey identities](../../docs/yubikey.md), connect the original and any backup USB keys before launch. Rustik filters sysfs for the USB Yubico vendor ID and FIDO HID report descriptor. It opens up to four matching devices with the system libfido2 runtime before confinement. Existing handles remain available to the process. No new raw device, sysfs or ioctl permissions are added. A device change requires restarting Rustik. The terminal PIN buffer uses locked, dump-excluded pages. Enrollment and unlocking run in a blocking worker. PIN cancellation during a device call discards its result when the call returns. The encrypted files use exclusive creation with mode 0600 under `~/.rustik`.
+For [YubiKey identities](../../docs/accounts/yubikey.md), connect the original and any backup USB keys before launch. Rustik filters sysfs for the USB Yubico vendor ID and FIDO HID report descriptor. It opens up to four matching devices with the system libfido2 runtime before confinement. Existing handles remain available to the process. No new raw device, sysfs or ioctl permissions are added. A device change requires restarting Rustik. The terminal PIN buffer uses locked, dump-excluded pages. Enrollment and unlocking run in a blocking worker. PIN cancellation during a device call discards its result when the call returns. The encrypted files use exclusive creation with mode 0600 under `~/.rustik`.
 
 The managed certificate directory is next to the JSON profile. Keep it private (0700) and dedicated to Rustik. Startup reads the public catalogue and loads the selected managed key. Landlock permits directory and file creation and writes there for `/cert create`. The client creates files with mode 0400 and exclusive creation. Export grants read access to the individually checked private key files present at startup. Rustik retains newly generated keys in locked, non-dumpable memory until exit. The client seccomp policy permits `mlock` for mappings up to 16 KiB per call. The directory receives no general read, enumeration, removal or truncation rights. Keep it separate from the writable theme and server tree.
 
@@ -124,7 +124,7 @@ CARGO_TARGET_DIR="$PWD/target/linux-bfd" RUSTIK_CFI=0 bash packaging/linux/relea
 
 The [CFI exceptions](cfi.ignore) cover Rust's dynamic lookup of glibc's private `__pthread_get_minstack`, the cryptoki context and session wrappers, two cryptoki-sys entry points and the libfido2 FFI module. Vendor function tables come from independently compiled shared libraries outside Rust's CFI type metadata. The matching functions lack indirect-call checking even when used with a trusted provider. The release flags include a digest of the exception list to force recompilation after changes. Recheck these exceptions with the [CFI, SoftHSM, FIDO2 and terminal tests](../../tests/README.md) after updating Rust, cryptoki, libfido2 or glibc.
 
-The release script builds a separate CFI probe under `release/examples`. Distribute the client and, for [optional ident](../../docs/identd.md), the matching `rustik-ident` worker from the same release directory. Exclude the probe.
+The release script builds a separate CFI probe under `release/examples`. Distribute the client and, for [optional ident](../../docs/settings/identd.md), the matching `rustik-ident` worker from the same release directory. Exclude the probe.
 
 ### Ident
 
@@ -152,7 +152,7 @@ Run Rustik as a regular user with a trusted profile and no unrelated open files.
 
 Strict mode requires Linux 6.12 or later, Landlock ABI 6 or higher, procfs, synchronized seccomp filters, memory-deny-write-execute (MDWE), `mseal`, and enough locked memory for configured passwords. See [mode requirements](../../docs/security/linux.md#strict-and-compatibility-modes) before choosing Compatibility.
 
-To use a different IRC port, [edit `LinuxSandbox.ExtraPorts` and restart](../../docs/configuration.md#linux-sandbox-settings). Keep Strict mode. Use `IdentGatewayPorts` only for the helper's router connections.
+To use a different IRC port, [edit `LinuxSandbox.ExtraPorts` and restart](../../docs/settings/sandbox.md#linux-sandbox-settings). Keep Strict mode. Use `IdentGatewayPorts` only for the helper's router connections.
 
 ## Landlock policy and its limits
 

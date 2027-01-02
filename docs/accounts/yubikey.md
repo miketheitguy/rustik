@@ -1,8 +1,8 @@
 # YubiKey enrollment and recovery
 
-Use a USB FIDO2 credential to unlock an encrypted IRC signing key on Windows or Linux. You need **both** the authenticator and the matching Rustik file. For YubiKey PIV on Linux, see [PKCS#11](certificates.md#linux-pkcs11).
+[Documentation](../README.md) / [Accounts](README.md)
 
-[Documentation](README.md) · [SASL EXTERNAL](authentication.md) · [Cryptographic design](security/yubikey.md)
+Use a USB FIDO2 credential to unlock an encrypted IRC signing key on Windows or Linux. You need **both** the authenticator and the matching Rustik file. For YubiKey PIV on Linux, see [PKCS#11](certificates.md#linux-pkcs11).
 
 ## Before you begin
 

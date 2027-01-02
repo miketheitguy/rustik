@@ -1,10 +1,10 @@
 # Temporary ident access
 
+[Documentation](../README.md) / [Security](README.md)
+
 Most of the time Rustik starts the connection. Some IRC networks also call back to ask which user opened it. This older protocol, [ident](https://www.rfc-editor.org/rfc/rfc1413.html), adds an incoming connection to a client that would otherwise only need to connect out for IRC.
 
 **Leave ident disabled unless the network requires it.** The reply contains a chosen alias in plaintext, even when IRC uses TLS. Anyone who can observe the callback can read that alias. Avoid real account names and secrets. An alias does not prove ownership of an IRC account.
-
-[Security model](README.md) · [Configuration and reachability](../identd.md)
 
 ## Trace a callback
 
@@ -53,4 +53,4 @@ Both address families use remote TCP 113. Auto requires local TCP 113 too. This 
 
 PCP can report an outbound port translation. NAT-PMP is an IPv4 fallback for an unsupported PCP version. UPnP IGD provides another path when supported. [Gateway code](../../src/ident/gateway.rs) and [IGD checks](../../src/ident/igd.rs) constrain discovery and control traffic. A mapped port may still admit other hosts, so application peer checks remain mandatory.
 
-A shared public IP, port translation, or firewall can prevent a match. Lease deletion is best effort. Ident failure does not disable TLS or stop ordinary IRC use. See [reachability](../identd.md#reachability) and the [loopback tests](../../tests/ident.py).
+A shared public IP, port translation, or firewall can prevent a match. Lease deletion is best effort. Ident failure does not disable TLS or stop ordinary IRC use. See [reachability](../settings/identd.md#reachability) and the [loopback tests](../../tests/ident.py).
