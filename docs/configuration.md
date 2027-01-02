@@ -95,7 +95,7 @@ The names and mode values are case-sensitive. Each list applies to a different p
 | Field | When to change it |
 | --- | --- |
 | `Mode` | `Strict` is the default. Choose `Compatibility` only if you accept weaker protection on a system missing required features. |
-| `ExtraPorts` | Add up to 128 TCP ports from 1 to 65535 for IRC. Rustik already includes 6667, 6697, the profile port, certificate assignment ports, and server directory ports. The combined limit is 512 distinct IRC ports. |
+| `ExtraPorts` | Add up to 128 TCP ports from 1 to 65535 for IRC. Rustik already includes 6660–6669, 6697, 7000, the profile port, certificate assignment ports, and server directory ports. The combined limit is 512 distinct IRC ports. |
 | `IdentGatewayPorts` | In [Auto mode](identd.md#configuration), replace the helper's default router ports `[2189, 5000, 5431, 49000]` with up to 16 verified TCP ports from 1 to 65535. Use `[]` to block all outgoing TCP from the helper. UDP router requests can still work. Direct always blocks outgoing TCP. |
 
 Allowing a port applies to any host using that port. The list doesn't select a server, turn on ident, or change where Rustik sends credentials. See [Linux network access](security/linux.md#network-access).

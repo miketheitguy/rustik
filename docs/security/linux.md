@@ -163,7 +163,7 @@ Landlock checks the port. It can't tell which IRC server you meant to reach. If 
 <details>
 <summary>IRC ports and DNS</summary>
 
-The [startup list](../../src/linux.rs) includes TCP 6667 and 6697, the profile port, certificate assignment ports, server directory ports, and up to 128 extra ports. The combined limit is 512 distinct IRC ports.
+The [startup list](../../src/linux.rs) includes TCP 6660–6669, 6697, 7000, the profile port, certificate assignment ports, server directory ports, and up to 128 extra ports. The combined limit is 512 distinct IRC ports.
 
 DNS can use TCP 53. From Landlock ABI 10, the client can send UDP only to port 53, using a local port chosen by Linux. On older kernels, Landlock doesn't restrict UDP ports.
 

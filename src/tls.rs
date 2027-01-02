@@ -83,7 +83,7 @@ fn configured(options: &Config, deferred: Option<&deferred::Identity>) -> Result
     );
     if let (Some(Identity::YubiKey(selection)), Some(u)) = (identity, deferred) {
         ensure!(
-            selection.matches(&u.locked.cert),
+            selection.matches(u.cert.cert[0].as_ref()),
             "Unexpected client certificate"
         );
     }
@@ -118,12 +118,11 @@ fn configured(options: &Config, deferred: Option<&deferred::Identity>) -> Result
     } else {
         versions
     };
-    let versions =
-        if deferred.is_some_and(|u| u.locked.algorithm == crate::vault::Algorithm::MlDsa87) {
-            &versions[..1]
-        } else {
-            versions
-        };
+    let versions = if deferred.is_some_and(|u| u.algorithm == crate::vault::Algorithm::MlDsa87) {
+        &versions[..1]
+    } else {
+        versions
+    };
     let builder =
         ClientConfig::builder_with_provider(Arc::new(provider)).with_protocol_versions(versions)?;
     #[cfg(target_os = "linux")]
@@ -184,34 +183,122 @@ fn configured(options: &Config, deferred: Option<&deferred::Identity>) -> Result
     }
 }
 
-pub async fn connect(
-    options: &Config,
-    tcp: TcpStream,
+use tokio_rustls::rustls::{SignatureScheme, client::ResolvesClientCert, sign::CertifiedKey};
+
+#[derive(Debug, Clone)]
+pub struct Commit(tokio::sync::watch::Sender<bool>);
+impl Commit {
+    fn set(&self) {
+        self.0.send_replace(true);
+    }
+    pub fn started(&self) -> bool {
+        *self.0.borrow()
+    }
+    pub async fn wait(&self) {
+        let _ = self.0.subscribe().wait_for(|started| *started).await;
+    }
+}
+
+pub type Stop = Arc<tokio::sync::Notify>;
+
+async fn stalled(stop: &Stop, committed: &Commit) -> std::io::Error {
+    stop.notified().await;
+    if committed.started() {
+        std::future::pending::<()>().await;
+    }
+    std::io::ErrorKind::TimedOut.into()
+}
+
+// Stop racing conservatively at client certificate selection. The platform
+// provider may require interactive consent during synchronous signing.
+#[derive(Debug)]
+struct ClientAuth(Arc<dyn ResolvesClientCert>, Commit);
+impl ResolvesClientCert for ClientAuth {
+    fn has_certs(&self) -> bool {
+        self.0.has_certs()
+    }
+    fn resolve(&self, issuers: &[&[u8]], schemes: &[SignatureScheme]) -> Option<Arc<CertifiedKey>> {
+        self.1.set();
+        self.0.resolve(issuers, schemes)
+    }
+}
+
+pub struct Handshake<'a> {
+    options: &'a Config,
     locked: Option<crate::vault::Locked>,
-) -> Result<(TlsStream<TcpStream>, String)> {
-    let host = options.server.as_str();
-    let name = ServerName::try_from(host.to_owned())?;
-    let deferred = locked.map(deferred::Identity::new);
-    let connector = TlsConnector::from(Arc::new(configured(options, deferred.as_ref())?));
-    let limit = Duration::from_secs(20);
-    let tls = match deferred {
-        Some(identity) => identity.connect(connector, name, tcp, limit).await?,
-        None => timeout(limit, connector.connect(name, tcp))
-            .await
-            .context("TLS handshake timed out")?
-            .context("TLS handshake failed")?,
-    };
-    let (_, session) = tls.get_ref();
-    let version = match session.protocol_version() {
-        Some(ProtocolVersion::TLSv1_3) => "TLS 1.3",
-        Some(ProtocolVersion::TLSv1_2) => "TLS 1.2",
-        _ => anyhow::bail!("Unexpected TLS version"),
-    };
-    let group = session
-        .negotiated_key_exchange_group()
-        .context("Missing negotiated group")?
-        .name();
-    Ok((tls, format!("{version} {group:?}")))
+    connector: Option<TlsConnector>,
+    pub committed: Commit,
+}
+
+impl<'a> Handshake<'a> {
+    pub fn new(options: &'a Config, locked: Option<crate::vault::Locked>) -> Result<Self> {
+        let committed = Commit(tokio::sync::watch::channel(false).0);
+        // Acquire a platform key at most once across all transport attempts.
+        let connector = if locked.is_none() {
+            let mut config = configured(options, None)?;
+            if config.client_auth_cert_resolver.has_certs() {
+                config.client_auth_cert_resolver = Arc::new(ClientAuth(
+                    config.client_auth_cert_resolver,
+                    committed.clone(),
+                ));
+            }
+            Some(TlsConnector::from(Arc::new(config)))
+        } else {
+            None
+        };
+        Ok(Self {
+            options,
+            locked,
+            connector,
+            committed,
+        })
+    }
+
+    pub async fn connect(
+        &mut self,
+        tcp: TcpStream,
+        limit: Duration,
+        stop: Stop,
+    ) -> Result<(TlsStream<TcpStream>, String)> {
+        let name = ServerName::try_from(self.options.server.clone())?;
+        let tls = match &self.connector {
+            None => {
+                let identity = deferred::Identity::new(
+                    self.locked.as_ref().context("Missing YubiKey identity")?,
+                );
+                let connector =
+                    TlsConnector::from(Arc::new(configured(self.options, Some(&identity))?));
+                identity
+                    .connect(
+                        connector,
+                        name,
+                        tcp,
+                        limit,
+                        &mut self.locked,
+                        (stop, self.committed.clone()),
+                    )
+                    .await?
+            }
+            Some(connector) => tokio::select! {
+                biased;
+                result = timeout(limit, connector.connect(name, tcp)) => result
+                    .context("TLS handshake timed out")?
+                    .context("TLS handshake failed")?,
+                error = stalled(&stop, &self.committed) => return Err(error.into()),
+            },
+        };
+        let (_, session) = tls.get_ref();
+        let version = match session.protocol_version() {
+            Some(ProtocolVersion::TLSv1_3) => "TLS 1.3",
+            Some(ProtocolVersion::TLSv1_2) => "TLS 1.2",
+            _ => anyhow::bail!("Unexpected TLS version"),
+        };
+        let group = session
+            .negotiated_key_exchange_group()
+            .context("Missing negotiated group")?
+            .name();
+        Ok((tls, format!("{version} {group:?}")))
+    }
 }
 
 #[cfg(test)]

@@ -9,7 +9,7 @@ Rustik separates reaching a TCP endpoint, authenticating a TLS peer, and signing
 1. [Resolve the destination](../../src/servers.rs). Network names prefer `ircs://`. The startup profile uses TLS. A plaintext-only directory entry or explicit `irc://` selects plaintext.
 2. [Apply endpoint policy](../../src/session.rs). Compare transport, host, and port before carrying over startup secrets. A numeric IP obtained from DNS does not replace the selected TLS name.
 3. [Validate the server](../../src/tls.rs). Rustik verifies the configured server name. On [Windows desktop and MSIX](windows.md#certificate-access), Rustik uses the Windows certificate chain engine and trust store. On [Linux](linux.md#certificate-files-and-native-libraries), rustls verifies the chain against the system CA bundle loaded at startup. Rustik rejects `CaFile` on all platforms and has no embedded fallback roots.
-4. [Begin IRC registration](../../src/login.rs) only after the selected transport succeeds. TLS errors stop the attempt. A user must explicitly select a different transport.
+4. [Begin IRC registration](../../src/login.rs) only after the selected transport succeeds. The [dialer](../happy-eyeballs.md) can switch addresses on a transport stall or network failure before client authentication. Certificate rejection and TLS protocol errors end the connection. A user must explicitly select a different transport.
 
 Server trust applies across endpoints. Client certificates, including those in the Windows Personal store, identify you to a server. They do not establish trust in that server.
 

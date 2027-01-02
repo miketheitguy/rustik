@@ -55,6 +55,10 @@ pub struct State {
     pub sasl: Option<Password>,
 }
 
+fn default_irc_ports() -> impl Iterator<Item = u16> {
+    (6660..=6669).chain([6697, 7000])
+}
+
 impl State {
     pub fn ident_gateway_ports(&self) -> &crate::ident::GatewayPorts {
         &self.policy.ident_gateway_ports
@@ -261,7 +265,8 @@ pub fn prepare(
         fs::DirBuilder::new().mode(0o700).create(themes)?;
     }
     let state = &mut options.linux;
-    state.ports.extend([6667, 6697, options.port]);
+    state.ports.extend(default_irc_ports());
+    state.ports.insert(options.port);
     state
         .ports
         .extend(options.assignments.0.iter().map(|binding| binding.port));

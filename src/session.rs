@@ -8,7 +8,6 @@ use crate::{
     servers::{Directory, Endpoint},
     style,
     theme::Themes,
-    tls,
     wire::{Framer, Message},
 };
 use anyhow::{Context, Result, bail, ensure};
@@ -20,9 +19,9 @@ use std::{
 };
 use tokio::{
     io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt},
-    net::TcpStream,
-    time::{Instant, timeout},
+    time::Instant,
 };
+mod dial;
 trait IrcStream: AsyncRead + AsyncWrite + Unpin {}
 impl<T: AsyncRead + AsyncWrite + Unpin> IrcStream for T {}
 
@@ -480,16 +479,8 @@ impl Session {
         self.state = State::Connecting(Box::pin(async move {
             let (login, mut lines) = config.registration()?;
             let locked = crate::vault::prepare(&config).await?;
-            let (tcp, ident, ident_notice) =
-                timeout(Duration::from_secs(20), dial(&config, client.as_ref()))
-                    .await
-                    .context("Connection timed out")??;
-            let (mut stream, transport): (Box<dyn IrcStream>, String) = if config.tls {
-                let (stream, transport) = tls::connect(&config, tcp, locked).await?;
-                (Box::new(stream), transport)
-            } else {
-                (Box::new(tcp), "PLAINTEXT".into())
-            };
+            let (mut stream, transport, ident, ident_notice) =
+                dial::connect(&config, client.as_ref(), locked).await?;
             send(&mut stream, std::mem::take(&mut *lines)).await?;
             let start = Instant::now();
             Ok((
@@ -794,40 +785,6 @@ impl Session {
     }
 }
 
-async fn dial(
-    config: &Config,
-    client: Option<&Client>,
-) -> Result<(TcpStream, Option<Registration>, String)> {
-    let address = (config.server.as_str(), config.port);
-    let (Some(user), Some(client)) = (&config.ident.user, client) else {
-        return Ok((
-            TcpStream::connect(address)
-                .await
-                .context("Could not connect to IRC server")?,
-            None,
-            String::new(),
-        ));
-    };
-    let mut last = None;
-    for peer in tokio::net::lookup_host(address).await? {
-        let (handle, notice) = client.begin(peer, user.clone(), &config.ident).await;
-        match TcpStream::connect(peer).await {
-            Ok(stream) => {
-                ensure!(
-                    stream.peer_addr()? == peer,
-                    "Peer address changed during connect"
-                );
-                handle.confirm(stream.local_addr()?);
-                return Ok((stream, Some(handle), notice));
-            }
-            Err(e) => last = Some(e),
-        }
-    }
-    Err(last
-        .unwrap_or_else(|| std::io::Error::other("No IRC addresses"))
-        .into())
-}
-
 // RFC 2811 assigns a five-character identifier when !!short is
 // created. A reconnect must address that channel, not create a new one.
 fn join_requests(
@@ -864,6 +821,29 @@ fn join_requests(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn scheme_controls_transport_on_every_default_irc_port() -> Result<()> {
+        let cfg = crate::config::test_profile(
+            r##"{"Server":"irc.example.org","Nick":"tester","Sasl":"PLAIN","SaslAccount":"tester","UseServerPassword":true,"Join":["#private"]}"##,
+        );
+        let session = Session::new(cfg, Err(anyhow::anyhow!("test")))?;
+        for port in (6660..=6669).chain([6697, 7000]) {
+            for (scheme, tls) in [("ircs", true), ("irc", false)] {
+                let target =
+                    session.resolve(&format!("{scheme}://irc.example.org:{port}"), None, None)?;
+                assert_eq!((target.port, target.tls), (port, tls));
+                let pinned = tls && port == 6697;
+                assert_eq!(target.use_server_password, pinned);
+                assert_eq!(matches!(target.auth, Authentication::Plain(_)), pinned);
+                assert_eq!(!target.join.is_empty(), pinned);
+            }
+            let bare = session.resolve("irc.example.org", Some(port), None)?;
+            assert!(bare.tls);
+            assert_eq!(bare.port, port);
+        }
+        Ok(())
+    }
 
     #[test]
     fn startup_only_uses_enabled_networks() -> Result<()> {
@@ -1059,7 +1039,7 @@ mod tests {
         }
         let expected = b"PONG :before registration\r\nPONG :after registration\r\nPONG :\r\n";
         let mut received = [0; 128];
-        timeout(
+        tokio::time::timeout(
             Duration::from_secs(1),
             server.read_exact(&mut received[..expected.len()]),
         )

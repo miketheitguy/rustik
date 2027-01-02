@@ -281,3 +281,39 @@ impl Service {
         }
     }
 }
+
+#[cfg(test)]
+pub(crate) fn delayed_first() -> (Client, mpsc::UnboundedReceiver<(u64, &'static str)>) {
+    let (tx, mut rx) = mpsc::unbounded_channel::<Envelope>();
+    let (events, log) = mpsc::unbounded_channel();
+    tokio::spawn(async move {
+        let mut delayed = None;
+        while let Some((req, reply)) = rx.recv().await {
+            let event = match req {
+                Request::Begin { id, .. } => {
+                    if id == 1 {
+                        delayed = reply;
+                    } else if let Some(reply) = reply {
+                        let _ = reply.send(String::new());
+                    }
+                    (id, "begin")
+                }
+                Request::Confirm { id, .. } => (id, "confirm"),
+                Request::End { id } => {
+                    if id == 1 {
+                        drop(delayed.take());
+                    }
+                    (id, "end")
+                }
+            };
+            let _ = events.send(event);
+        }
+    });
+    (
+        Client {
+            tx,
+            next: Rc::new(Cell::new(1)),
+        },
+        log,
+    )
+}

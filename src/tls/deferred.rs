@@ -14,13 +14,13 @@ const USER_LIMIT: Duration = Duration::from_secs(120);
 type Reply = mpsc::Sender<Arc<CertifiedKey>>;
 
 pub(super) struct Identity {
-    pub locked: Locked,
+    pub algorithm: crate::vault::Algorithm,
     pub cert: Arc<CertifiedKey>,
     request: oneshot::Receiver<Reply>,
 }
 
 impl Identity {
-    pub fn new(locked: Locked) -> Self {
+    pub fn new(locked: &Locked) -> Self {
         let (tx, request) = oneshot::channel();
         let key = Deferred {
             scheme: locked.algorithm.scheme(),
@@ -31,7 +31,7 @@ impl Identity {
             Arc::new(key),
         ));
         Self {
-            locked,
+            algorithm: locked.algorithm,
             cert,
             request,
         }
@@ -43,22 +43,25 @@ impl Identity {
         name: ServerName<'static>,
         tcp: TcpStream,
         limit: Duration,
+        locked: &mut Option<Locked>,
+        (stop, committed): (Stop, Commit),
     ) -> Result<TlsStream<TcpStream>> {
-        let Self {
-            locked, request, ..
-        } = self;
+        let Self { request, .. } = self;
         let start = Instant::now();
         // The synchronous sign callback must never run on the TUI's current-thread
         // executor. The executor continues driving socket readiness, timers, PIN
         // input and the shared grace-period worker while this handshake waits.
         let runtime = tokio::runtime::Handle::current();
         let (_cancel_on_drop, cancelled) = oneshot::channel::<()>();
+        let progress = committed.clone();
         let mut worker = tokio::task::spawn_blocking(move || {
             runtime.block_on(async move {
                 tokio::select! {
                     biased;
                     _ = cancelled => anyhow::bail!("TLS connection cancelled"),
                     result = connector.connect(name, tcp) => result.context("TLS handshake failed"),
+                    // Return through the JoinHandle before another handshake starts.
+                    error = stalled(&stop, &progress) => Err(error.into()),
                 }
             })
         });
@@ -77,6 +80,8 @@ impl Identity {
         let remaining = limit
             .checked_sub(start.elapsed())
             .context("TLS handshake timed out")?;
+        committed.set();
+        let locked = locked.take().context("Missing deferred authorization")?;
         let grant = timeout(USER_LIMIT, locked.unlock())
             .await
             .context("YubiKey verification timed out")??;

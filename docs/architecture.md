@@ -58,7 +58,7 @@ stateDiagram-v2
     Offline --> [*]: quit or drop session
 ```
 
-These are conceptual stages. [Session](../src/session.rs) owns the in-flight connection, socket, registration, keepalives, and reconnect behavior. The dialer tries addresses sequentially. [Happy Eyeballs v3](happy-eyeballs.md) describes a proposed replacement.
+These are conceptual stages. [Session](../src/session.rs) owns the in-flight connection, socket, registration, keepalives, and reconnect behavior. The [Happy Eyeballs dialer](happy-eyeballs.md) staggers IPv6 and IPv4 attempts. Only one socket proceeds to IRC registration.
 
 | Deadline | Purpose |
 | --- | --- |

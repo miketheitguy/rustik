@@ -52,4 +52,4 @@ Press **F2** to check the connection and account.
 - [Development](development.md) covers source builds, release checks, and test selection.
 - [Windows packaging](../packaging/windows/README.md) and [Linux packaging](../packaging/linux/README.md) cover platform prerequisites and deployment.
 - [Compatibility](../COMPATIBILITY.md), [conformance](../CONFORMANCE.md), and [test procedures](../tests/README.md) distinguish implementation from test evidence.
-- [Happy Eyeballs v3](happy-eyeballs.md) is a design proposal. The shipping dialer still tries addresses sequentially.
+- [Happy Eyeballs v3](happy-eyeballs.md) describes address racing, TLS fallback and remaining limitations.

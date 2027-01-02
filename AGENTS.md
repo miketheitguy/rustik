@@ -2,7 +2,7 @@
 
 Always commit completed changes directly to `main` and push to `origin/main` before finishing the task. Verify that the push succeeded. Leave unrelated work untouched.
 
-Rustik is a Windows-first Rust IRC client for x86-64 and ARM64. Preserve Linux parity, UTF-8 from the first byte and argument-free startup. Use operating system trust for TLS servers. Never bundle roots or allow profile CA overrides. DCC transfers remain disabled. Happy Eyeballs v3 remains a design proposal.
+Rustik is a Windows-first Rust IRC client for x86-64 and ARM64. Preserve Linux parity, UTF-8 from the first byte and argument-free startup. Use operating system trust for TLS servers. Never bundle roots or allow profile CA overrides. DCC transfers remain disabled. Preserve bounded Happy Eyeballs racing and a single authenticated IRC registration.
 
 Start with the [documentation index](docs/README.md). Before editing, read the relevant guides below. Their instructions apply across the repository.
 

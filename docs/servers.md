@@ -44,6 +44,10 @@ Connecting to another destination while online leaves the original session runni
 | `ircs://irc.libera.chat:6697/%23rust` | TLS and an optional channel. An `ircs://` URL without a port always uses 6697. `%23` encodes the leading `#` |
 | `irc://irc.example.org` | Plaintext, default port 6667 |
 
+Windows and Linux support **6660–6669, 6697, and 7000** by default. Choose the transport explicitly on any of these ports. For example, `/connect ircs://irc.example.org:6667` uses TLS and `/connect irc://irc.example.org:7000` sends plaintext. Use the transport the server offers. A bare hostname with a port uses TLS.
+
+For a hostname, Rustik [tries IPv6 and IPv4 addresses](happy-eyeballs.md) automatically. If one route stalls, another address can connect while the first is pending. After changing VPNs, use `/reconnect` to refresh the addresses.
+
 URLs accept bracketed IPv6 addresses and one UTF-8 channel. Rustik rejects embedded credentials. A failed TLS handshake never triggers a plaintext retry. Check **F2** before sending private information.
 
 The startup password, automatic joins, and SASL settings stay with the configured TLS endpoint. Use [certificate assignments](authentication.md#assign-certificates-to-networks) to authenticate elsewhere.

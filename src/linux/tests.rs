@@ -20,6 +20,21 @@ fn native_modules_require_protected_paths() -> Result<()> {
 }
 
 #[test]
+fn default_irc_ports_are_bounded() {
+    let state = State {
+        ports: default_irc_ports().collect(),
+        ..Default::default()
+    };
+    assert_eq!(state.ports.len(), 12);
+    for port in (6660..=6669).chain([6697, 7000]) {
+        assert!(state.check_port(port).is_ok());
+    }
+    for port in [6659, 6670, 6696, 6698, 6999, 7001] {
+        assert!(state.check_port(port).is_err());
+    }
+}
+
+#[test]
 fn validate_policy() {
     assert!(Policy::default().mode == Mode::Strict);
     assert!(serde_json::from_str::<Policy>(r#"{"Mode":"Off"}"#).is_err());
@@ -195,6 +210,9 @@ fn strict_policy() -> Result<()> {
     println!("{notices:?}");
     check_trust_snapshot(&config)?;
     assert_eq!(config.linux.sasl.as_ref().unwrap().as_str(), "café");
+    for port in default_irc_ports() {
+        config.linux.check_port(port)?;
+    }
     config.linux.check_port(7001)?;
     assert!(config.linux.check_port(1).is_err());
     use std::io::Write;

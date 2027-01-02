@@ -268,7 +268,9 @@ async fn connect(
     };
     let dial = async {
         let tcp = TcpStream::connect(endpoint).await?;
-        let (mut stream, _) = crate::tls::connect(&profile, tcp, Some(locked)).await?;
+        let (mut stream, _) = crate::tls::Handshake::new(&profile, Some(locked))?
+            .connect(tcp, Duration::from_secs(20), Default::default())
+            .await?;
         let (mut login, lines) = profile.registration()?;
         stream
             .write_all(format!("{}\r\n", lines[0]).as_bytes())

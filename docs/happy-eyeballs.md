@@ -2,11 +2,30 @@
 
 [Documentation](README.md) · [Current dialer](architecture.md#connection-lifecycle)
 
-## Decision
+## What happens when you connect
 
-Build an IRC-specific connection scheduler in Rust and use Mozilla’s scheduler as a reference for timing tests. This is a design evaluation. The [current implementation](../src/session.rs) still tries addresses sequentially.
+Rustik uses an IRC-specific [Happy Eyeballs dialer](../src/session/dial.rs) automatically. If one route stalls, another address can connect before the 20-second dial timeout. A second TCP connection may appear in server logs. Only one receives IRC registration.
 
-The target is the TCP and TLS behavior of [Happy Eyeballs v3, draft 06](https://datatracker.ietf.org/doc/html/draft-ietf-happy-happyeyeballs-v3-06). The draft can change. Rustik connects to the host, port and transport selected by the user. This design omits HTTP versions, HTTP/3, QUIC, Alt-Svc and HTTPS DNS records. It does not add IRC service discovery.
+The implementation follows the TCP and TLS design in [draft 06](https://datatracker.ietf.org/doc/html/draft-ietf-happy-happyeyeballs-v3-06). It uses the selected host, port and transport. It does not perform HTTP, QUIC or IRC service discovery.
+
+1. The [system resolver](../src/session/dial/resolve.rs) requests IPv6 and IPv4 independently. Numeric addresses skip DNS. While answers are pending, Rustik prefers IPv6 unless only IPv4 has a default route. If the other family answers first, Rustik waits up to 25 ms for the preferred family. A negative answer ends the wait.
+2. Rustik ranks addresses by route availability, scope, label and precedence. It preserves interface scope IDs, removes duplicates and alternates families when possible. The next attempt normally starts after 250 ms. Failure of the latest attempt advances the timer. An older failure leaves it alone.
+3. Each session owns at most two attempts. When both slots are busy and another address is waiting, the oldest pending TCP attempt can give way after one second, or four seconds with ident. When [ident](identd.md) is enabled, each attempt owns a separate registration. Losing registrations end when the attempt is dropped.
+4. For explicit plaintext IRC the first confirmed TCP connection wins. For TLS, Rustik verifies the original hostname using [system trust](security/transport.md). It allows 500 ms after TCP success before starting another attempt and keeps at most one standby. A network failure or a three-second handshake stall can promote a standby. All handshakes share a 20-second network budget.
+5. Client certificate selection or deferred YubiKey authorization ends fallback. Certificate validation errors, TLS alerts and rejected prompts stop the connection. Rustik never switches to plaintext. It releases losing sockets before sending CAP, PASS, NICK or USER.
+
+## Remaining limitations
+
+- The [route checks](../src/session/dial/route.rs) use UDP source selection without sending packets. They implement part of RFC 6724 and rely on system ordering for ties. A change of default source address can interrupt dialing. DNS-only and split-tunnel VPN changes can escape detection. Use `/reconnect` to start fresh. Rustik keeps no address or prefix cache between dials.
+- For eligible public IPv4 answers without a route, Rustik can discover a NAT64 prefix from paired `ipv4only.arpa.` answers and synthesize an IPv6 destination. It does not read router advertisements, translate literals or fully normalize DNS64 answers across provisioning domains.
+- Cancellation discards late answers. Native lookups already running can finish in the background. Up to 32 calls can occupy blocking workers.
+- The dialer bounds each family to 64 distinct results. A slow path can lose its slot before a delayed response arrives. Live NAT64, VPN transitions, installed MSIX, confined dual-stack lookups, ARM64 runtime and physical signing devices still need validation.
+
+## Verify the dialer
+
+Run `cargo test --locked session::dial` on a host with IPv4 and IPv6 loopback. The [tests](../src/session/dial/tests.rs) cover resolver timing, late failures, ident cancellation, TLS stalls, early disconnects and certificate rejection. The [route tests](../src/session/dial/route.rs) use synthetic NAT64 prefixes. These checks do not establish full draft conformance or predict public network latency.
+
+The Windows desktop and MSIX-feature suites passed on x64. The Linux x86-64 suite passed in a loopback-only network namespace. On the default WSL network, three ident worker tests failed during mapping and listener cleanup. When reproducing those failures, isolate the network while preserving the original user and system file ownership for trust checks.
 
 ## What the prototype established
 
@@ -27,17 +46,3 @@ The Mozilla code schedules events. Rustik would still own DNS, sockets, deadline
 The [state machine](https://github.com/mozilla/happy-eyeballs/blob/ccb3aa5ec35af9c8ea7ff4be0afb7c11e9b0b7f1/src/lib.rs) requested `_6697._https.irc.example.test` even with HTTP/2, HTTP/3 and ECH disabled. The simulation used H1 as a TCP label and returned an empty HTTPS result locally. The last timing case shows why that workaround matters. The crate’s default resolution delay is 50 ms. Draft 06 recommends 25 ms. The isolated dependency graph also contained 29 package names absent from Rustik’s lockfile, including the crate itself.
 
 An upstream transport-neutral mode could make direct reuse attractive. A private fork would require tracking changes to HTTP-specific scheduling while still maintaining all the Rustik-side I/O.
-
-## Proposed connection flow
-
-1. **Resolve.** Keep one cancellable operation per session. For hostnames, issue the applicable AAAA and A lookups independently through the system resolver, honoring hosts files, VPN policy and interface scope. A single combined `lookup_host` provides no independent arrival times. Start the 25 ms grace period on the first usable nonpreferred result. Proceed earlier if the preferred family answers, including a negative answer. Bypass DNS for literals.
-2. **Order.** Apply [RFC 6724 destination selection](https://www.rfc-editor.org/rfc/rfc6724#section-6), then interleave families one address at a time. Preserve IPv6 scope IDs. Deduplicate and reorder untried addresses as answers arrive. Never restart an in-flight attempt solely because the ordering changed.
-3. **Race TCP.** Start the first attempt immediately and stagger further attempts by 250 ms. Advance immediately on a definitive failure of the most recent attempt. Failure of an older attempt leaves the current timer intact. Follow the draft’s pacing bounds and cap resources across sessions. Preserve the current 20-second dial deadline. Avoid accumulating sockets while ident setup is pending.
-4. **Select the first reachable peer.** Verify the socket’s peer address and port. TCP success shows that an endpoint accepted a connection. A resolver answer may have come from cache or a hosts file. A proxy may accept TCP without reaching the intended server. For explicit plaintext IRC, the first successful TCP connection wins.
-5. **For IRCS, verify one candidate at a time.** Start TLS immediately on the first connected socket with the original hostname and unchanged Rustik security policy. Extend the next attempt timer on TCP progress. Keep a bounded standby until TLS succeeds, as recommended by [section 6.1](https://datatracker.ietf.org/doc/html/draft-ietf-happy-happyeyeballs-v3-06#section-6.1). Promote a standby on a transport failure or stall before client signing. Treat authentication errors and user cancellation as terminal. Never retry a rejected Hello prompt automatically. Cancel other sockets before sending IRC registration, SASL or JOIN. Never fall back to plaintext.
-6. **Keep ident precise.** Each TCP attempt owns a separate registration guard for its exact peer. Confirm the local socket only after checking the peer. Drop losing registrations immediately on cancellation and the winner on welcome or disconnect. Respect the existing helper limit of 32 pending registrations across up to 16 sessions. Prevent a slow mapping acknowledgement from blocking the alternate family.
-7. **Handle network changes.** Scope all answers and NAT64 prefixes to their provisioning domain. Discover PREF64, request A records on NAT64, normalize synthesized addresses for ordering and re-synthesize where an IPv4 route is unavailable. Invalidate stale work after network changes. Avoid cross-network history caches.
-
-## Validation before rollout
-
-Exercise timing with a simulated clock, including late answers and failures out of order. Use dual-stack loopback tests for stalled TCP and TLS, wrong certificates, single registration and cleanup during reconnect. Test slow ident mapping, explicit cancellation, duplicate answers, IPv6 scope IDs, NAT64 and VPN changes. Verify resolver and route access inside AppContainer and Linux Landlock/seccomp with the existing port restrictions. Run Windows Hello and TPM tests on hardware. Linux and ARM64 runtime behavior remain unverified by this prototype.
