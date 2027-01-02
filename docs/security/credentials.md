@@ -50,15 +50,36 @@ A direct TLS URL can still match the same pinned endpoint after a rename. A matc
 
 ### Windows providers
 
+[Watch the Windows key providers (53 s)](msix-key-providers.gif) · [Certificate commands](../certificates.md)
+
 [Setup](../../src/cert/windows/setup.rs) checks Windows Hello availability and probes an unfinalized Passport RSA key. For VBS it checks the provider isolation flag and probes P-256 isolation. These probes rank options without keeping a test key. Enrollment still depends on consent, hardware, algorithm support, and policy.
 
 - **Hello** uses the Passport KSP. Windows controls prompts. Provider identity alone cannot attest that a particular key lives in hardware.
 - **VBS** requires positive isolation evidence. **Software** prefers isolation when compatible. The explicit `exportable` option selects conventional software storage with encrypted export permission.
-- **TPM** uses the Microsoft Platform Crypto Provider and requires a provisioned TPM.
+- **TPM** uses the Microsoft Platform Crypto Provider and requires a provisioned TPM. Rustik requests no Hello prompt for this option.
+- **Smart card** requires an existing certificate with an accessible CNG signing key. Rustik has no smart card enrollment command. Remove a physical card holding the only private key and new signatures fail. [Windows can cache the PIN](https://learn.microsoft.com/en-us/windows/security/identity-protection/smart-cards/smart-card-architecture#pin-caching) while the card is present.
 
 [Enrollment](../../src/cert/windows/signing.rs) signs the certificate with the selected key and verifies the result. For a Hello RSA PKCS#1 failure with `0x80280082`, Rustik retries once with RSA-PSS on the same key. It never switches providers automatically. [TLS signing](../../src/cert/windows.rs) delegates client signatures to CNG.
 
 [Certificate lookup](../../src/tls.rs) requires a unique match in `CurrentUser\My`. SHA-1 is a legacy local Windows selector. For SHA-512, Rustik hashes the public DER certificates before acquiring the matching key. Selecting a digest format does not change the TLS signature algorithm.
+
+#### Windows Hello at rest
+
+Suppose someone copies your disk and knows your PIN. With a TPM-backed Passport key, they still need the original TPM. Copying the public certificate and encrypted files to another computer cannot reproduce the device's signing capability.
+
+Microsoft describes [how Hello protects its keys](https://learn.microsoft.com/en-us/windows/security/identity-protection/hello-for-business/how-it-works#provisioning). Each gesture protects a separate copy of an authentication key that unlocks the identity keys. For the PIN path, the TPM seals that authentication key using the PIN as an input. An enrolled face or fingerprint can unlock a different copy. The [Passport provider](https://learn.microsoft.com/en-us/windows/security/identity-protection/hello-for-business/rdp-sign-in#how-it-works) handles the gesture.
+
+If policy permits [software-backed Hello](https://learn.microsoft.com/en-us/windows/apps/develop/security/windows-hello), Windows can store encrypted key material on disk without a TPM. The software PIN path uses a PIN-derived key to encrypt the authentication key. The TPM binding in slide 8 applies only to the hardware-backed case.
+
+[`/cert create hello`](../../src/cert/windows.rs) checks the provider name and non-exportable policy. `/cert show 1` reports the provider's hardware flag when available. Neither check proves that the individual key is TPM-backed.
+
+#### VBS and virtual trust levels
+
+`/cert create vbs` uses the Software provider and [requires virtualization-based security](https://learn.microsoft.com/en-us/windows/win32/api/ncrypt/nf-ncrypt-ncryptcreatepersistedkey). Rustik rejects enrollment if it cannot verify isolation. The ordinary `software` option only prefers it.
+
+1. **VTL0** runs Rustik, ordinary Windows processes, drivers and the normal kernel. Rustik asks Windows for a TLS signature.
+2. **VTL1** hosts the secure kernel and isolated signing process. The [hypervisor protects VTL1 memory](https://learn.microsoft.com/en-us/windows/win32/procthread/isolated-user-mode--ium--processes) from direct reads by even a compromised VTL0 kernel.
+3. **Back in VTL0**, Rustik receives the signature. An attacker with permission to use the key could still request signatures. Memory isolation protects the key bytes.
 
 ### Linux providers
 

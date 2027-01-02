@@ -2,6 +2,7 @@
 import os
 from functools import cache
 from pathlib import Path
+from typing import NamedTuple
 
 from PIL import Image, ImageDraw, ImageFont
 
@@ -9,6 +10,17 @@ OUT = Path(__file__).resolve().parents[1] / "docs/security"
 FONTS = Path(os.environ.get("WINDIR", "C:/Windows")) / "Fonts"
 NAVY, PANEL, INK, MUTED = "#0c192b", "#192d47", "#f5f8ff", "#bbcee4"
 BLUE, GREEN, RED, GOLD, PURPLE = "#79caff", "#62edbb", "#ff918a", "#ffd079", "#c9aeff"
+
+
+class KeySlide(NamedTuple):
+    title: str
+    provider: str
+    usage: str
+    steps: tuple[str, str, str]
+    protection: str
+    limit: str
+    headers: tuple[str, str, str] = ("REQUEST", "PROVIDER", "RESULT")
+
 
 # Numbering also indexes the incident sources in docs/security/windows.md.
 # A pair introduces a chapter. A six-field row traces a specific operation.
@@ -24,6 +36,28 @@ SCENES = [
     ("Keys and networking", "Who can use a signing key or reach a local service?"),
     ("Non-exportable keys", "Stuxnet", "Theft of signing keys",
      "Export key", "Provider policy", "Export denied"),
+    KeySlide("Windows Hello at rest", "Microsoft Passport Key Storage Provider",
+             "/cert create hello", ("Copied files", "No original TPM", "Cannot sign"),
+             "TPM-backed Hello uses the device plus a PIN or biometric.",
+             "A disk copy alone fails here. Policy can also allow software keys.",
+             ("DISK THEFT", "DEVICE CHECK", "RESULT")),
+    KeySlide("TPM device binding", "Microsoft Platform Crypto Provider",
+             "/cert create tpm", ("Ask to sign", "Original TPM", "Signature only"),
+             "The Trusted Platform Module signs without releasing the key.",
+             "Rustik does not require a Hello prompt for this TPM key."),
+    KeySlide("Software key export policy", "Microsoft Software Key Storage Provider",
+             "/cert create software", ("Export key", "Export policy", "Export denied"),
+             "By default, Windows allows signing and blocks key export.",
+             "VBS is optional here. Adding exportable allows encrypted backup."),
+    KeySlide("Virtualization-based security (VBS)", "Microsoft Software Key Storage Provider",
+             "/cert create vbs", ("Ask to sign", "Sign with key", "Signature only"),
+             "The hypervisor shields VTL1 key memory from the VTL0 kernel.",
+             "Authorized signing still works. Setup fails without verified isolation.",
+             ("VTL0  /  WINDOWS", "VTL1  /  SECURE", "VTL0  /  RUSTIK")),
+    KeySlide("Smart card key protection", "Microsoft Smart Card Key Storage Provider",
+             "Existing certificate", ("Sign in", "Card removed", "Cannot sign"),
+             "A key generated on the card stays there during signing.",
+             "Windows can cache the PIN. A fresh prompt is not guaranteed."),
     ("Loopback isolation", "Logitech Options", "Abuse of a local service",
      "Dial 127.0.0.1", "No exemption", "Dial blocked"),
     ("Process protections", "What can load or run inside the client?"),
@@ -59,19 +93,19 @@ NOTES = {
     4: "Changing another process requires rights to its memory.",
     5: "In this virtualized key, only Rustik sees the new value.",
     7: "The provider can sign without handing over the private key.",
-    8: "The default MSIX rules restrict local TCP connections.",
-    10: "Windows rejects the remote image before its code runs.",
-    11: "Windows skips legacy Winsock layered service providers.",
-    12: "DEP blocks execution. ACG blocks the permission change.",
-    14: "Rust release builds enable overflow-checks for arithmetic.",
-    15: "Rust uses -Z stack-protector=all. Native x64 C uses /GS.",
-    16: "The compiler guards the call. Windows checks its destination.",
-    17: "/DYNAMICBASE and /HIGHENTROPYVA vary image placement.",
-    18: "Enforced x64 CET compares returns. ARM64 uses signed returns.",
-    19: "ARM64 native C uses -ftrivial-auto-var-init=zero.",
-    20: "x64 /Qspectre adds fences at selected native bounds checks.",
-    21: "ARM64 native C uses -mharden-sls=retbr.",
-    23: "Code running as Rustik still needs an app grant for the file.",
+    13: "The default MSIX rules restrict local TCP connections.",
+    15: "Windows rejects the remote image before its code runs.",
+    16: "Windows skips legacy Winsock layered service providers.",
+    17: "DEP blocks execution. ACG blocks the permission change.",
+    19: "Rust release builds enable overflow-checks for arithmetic.",
+    20: "Rust uses -Z stack-protector=all. Native x64 C uses /GS.",
+    21: "The compiler guards the call. Windows checks its destination.",
+    22: "/DYNAMICBASE and /HIGHENTROPYVA vary image placement.",
+    23: "Enforced x64 CET compares returns. ARM64 uses signed returns.",
+    24: "ARM64 native C uses -ftrivial-auto-var-init=zero.",
+    25: "x64 /Qspectre adds fences at selected native bounds checks.",
+    26: "ARM64 native C uses -mharden-sls=retbr.",
+    28: "Code running as Rustik still needs an app grant for the file.",
 }
 
 
@@ -115,7 +149,11 @@ def frame(number, phase, travel=0):
                                    GREEN if i < chapter else PANEL)
         return image
     label(46, 144, scene[0], 51)
-    label(48, 208, scene[2] + "    /    " + scene[1], 30, GOLD)
+    key = isinstance(scene, KeySlide)
+    if key:
+        label(48, 208, scene.provider + "    /    " + scene.usage, 29, GOLD)
+    else:
+        label(48, 208, scene[2] + "    /    " + scene[1], 30, GOLD)
     if number == 2:
         for i, (title, data, control, color) in enumerate([
             ("Kernel and system", "Driver memory", "User mode blocks direct writes", PURPLE),
@@ -131,12 +169,15 @@ def frame(number, phase, travel=0):
         if phase == 2:
             label(48, 573, "Denied   /   Rustik cannot overwrite budget.xlsx here.", 31, RED)
     else:
-        for i, value in enumerate(scene[3:]):
-            color = [BLUE, PURPLE, GREEN if number in (5, 19) else RED][i]
+        headers = scene.headers if key else ("REQUEST", "CHECK", "RESULT")
+        success = (scene.steps[-1] == "Signature only" if key else
+                   scene[0] in ("Registry virtualization", "Zero initialization"))
+        for i, value in enumerate(scene.steps if key else scene[3:]):
+            color = [BLUE, PURPLE, GREEN if success else RED][i]
             x = 46 + 350*i
             box(x, 278, 288, 144, color if phase >= i else PANEL)
             if phase >= i:
-                label(x+144, 315, ("REQUEST", "CHECK", "RESULT")[i], 22, color, center=True)
+                label(x+144, 315, headers[i], 22, color, center=True)
                 label(x+144, 370, value, 32, INK, 266, center=True)
                 if i:
                     arrow(x-53, 349, 30, color)
@@ -144,25 +185,29 @@ def frame(number, phase, travel=0):
             x = 340 + 350 * phase + travel * 10
             draw.ellipse((x-6, 343, x+6, 355), GREEN)
         if phase == 2:
+            if key:
+                label(46, 487, scene.protection, 31, INK)
+                label(46, 555, scene.limit, 29, MUTED, bold=False)
+                return image
             label(46, 496, NOTES[number], 32, INK, bold=False)
             reference = {
                 3: "Windows token   /   account and package permissions",
                 4: "Process handle   /   PROCESS_VM_WRITE + PROCESS_VM_OPERATION",
                 5: "Registry   /   Example of a virtualized key",
                 7: "Windows certificate provider   /   Non-exportable key policy",
-                8: "Network isolation   /   Default MSIX launch",
-                10: "ProcessImageLoadPolicy   /   NoRemoteImages",
-                11: "ProcessExtensionPointDisablePolicy",
-                12: "ProcessDynamicCodePolicy   /   ProhibitDynamicCode",
-                14: "Cargo.toml   /   profile.release",
-                15: "Rust   /   Stack canary check before return",
-                16: "rustc   /   -C control-flow-guard=yes     +     /GUARD:CF",
-                17: "PE loader   /   High-entropy address space layout randomization",
-                18: "x64   /   CET shadow stack enabled",
-                19: "ARM64   /   AWS-LC native C",
-                20: "x64   /   AWS-LC native C",
-                21: "ARM64   /   AWS-LC native C",
-                23: "Same file check as slide 3   /   Independent of the parser",
+                13: "Network isolation   /   Default MSIX launch",
+                15: "ProcessImageLoadPolicy   /   NoRemoteImages",
+                16: "ProcessExtensionPointDisablePolicy",
+                17: "ProcessDynamicCodePolicy   /   ProhibitDynamicCode",
+                19: "Cargo.toml   /   profile.release",
+                20: "Rust   /   Stack canary check before return",
+                21: "rustc   /   -C control-flow-guard=yes     +     /GUARD:CF",
+                22: "PE loader   /   High-entropy address space layout randomization",
+                23: "x64   /   CET shadow stack enabled",
+                24: "ARM64   /   AWS-LC native C",
+                25: "x64   /   AWS-LC native C",
+                26: "ARM64   /   AWS-LC native C",
+                28: "Same file check as slide 3   /   Independent of the parser",
             }
             label(46, 569, reference[number], 24, MUTED)
     return image
@@ -171,7 +216,8 @@ def frame(number, phase, travel=0):
 def render():
     frames, durations = [], []
     for i, scene in enumerate(SCENES, 1):
-        for phase, delay in enumerate([3300] if len(scene) == 2 else [950, 1100, 5150]):
+        hold = 7150 if isinstance(scene, KeySlide) else 5150
+        for phase, delay in enumerate([3300] if len(scene) == 2 else [950, 1100, hold]):
             image = frame(i, phase)
             if i == 2 and phase == 2:
                 image.save(OUT / "msix-write-isolation.png")
@@ -183,9 +229,10 @@ def render():
                     frames.append((i, frame(i, phase, step).quantize(128)))
                     durations.append(60)
     for name, start, end in [
-        ("msix-isolation", 1, 23), ("msix-appcontainer", 1, 8),
-        ("windows-reads-and-writes", 1, 5), ("windows-protections", 9, 12),
-        ("msix-compiler-options", 13, 21),
+        ("msix-isolation", 1, len(SCENES)), ("msix-appcontainer", 1, 13),
+        ("msix-key-providers", 7, 12), ("windows-reads-and-writes", 1, 5),
+        ("windows-protections", 14, 17),
+        ("msix-compiler-options", 18, 26),
     ]:
         selected = [(im, ms) for (n, im), ms in zip(frames, durations) if start <= n <= end]
         images, times = zip(*selected)

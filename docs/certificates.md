@@ -31,9 +31,11 @@ Rustik creates signing keys through Windows Cryptography Next Generation (CNG) a
 | `/cert create hello` | Microsoft Passport KSP, RSA-2048 by default |
 | `/cert create tpm` | Microsoft Platform Crypto Provider, RSA-2048 by default |
 
+[Compare the key protections](security/credentials.md#windows-providers) or [watch the 53-second walkthrough](security/msix-key-providers.gif).
+
 The setup checks recommend Windows Hello, required virtualization-based security (VBS), then software, in that order when available. You can select a Trusted Platform Module (TPM) explicitly. Availability checks cannot guarantee that device policy permits enrollment. Use `/cert show 1` to inspect actual protection and export permissions.
 
-Software and VBS providers can also accept `ML-DSA-44`, `ML-DSA-65`, or `ML-DSA-87` on compatible Windows versions. These signatures require TLS 1.3 and compatible server support. Windows rejects file-based PEM client keys.
+The Software provider can also accept `ML-DSA-44`, `ML-DSA-65`, or `ML-DSA-87` on compatible Windows versions. These signatures require TLS 1.3 and compatible server support. Windows rejects file-based PEM client keys.
 
 To select an existing store certificate, use `/cert select 1` or `/set Thumbprint HEX`. Replace `HEX` with the full SHA-1 (40 hex digits), SHA-256 (64), or SHA-512 (128) digest. Rustik accepts spaces, colons, and hyphens. Exactly one certificate must match, and its CNG key must be accessible.
 
