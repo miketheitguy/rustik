@@ -22,6 +22,8 @@ use tokio::{
     time::Instant,
 };
 mod dial;
+#[cfg(test)]
+pub(crate) use dial::loopback;
 trait IrcStream: AsyncRead + AsyncWrite + Unpin {}
 impl<T: AsyncRead + AsyncWrite + Unpin> IrcStream for T {}
 
@@ -58,7 +60,7 @@ pub async fn finish_closes(sessions: &mut [Session]) {
 
 struct Connection {
     ident: Option<Registration>,
-    ident_notice: String,
+    connection_notice: String,
     queue: std::collections::VecDeque<Batch>,
     queued: usize,
     stream: Box<dyn IrcStream>,
@@ -479,7 +481,7 @@ impl Session {
         self.state = State::Connecting(Box::pin(async move {
             let (login, mut lines) = config.registration()?;
             let locked = crate::vault::prepare(&config).await?;
-            let (mut stream, transport, ident, ident_notice) =
+            let (mut stream, transport, ident, connection_notice) =
                 dial::connect(&config, client.as_ref(), locked).await?;
             send(&mut stream, std::mem::take(&mut *lines)).await?;
             let start = Instant::now();
@@ -488,7 +490,7 @@ impl Session {
                     ident,
                     queue: Default::default(),
                     queued: 0,
-                    ident_notice,
+                    connection_notice,
                     stream,
                     transport,
                     framer: Framer::default(),
@@ -692,8 +694,8 @@ impl Session {
             State::Connecting(handshake) => {
                 let (c, login) = handshake.await?;
                 self.chat.login = login;
-                if !c.ident_notice.is_empty() {
-                    self.chat.info(c.ident_notice.clone());
+                if !c.connection_notice.is_empty() {
+                    self.chat.info(c.connection_notice.clone());
                 }
                 self.chat.info(format!("Connected over {}", c.transport));
                 self.state = State::Online(c);
@@ -882,7 +884,7 @@ mod tests {
         let now = Instant::now();
         s.state = State::Online(Box::new(Connection {
             ident: None,
-            ident_notice: String::new(),
+            connection_notice: String::new(),
             queue: Default::default(),
             queued: 0,
             stream: Box::new(client),

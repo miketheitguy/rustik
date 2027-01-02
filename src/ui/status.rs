@@ -414,9 +414,19 @@ mod tests {
             view.contains("Offline") && !view.contains("Welcome") && !view.contains("Succeeded")
         );
         let mut c = login();
-        assert!(
+        assert_eq!(
             c.receive(&Message::parse(":irc 904 nick :error").unwrap())
-                .is_err()
+                .unwrap(),
+            ["CAP END"]
+        );
+        let notice = c.current().log.back().unwrap();
+        assert!(notice.body.contains("SASL EXTERNAL failed") && notice.body.contains("error"));
+        c.receive(&Message::parse(":irc 001 nick :hello").unwrap())
+            .unwrap();
+        let view = screen(&mut window, &c, tls, 92);
+        assert!(
+            view.contains("EXTERNAL · Failed") && view.contains("Online"),
+            "{view}"
         );
         c.reset_connection();
         assert!(screen(&mut window, &c, "offline", 92).contains("EXTERNAL · Failed"));

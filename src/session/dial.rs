@@ -217,7 +217,7 @@ impl<'a> Race<'a> {
 }
 
 // Only raw network failure can move a handshake to a different address.
-// rustls alerts, verification errors and local provider failures are terminal.
+// A local signing failure has a separate, same-peer path below.
 fn transport_error(error: &anyhow::Error) -> bool {
     use std::io::ErrorKind::*;
     error.downcast_ref::<std::io::Error>().is_some_and(|e| {
@@ -249,6 +249,23 @@ pub(super) async fn connect(
     secure(race, (tcp, ident, notice), tls).await
 }
 
+#[cfg(test)]
+pub(crate) async fn loopback(
+    config: &Config,
+    peer: SocketAddr,
+    tls: tls::Handshake<'_>,
+) -> Result<(
+    impl tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin,
+    String,
+)> {
+    let mut race = Race::new(config, None);
+    race.answer(0, Ok(vec![]));
+    race.answer(1, Ok(vec![peer]));
+    let initial = race.next(2).await?;
+    let (stream, _, _, notice) = secure(race, initial, tls).await?;
+    Ok((stream, notice))
+}
+
 async fn secure(
     mut race: Race<'_>,
     mut candidate: Connected,
@@ -260,6 +277,7 @@ async fn secure(
     loop {
         route::check(network)?;
         let (tcp, ident, notice) = candidate;
+        let peer = tcp.peer_addr()?;
         let remaining = deadline
             .checked_duration_since(Instant::now())
             .context("TLS handshake timed out")?;
@@ -275,11 +293,10 @@ async fn secure(
                 result = &mut handshake => break result,
                 _ = committed.wait() => {
                     // Release even an unconfirmed ident guard before awaiting consent.
-                    drop(standby);
-                    drop(race);
-                    let (stream, transport) = handshake.await?;
-                    route::check(network)?;
-                    return Ok((Box::new(stream), transport, ident, notice));
+                    drop(standby.take());
+                    race.active.clear();
+                    race.lookups = [None, None];
+                    break handshake.as_mut().await;
                 }
                 next = race.next(1), if standby.is_none() && !exhausted => {
                     match next {
@@ -294,10 +311,43 @@ async fn secure(
                 }
             }
         };
+        drop(handshake);
+        if result.is_err()
+            && let Some(signing) = committed.failed_signing_time()
+        {
+            // CertificateVerify cannot be undone on this stream. Close all
+            // attempts, then retry this verified endpoint once without a key.
+            let (config, client) = (race.config, race.client);
+            drop((race, standby, ident));
+            let mut tls = tls.without_client_certificate()?;
+            let deadline = deadline + signing;
+            let (tcp, ident, notice) = timeout_at(deadline, attempt(network, peer, config, client))
+                .await
+                .context("Client certificate fallback timed out")??;
+            let remaining = deadline
+                .checked_duration_since(Instant::now())
+                .context("TLS handshake timed out")?;
+            let (stream, transport) = tls
+                .connect(tcp, remaining, tls::Stop::default())
+                .await
+                .context("TLS failed after retrying without a client certificate")?;
+            route::check(network)?;
+            return Ok((
+                Box::new(stream),
+                transport,
+                ident,
+                tls.connection_notice(notice),
+            ));
+        }
         match result {
             Ok((stream, transport)) => {
                 route::check(network)?;
-                return Ok((Box::new(stream), transport, ident, notice));
+                return Ok((
+                    Box::new(stream),
+                    transport,
+                    ident,
+                    tls.connection_notice(notice),
+                ));
             }
             Err(e) if !committed.started() && transport_error(&e) => {
                 drop(ident);

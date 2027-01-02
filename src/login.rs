@@ -128,7 +128,8 @@ enum Auth {
     Off,
     Waiting(Mechanism),
     Challenge(Mechanism),
-    Sent,
+    SentPlain,
+    SentExternal,
 }
 
 enum Mechanism {
@@ -159,6 +160,7 @@ pub struct Login {
     pub(crate) alt_nick: Option<String>,
     ended: bool,
     auth: Auth,
+    pub(crate) external_failure: Option<String>,
     sasl_succeeded: bool,
     offered: BTreeMap<String, String>,
     ls_continues: bool,
@@ -197,7 +199,7 @@ impl Login {
     pub fn sasl_state(&self) -> Option<&'static str> {
         match self.auth {
             Auth::Waiting(_) => Some("Negotiating"),
-            Auth::Challenge(_) | Auth::Sent => Some("Authenticating"),
+            Auth::Challenge(_) | Auth::SentPlain | Auth::SentExternal => Some("Authenticating"),
             Auth::Off if self.sasl_succeeded => Some("Succeeded"),
             Auth::Off => None,
         }
@@ -210,6 +212,22 @@ impl Login {
                 .offered
                 .get("sasl")
                 .is_some_and(|list| list.split(',').any(|s| s.eq_ignore_ascii_case("EXTERNAL")))
+    }
+
+    // A failed EXTERNAL attempt leaves the registration open. Never try a
+    // different mechanism or retain a PLAIN password after sending it.
+    fn fail_sasl(&mut self, reason: impl Into<String>) -> Result<()> {
+        match self.auth {
+            Auth::Off => {}
+            Auth::Waiting(Mechanism::External(_))
+            | Auth::Challenge(Mechanism::External(_))
+            | Auth::SentExternal => {
+                self.auth = Auth::Off;
+                self.external_failure = Some(reason.into());
+            }
+            _ => bail!("{}", reason.into()),
+        }
+        Ok(())
     }
 
     fn finish(&mut self) -> Vec<String> {
@@ -239,29 +257,41 @@ impl Login {
             "900" if !m.arg(2).is_empty() => self.set_account(m.arg(2)),
             "901" => self.set_account("*"),
             "001" => {
-                ensure!(
-                    matches!(self.auth, Auth::Off),
-                    "Server registered without required SASL"
-                );
+                self.fail_sasl("Server registered without completing SASL")?;
                 self.ready = true;
             }
             "421" if m.arg(1).eq_ignore_ascii_case("CAP") => {
-                ensure!(matches!(self.auth, Auth::Off), "Server lacks required SASL");
+                self.fail_sasl("Server lacks CAP support")?;
+                self.ended = true;
+            }
+            "421" if m.arg(1).eq_ignore_ascii_case("AUTHENTICATE") && self.sasl_pending() => {
+                self.fail_sasl("Server lacks AUTHENTICATE support")?;
+                return Ok(self.finish());
             }
             "CAP" => return self.cap(m),
             "AUTHENTICATE" if matches!(self.auth, Auth::Challenge(..)) => {
-                ensure!(m.arg(0) == "+", "Unexpected SASL challenge");
-                if let Auth::Challenge(mechanism) = std::mem::replace(&mut self.auth, Auth::Sent) {
+                if m.arg(0) != "+" {
+                    self.fail_sasl("Unexpected SASL challenge")?;
+                    let mut lines = vec!["AUTHENTICATE *".into()];
+                    lines.extend(self.finish());
+                    return Ok(lines);
+                }
+                if let Auth::Challenge(mechanism) = std::mem::take(&mut self.auth) {
+                    self.auth = match mechanism {
+                        Mechanism::External(_) => Auth::SentExternal,
+                        Mechanism::Plain(..) => Auth::SentPlain,
+                    };
                     return Ok(mechanism.response());
                 }
             }
-            "903" if matches!(self.auth, Auth::Sent) => {
+            "903" if matches!(self.auth, Auth::SentPlain | Auth::SentExternal) => {
                 self.auth = Auth::Off;
                 self.sasl_succeeded = true;
                 return Ok(self.finish());
             }
             "902" | "904" | "905" | "906" | "907" if !matches!(self.auth, Auth::Off) => {
-                bail!("SASL failed ({})", m.command)
+                self.fail_sasl(format!("SASL failed ({})", m.command))?;
+                return Ok(self.finish());
             }
             _ => {}
         }
@@ -339,17 +369,16 @@ impl Login {
                 if op == "LS"
                     && let Auth::Waiting(mechanism) = &self.auth
                 {
-                    let mechanisms = self
-                        .offered
-                        .get("sasl")
-                        .context("Server lacks required SASL")?;
-                    ensure!(
+                    if self.offered.get("sasl").is_some_and(|mechanisms| {
                         mechanisms.is_empty()
-                            || mechanisms.split(',').any(|s| s == mechanism.name()),
-                        "SASL {} unavailable",
-                        mechanism.name()
-                    );
-                    wanted.push("sasl");
+                            || mechanisms
+                                .split(',')
+                                .any(|s| s.eq_ignore_ascii_case(mechanism.name()))
+                    }) {
+                        wanted.push("sasl");
+                    } else {
+                        self.fail_sasl(format!("SASL {} unavailable", mechanism.name()))?;
+                    }
                 }
                 if !wanted.is_empty() {
                     return Ok(vec![format!("CAP REQ :{}", wanted.join(" "))]);
@@ -359,18 +388,16 @@ impl Login {
                 }
             }
             "ACK" | "DEL" => {
+                let pending = self.sasl_pending();
                 for cap in caps {
                     let name = cap
                         .trim_start_matches('-')
                         .split('=')
                         .next()
                         .unwrap_or_default();
-                    ensure!(
-                        name != "sasl"
-                            || (op != "DEL" && !cap.starts_with('-'))
-                            || matches!(self.auth, Auth::Off),
-                        "Server withdrew required SASL"
-                    );
+                    if name == "sasl" && (op == "DEL" || cap.starts_with('-')) {
+                        self.fail_sasl("Server withdrew SASL")?;
+                    }
                     if op == "DEL" {
                         self.offered.remove(name);
                         self.enabled.remove(name);
@@ -383,6 +410,9 @@ impl Login {
                         );
                         self.enabled.insert(name.to_string());
                     }
+                }
+                if pending && !self.sasl_pending() {
+                    return Ok(self.finish());
                 }
                 if op == "ACK" {
                     if matches!(self.auth, Auth::Waiting(..))
@@ -399,10 +429,7 @@ impl Login {
                 }
             }
             "NAK" => {
-                ensure!(
-                    matches!(self.auth, Auth::Off),
-                    "Required SASL negotiation rejected"
-                );
+                self.fail_sasl("SASL negotiation rejected")?;
                 return Ok(self.finish());
             }
             _ => {}
@@ -544,9 +571,8 @@ mod tests {
     }
 
     #[test]
-    fn external_requires_identity_files_and_never_downgrades() {
+    fn external_failure_finishes_once_and_allows_welcome() {
         let mut login = crate::config::test_profile(r#"{"Server":"host","Nick":"n","Sasl":"EXTERNAL","ClientCertThumbprint":"abababababababababababababababababababababababababababababababab"}"#).registration().unwrap().0;
-        assert!(receive(&mut login, "CAP * LS :sasl=PLAIN").is_err());
         assert_eq!(
             receive(&mut login, "CAP * LS :sasl=EXTERNAL,PLAIN").unwrap(),
             ["CAP REQ :sasl"]
@@ -559,10 +585,59 @@ mod tests {
             receive(&mut login, "AUTHENTICATE +").unwrap(),
             ["AUTHENTICATE +"]
         );
-        assert!(receive(&mut login, ":s 904 n :rejected").is_err());
+        assert_eq!(
+            receive(&mut login, ":s 904 n :rejected").unwrap(),
+            ["CAP END"]
+        );
+        assert!(login.external_failure.take().is_some());
+        assert!(receive(&mut login, ":s 903 n :late").unwrap().is_empty());
+        assert!(receive(&mut login, ":s 904 n :late").unwrap().is_empty());
+        receive(&mut login, ":s 001 n :welcome").unwrap();
+        assert!(login.ready && login.external_failure.is_none());
+        assert_eq!(login.sasl_state(), None);
         assert_eq!(
             Mechanism::External("Ada".into()).response(),
             ["AUTHENTICATE QWRh"]
         );
+    }
+
+    #[test]
+    fn external_unavailable_or_aborted_preserves_other_capabilities() {
+        let external = || Login {
+            auth: Auth::Waiting(Mechanism::External(String::new())),
+            ..Login::default()
+        };
+        let mut login = external();
+        assert_eq!(
+            receive(&mut login, "CAP * LS :sasl=PLAIN multi-prefix").unwrap(),
+            ["CAP REQ :multi-prefix"]
+        );
+        assert_eq!(
+            receive(&mut login, "CAP * ACK :multi-prefix").unwrap(),
+            ["CAP END"]
+        );
+        assert!(login.enabled.contains("multi-prefix") && login.external_failure.is_some());
+        for line in [
+            "CAP * LS :other",
+            "CAP * NAK :sasl",
+            "CAP * ACK :-sasl",
+            "CAP * DEL :sasl",
+        ] {
+            let mut login = external();
+            assert_eq!(receive(&mut login, line).unwrap(), ["CAP END"]);
+            assert!(login.external_failure.is_some() && !login.sasl_pending());
+        }
+        for line in [":s 421 n CAP :unknown", ":s 001 n :welcome"] {
+            let mut login = external();
+            assert!(receive(&mut login, line).unwrap().is_empty());
+            assert!(login.external_failure.is_some() && !login.sasl_pending());
+        }
+        let mut login = external();
+        receive(&mut login, "CAP * ACK :sasl").unwrap();
+        assert_eq!(
+            receive(&mut login, "AUTHENTICATE bad").unwrap(),
+            ["AUTHENTICATE *", "CAP END"]
+        );
+        assert!(receive(&mut login, ":s 906 n :aborted").unwrap().is_empty());
     }
 }

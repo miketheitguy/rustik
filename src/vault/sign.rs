@@ -1,10 +1,7 @@
 use super::*;
 use ml_dsa::{Keypair, MlDsa87, Signer as _, Verifier as _};
 use rcgen::PublicKeyData;
-use std::sync::{
-    Arc, Mutex,
-    atomic::{AtomicBool, Ordering},
-};
+use std::sync::{Arc, Mutex};
 use tokio_rustls::rustls::{
     self, SignatureScheme,
     pki_types::SubjectPublicKeyInfoDer,
@@ -122,17 +119,14 @@ pub(super) struct Shared {
 }
 impl Shared {
     pub fn issue(&self) -> Result<Unlocked> {
-        let used = Arc::new(AtomicBool::new(false));
         let key = OnceKey {
             scheme: self.algorithm.scheme(),
             spki: self.material.subject_public_key_info(),
             material: Arc::new(Mutex::new(Some(self.material.clone()))),
-            used: used.clone(),
         };
         let cert = CertifiedKey::new(vec![self.cert.clone().into()], Arc::new(key));
         Ok(Unlocked {
             cert: Arc::new(cert),
-            used,
             algorithm: self.algorithm,
         })
     }
@@ -159,16 +153,6 @@ impl rcgen::SigningKey for Material {
 pub struct Unlocked {
     pub cert: Arc<CertifiedKey>,
     pub algorithm: Algorithm,
-    used: Arc<AtomicBool>,
-}
-impl Unlocked {
-    pub fn require_signature(&self) -> Result<()> {
-        ensure!(
-            self.used.load(Ordering::Acquire),
-            "TLS server did not request a compatible client signature · refusing EXTERNAL"
-        );
-        Ok(())
-    }
 }
 
 #[derive(Clone)]
@@ -176,7 +160,6 @@ struct OnceKey {
     scheme: SignatureScheme,
     spki: Vec<u8>,
     material: Arc<Mutex<Option<Arc<Material>>>>,
-    used: Arc<AtomicBool>,
 }
 
 impl std::fmt::Debug for OnceKey {
@@ -217,8 +200,6 @@ impl Signer for OnceKey {
             .ok()
             .and_then(|mut k| k.take())
             .ok_or_else(fail)?;
-        let sig = key.signature(message).map_err(|_| fail())?;
-        self.used.store(true, Ordering::Release);
-        Ok(sig)
+        key.signature(message).map_err(|_| fail())
     }
 }

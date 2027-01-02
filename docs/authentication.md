@@ -11,7 +11,9 @@ Choose the login method your network supports. A server password controls access
 | SASL EXTERNAL | The network recognizes a client certificate | `/cert use`, `/cert select 1`, or a network assignment |
 | Server PASS | The server itself requires a password | `/set UseServerPassword on` and a separate password source |
 
-Rustik requires TLS for configured credentials. A required SASL exchange that fails stops registration. Check **F2** for the result and account.
+Rustik requires TLS for configured credentials. A failed PLAIN login stops registration. If EXTERNAL fails or is unavailable, Rustik shows a notice and continues registration. The server may let you join as a guest or may require an account. Check **F2** for the result and account.
+
+If you decline a signing prompt or your client key fails to sign, Rustik can [retry TLS once](happy-eyeballs.md#what-happens-when-you-connect) without a client certificate. It still verifies the server and attempts EXTERNAL if available. Use `/disconnect` to cancel the connection. Server passwords and automatic channel joins still apply to the configured endpoint.
 
 ## Password sources
 

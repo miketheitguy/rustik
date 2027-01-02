@@ -30,7 +30,7 @@ pub fn windows_leaf(hash: &[u8]) -> Result<Vec<u8>> {
 }
 
 #[cfg(windows)]
-fn windows_identity(hash: &[u8]) -> Result<rustls_cng::config::CngCredentials> {
+fn windows_identity(hash: &[u8]) -> Result<Option<rustls_cng::config::CngCredentials>> {
     use aws_lc_rs::digest::{SHA512, digest};
     use rustls_cng::{
         config::CngCredentials,
@@ -64,12 +64,15 @@ fn windows_identity(hash: &[u8]) -> Result<rustls_cng::config::CngCredentials> {
         "Missing selected certificate in chain"
     );
     // The KSP can prompt for user presence (Windows Hello or a hardware key).
-    let key = crate::cert::windows::acquire_key(leaf, false)
-        .context("Acquiring the selected certificate's CNG private key")?;
-    Ok(CngCredentials {
+    // A declined key prompt here precedes the first ClientHello. We can
+    // omit the client certificate without opening another socket.
+    let Ok(key) = crate::cert::windows::acquire_key(leaf, false) else {
+        return Ok(None);
+    };
+    Ok(Some(CngCredentials {
         key,
         chain: chain.into_iter().map(Into::into).collect(),
-    })
+    }))
 }
 
 fn configured(options: &Config, deferred: Option<&deferred::Identity>) -> Result<ClientConfig> {
@@ -106,7 +109,7 @@ fn configured(options: &Config, deferred: Option<&deferred::Identity>) -> Result
     ];
     #[cfg(windows)]
     let credentials = match identity {
-        Some(Identity::Windows(hash)) => Some(windows_identity(hash)?),
+        Some(Identity::Windows(hash)) => windows_identity(hash)?,
         _ => None,
     };
     let versions = &[&version::TLS13, &version::TLS12][..];
@@ -183,19 +186,43 @@ fn configured(options: &Config, deferred: Option<&deferred::Identity>) -> Result
     }
 }
 
-use tokio_rustls::rustls::{SignatureScheme, client::ResolvesClientCert, sign::CertifiedKey};
+use tokio_rustls::rustls::{
+    self, SignatureScheme,
+    client::ResolvesClientCert,
+    sign::{CertifiedKey, Signer, SigningKey},
+};
+
+#[derive(Debug, Clone, Copy)]
+enum Progress {
+    Racing,
+    Selected,
+    SigningFailed(Duration),
+}
 
 #[derive(Debug, Clone)]
-pub struct Commit(tokio::sync::watch::Sender<bool>);
+pub struct Commit(tokio::sync::watch::Sender<Progress>);
 impl Commit {
     fn set(&self) {
-        self.0.send_replace(true);
+        self.0.send_replace(Progress::Selected);
+    }
+    fn signing_failed(&self, elapsed: Duration) {
+        self.0.send_replace(Progress::SigningFailed(elapsed));
     }
     pub fn started(&self) -> bool {
-        *self.0.borrow()
+        !matches!(*self.0.borrow(), Progress::Racing)
+    }
+    pub fn failed_signing_time(&self) -> Option<Duration> {
+        match *self.0.borrow() {
+            Progress::SigningFailed(elapsed) => Some(elapsed),
+            _ => None,
+        }
     }
     pub async fn wait(&self) {
-        let _ = self.0.subscribe().wait_for(|started| *started).await;
+        let _ = self
+            .0
+            .subscribe()
+            .wait_for(|state| !matches!(state, Progress::Racing))
+            .await;
     }
 }
 
@@ -219,7 +246,51 @@ impl ResolvesClientCert for ClientAuth {
     }
     fn resolve(&self, issuers: &[&[u8]], schemes: &[SignatureScheme]) -> Option<Arc<CertifiedKey>> {
         self.1.set();
-        self.0.resolve(issuers, schemes)
+        let mut cert = self.0.resolve(issuers, schemes)?;
+        Arc::make_mut(&mut cert).key = Arc::new(TrackedKey(cert.key.clone(), self.1.clone()));
+        Some(cert)
+    }
+}
+
+// Record errors at the actual signer boundary. A peer alert, certificate
+// rejection or socket error must never be mistaken for a local failure.
+#[derive(Debug)]
+struct TrackedKey(Arc<dyn SigningKey>, Commit);
+impl SigningKey for TrackedKey {
+    fn choose_scheme(&self, offered: &[SignatureScheme]) -> Option<Box<dyn Signer>> {
+        let signer = self.0.choose_scheme(offered)?;
+        Some(Box::new(TrackedSigner(signer, self.1.clone())))
+    }
+    fn algorithm(&self) -> rustls::SignatureAlgorithm {
+        self.0.algorithm()
+    }
+    fn public_key(&self) -> Option<rustls::pki_types::SubjectPublicKeyInfoDer<'_>> {
+        self.0.public_key()
+    }
+}
+
+#[derive(Debug)]
+struct TrackedSigner(Box<dyn Signer>, Commit);
+impl Signer for TrackedSigner {
+    fn scheme(&self) -> SignatureScheme {
+        self.0.scheme()
+    }
+    fn sign(&self, message: &[u8]) -> Result<Vec<u8>, rustls::Error> {
+        let start = tokio::time::Instant::now();
+        self.0
+            .sign(message)
+            .inspect_err(|_| self.1.signing_failed(start.elapsed()))
+    }
+}
+
+#[derive(Debug)]
+struct NoCertificate;
+impl ResolvesClientCert for NoCertificate {
+    fn has_certs(&self) -> bool {
+        false
+    }
+    fn resolve(&self, _: &[&[u8]], _: &[SignatureScheme]) -> Option<Arc<CertifiedKey>> {
+        None
     }
 }
 
@@ -232,26 +303,58 @@ pub struct Handshake<'a> {
 
 impl<'a> Handshake<'a> {
     pub fn new(options: &'a Config, locked: Option<crate::vault::Locked>) -> Result<Self> {
-        let committed = Commit(tokio::sync::watch::channel(false).0);
         // Acquire a platform key at most once across all transport attempts.
-        let connector = if locked.is_none() {
-            let mut config = configured(options, None)?;
+        let config = locked
+            .is_none()
+            .then(|| configured(options, None))
+            .transpose()?;
+        Ok(Self::from_config(options, locked, config))
+    }
+
+    #[cfg(test)]
+    pub(crate) fn with_test_key(options: &'a Config, key: Arc<CertifiedKey>) -> Result<Self> {
+        let mut config = configured(
+            &Config {
+                auth: Authentication::None,
+                ..options.clone()
+            },
+            None,
+        )?;
+        config.client_auth_cert_resolver = Arc::new(rustls::sign::SingleCertAndKey::from(key));
+        Ok(Self::from_config(options, None, Some(config)))
+    }
+
+    fn from_config(
+        options: &'a Config,
+        locked: Option<crate::vault::Locked>,
+        config: Option<ClientConfig>,
+    ) -> Self {
+        let committed = Commit(tokio::sync::watch::channel(Progress::Racing).0);
+        let connector = config.map(|mut config| {
             if config.client_auth_cert_resolver.has_certs() {
                 config.client_auth_cert_resolver = Arc::new(ClientAuth(
                     config.client_auth_cert_resolver,
                     committed.clone(),
                 ));
             }
-            Some(TlsConnector::from(Arc::new(config)))
-        } else {
-            None
-        };
-        Ok(Self {
+            TlsConnector::from(Arc::new(config))
+        });
+        Self {
             options,
             locked,
             connector,
             committed,
-        })
+        }
+    }
+
+    pub fn without_client_certificate(mut self) -> Result<Self> {
+        let connector = self.connector.take().context("Missing TLS configuration")?;
+        // Preserve the original verifier, cipher suites and protocol versions.
+        let mut config = connector.config().as_ref().clone();
+        config.client_auth_cert_resolver = Arc::new(NoCertificate);
+        config.resumption = rustls::client::Resumption::disabled();
+        self.connector = Some(TlsConnector::from(Arc::new(config)));
+        Ok(self)
     }
 
     pub async fn connect(
@@ -265,19 +368,24 @@ impl<'a> Handshake<'a> {
             None => {
                 let identity = deferred::Identity::new(
                     self.locked.as_ref().context("Missing YubiKey identity")?,
+                    self.committed.clone(),
                 );
                 let connector =
                     TlsConnector::from(Arc::new(configured(self.options, Some(&identity))?));
-                identity
+                let result = identity
                     .connect(
-                        connector,
+                        connector.clone(),
                         name,
                         tcp,
                         limit,
                         &mut self.locked,
                         (stop, self.committed.clone()),
                     )
-                    .await?
+                    .await;
+                if self.committed.failed_signing_time().is_some() {
+                    self.connector = Some(connector);
+                }
+                result?
             }
             Some(connector) => tokio::select! {
                 biased;
@@ -298,6 +406,21 @@ impl<'a> Handshake<'a> {
             .context("Missing negotiated group")?
             .name();
         Ok((tls, format!("{version} {group:?}")))
+    }
+
+    pub fn connection_notice(&self, mut notice: String) -> String {
+        if matches!(self.options.auth, Authentication::External { .. })
+            && self
+                .connector
+                .as_ref()
+                .is_some_and(|connector| !connector.config().client_auth_cert_resolver.has_certs())
+        {
+            if !notice.is_empty() {
+                notice.push_str(" · ");
+            }
+            notice.push_str("Client signing unavailable · connected without a client certificate");
+        }
+        notice
     }
 }
 

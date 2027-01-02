@@ -24,7 +24,7 @@ Start with the failing stage. If Rustik opens, use `/config` for the active prof
 | TLS validation fails | Check the hostname and system time. Remove `CaFile` from the profile. Check the Windows trust store or the [Linux system CA bundle](security/linux.md#certificate-files-and-native-libraries). Restart Rustik after Linux trust updates. |
 | F2 shows X25519 | The server selected a classical group from the [offered list](security/transport.md#tls-policy). This is permitted by policy. |
 | A newly added Linux port fails | Restart to reload the directory and sandbox port list. For a port outside that list, [add it to `LinuxSandbox.ExtraPorts`](configuration.md#linux-sandbox-settings). |
-| SASL is unavailable or rejected | Check the advertised mechanism, account, and password source or fingerprint. A configured mechanism must succeed. |
+| SASL is unavailable or rejected | Check the advertised mechanism, account, and password source or fingerprint. A failed PLAIN login stops registration. After an EXTERNAL failure, check F2 for the account before assuming you are signed in. |
 | The wrong certificate appears | Verify the number with `/cert show 1`, then check `/cert assignments` and the actual host and port. Restart after changing a selection. |
 | The connection closed without a reason | Read **F2** before reconnecting. Rustik records the last server error or observed timeout or closure and successful PONG writes. |
 | Ident times out | Check the alias, direct peer, firewall, port mapping, and [TCP 113 reachability](identd.md#reachability). IRC can continue without ident. |

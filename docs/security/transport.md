@@ -61,21 +61,25 @@ sequenceDiagram
         C->>S: AUTHENTICATE with mechanism
         S-->>C: Challenge
         C->>S: AUTHENTICATE response
-        alt Required SASL succeeds
+        alt SASL succeeds
             S-->>C: 903 success
             C->>S: CAP END
             S-->>C: 001 welcome
-        else Required SASL fails
+        else EXTERNAL fails
+            C->>C: Show a notice and mark EXTERNAL failed
+            C->>S: CAP END
+            S-->>C: 001 welcome if the server permits guest access
+        else PLAIN fails
             C--xS: Stop login
         end
     end
 ```
 
-This example assumes required SASL and no server password. A certificate error ends the attempt before registration. A SASL error occurs after the TLS channel exists. TLS 1.2 and 1.3 order handshake messages differently. A guest skips SASL.
+This example assumes configured SASL and no server password. A server certificate error ends the attempt before registration. A local signing error or declined prompt during TLS allows one fresh TLS connection to the same address without a client certificate. Rustik verifies the server again. A server that requires a client certificate can reject the connection.
 
 - **PASS** supplies the separate server password. The client refuses configured PASS or SASL on plaintext.
 - **[PLAIN](https://www.rfc-editor.org/rfc/rfc4616.html)** carries account and password inside TLS. Base64 is reversible and supplies no confidentiality.
 - **[EXTERNAL](https://www.rfc-editor.org/rfc/rfc4422.html#appendix-A)** uses the identity established by TLS. The SASL response supplies an optional authorization identity. The private key stays out of IRC messages.
-- **[Capability negotiation](https://ircv3.net/specs/extensions/sasl-3.2)** must satisfy the configured mechanism. Missing required support, a failed challenge, or premature registration stops login. Rustik does not silently proceed as a guest.
+- **[Capability negotiation](https://ircv3.net/specs/extensions/sasl-3.2)** requires PLAIN to succeed when configured. If EXTERNAL is unavailable or fails, Rustik shows a notice and continues registration without switching mechanisms. The server decides whether to admit the client.
 
 A service notice and an authenticated account are distinct. Inspect **F2** for the recorded protocol result. For deferred client signing, see [YubiKey authorization](yubikey.md#defer-authorization-until-signing).

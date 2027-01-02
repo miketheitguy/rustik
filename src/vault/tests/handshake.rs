@@ -9,7 +9,7 @@ use std::sync::{
 use std::time::Duration;
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
-    net::{TcpListener, TcpStream},
+    net::TcpListener,
 };
 use tokio_rustls::{
     TlsAcceptor,
@@ -23,11 +23,15 @@ use tokio_rustls::{
 
 #[derive(Debug)]
 struct Pin {
+    mandatory: bool,
     leaf: Vec<u8>,
     public: Vec<u8>,
     scheme: SignatureScheme,
 }
 impl ClientCertVerifier for Pin {
+    fn client_auth_mandatory(&self) -> bool {
+        self.mandatory
+    }
     fn root_hint_subjects(&self) -> &[DistinguishedName] {
         &[]
     }
@@ -75,6 +79,27 @@ impl ClientCertVerifier for Pin {
     }
 }
 
+// A provider that selects a compatible key and fails only in CertificateVerify.
+#[derive(Debug)]
+struct BrokenKey;
+impl rustls::sign::SigningKey for BrokenKey {
+    fn algorithm(&self) -> rustls::SignatureAlgorithm {
+        rustls::SignatureAlgorithm::ECDSA
+    }
+    fn choose_scheme(&self, offered: &[SignatureScheme]) -> Option<Box<dyn rustls::sign::Signer>> {
+        assert!(offered.contains(&SignatureScheme::ECDSA_NISTP384_SHA384));
+        Some(Box::new(Self))
+    }
+}
+impl rustls::sign::Signer for BrokenKey {
+    fn scheme(&self) -> SignatureScheme {
+        SignatureScheme::ECDSA_NISTP384_SHA384
+    }
+    fn sign(&self, _: &[u8]) -> Result<Vec<u8>, Error> {
+        Err(Error::General("simulated provider failure".into()))
+    }
+}
+
 #[derive(PartialEq, Debug, Clone, Copy)]
 enum Mode {
     Valid,
@@ -83,7 +108,10 @@ enum Mode {
     WrongHost,
     Future,
     WrongScheme,
+    OptionalWrongScheme,
     Denied,
+    SignError,
+    UntrustedRetry,
     Wait,
 }
 #[derive(Default)]
@@ -156,7 +184,13 @@ async fn connect(
         assert_eq!(client["origin"], "https://rustik.invalid");
         Ok(seed)
     });
-    let success = matches!(mode, Mode::Valid | Mode::Wait);
+    let signed = matches!(mode, Mode::Valid | Mode::Wait);
+    let retry = matches!(mode, Mode::Denied | Mode::SignError | Mode::UntrustedRetry);
+    let success = signed
+        || matches!(
+            mode,
+            Mode::NoRequest | Mode::OptionalWrongScheme | Mode::Denied | Mode::SignError
+        );
     let alg = env.header.algorithm;
     let selection = Selection {
         grace: Default::default(),
@@ -214,11 +248,12 @@ async fn connect(
         builder.with_no_client_auth()
     } else {
         builder.with_client_cert_verifier(Arc::new(Pin {
+            mandatory: !retry && mode != Mode::OptionalWrongScheme,
             leaf: env.header.cert.clone(),
             public: Material::from_seed(alg, &[7; 48][..alg.length()])?
                 .der_bytes()
                 .to_vec(),
-            scheme: if mode == Mode::WrongScheme {
+            scheme: if matches!(mode, Mode::WrongScheme | Mode::OptionalWrongScheme) {
                 SignatureScheme::ED25519
             } else if alg == Algorithm::P384 {
                 SignatureScheme::ECDSA_NISTP384_SHA384
@@ -227,7 +262,7 @@ async fn connect(
             },
         }))
     };
-    let server = builder.with_single_cert(
+    let server = builder.clone().with_single_cert(
         vec![server.cert.der().clone()],
         rustls::pki_types::PrivatePkcs8KeyDer::from(server.signing_key.serialize_der()).into(),
     )?;
@@ -241,19 +276,45 @@ async fn connect(
         }
     };
     let endpoint = addr.local_addr()?;
+    profile.port = endpoint.port();
+    let outcome = if signed {
+        ":s 903 tester :ok"
+    } else {
+        ":s 904 tester :rejected"
+    };
     let exchange = [
         ("CAP * LS :sasl=PLAIN,EXTERNAL", "CAP REQ :sasl"),
         ("CAP * ACK :sasl", "AUTHENTICATE EXTERNAL"),
         ("AUTHENTICATE +", "AUTHENTICATE +"),
-        (":s 903 tester :ok", "CAP END"),
+        (outcome, "CAP END"),
     ];
     let accept = async {
-        let (socket, _) = addr.accept().await?;
-        let mut stream = TlsAcceptor::from(Arc::new(server)).accept(socket).await?;
+        let mut acceptor = TlsAcceptor::from(Arc::new(server));
+        if retry {
+            assert!(acceptor.accept(addr.accept().await?.0).await.is_err());
+        }
+        if mode == Mode::UntrustedRetry {
+            let other = rcgen::generate_simple_self_signed(vec![host.to_string()])?;
+            let changed = builder.with_single_cert(
+                vec![other.cert.der().clone()],
+                rustls::pki_types::PrivatePkcs8KeyDer::from(other.signing_key.serialize_der())
+                    .into(),
+            )?;
+            acceptor = TlsAcceptor::from(Arc::new(changed));
+        }
+        let mut stream = acceptor.accept(addr.accept().await?.0).await?;
         if !success {
             let mut buf = [0; 1];
             return Ok::<_, anyhow::Error>(stream.read(&mut buf).await.unwrap_or(0));
         }
+        assert_eq!(
+            stream
+                .get_ref()
+                .1
+                .peer_certificates()
+                .is_some_and(|certs| !certs.is_empty()),
+            signed
+        );
         let mut buf = [0; 12];
         stream.read_exact(&mut buf).await?;
         assert_eq!(&buf, b"CAP LS 302\r\n");
@@ -264,13 +325,26 @@ async fn connect(
             stream.read_exact(&mut buf).await?;
             assert_eq!(buf, format!("{expected}\r\n").as_bytes());
         }
+        stream.write_all(b":s 001 tester :welcome\r\n").await?;
+        stream.flush().await?;
         Ok(12)
     };
     let dial = async {
-        let tcp = TcpStream::connect(endpoint).await?;
-        let (mut stream, _) = crate::tls::Handshake::new(&profile, Some(locked))?
-            .connect(tcp, Duration::from_secs(20), Default::default())
-            .await?;
+        let tls = if matches!(mode, Mode::SignError | Mode::UntrustedRetry) {
+            let key = rustls::sign::CertifiedKey::new(
+                vec![env.header.cert.clone().into()],
+                Arc::new(BrokenKey),
+            );
+            crate::tls::Handshake::with_test_key(&profile, Arc::new(key))?
+        } else {
+            crate::tls::Handshake::new(&profile, Some(locked))?
+        };
+        let (mut stream, notice) = crate::session::loopback(&profile, endpoint, tls).await?;
+        assert_eq!(
+            notice.contains("without a client certificate"),
+            retry,
+            "{mode:?} {notice}"
+        );
         let (mut login, lines) = profile.registration()?;
         stream
             .write_all(format!("{}\r\n", lines[0]).as_bytes())
@@ -287,6 +361,13 @@ async fn connect(
                 .await?;
             stream.flush().await?;
         }
+        let mut welcome = [0; b":s 001 tester :welcome\r\n".len()];
+        stream.read_exact(&mut welcome).await?;
+        login.receive(
+            &crate::wire::Message::parse(std::str::from_utf8(&welcome)?.trim_end()).unwrap(),
+        )?;
+        assert!(login.ready);
+        assert_eq!(login.external_failure.is_some(), !signed);
         Ok::<_, anyhow::Error>(())
     };
     let ui = async {
@@ -317,9 +398,6 @@ async fn connect(
         assert_eq!(server?, 12);
     } else {
         assert!(client.is_err());
-        if mode == Mode::Denied {
-            assert!(format!("{:#}", client.unwrap_err()).contains("simulated token refusal"));
-        }
         assert!(server.is_err() || server? == 0);
     }
     Ok(())
@@ -335,14 +413,26 @@ async fn authenticated_tls_and_external() -> Result<()> {
     handshake(Algorithm::MlDsa87, false, Mode::Valid).await
 }
 #[tokio::test]
+async fn optional_client_auth_reaches_external_and_welcome_without_a_signature() -> Result<()> {
+    for mode in [
+        Mode::NoRequest,
+        Mode::OptionalWrongScheme,
+        Mode::Denied,
+        Mode::SignError,
+    ] {
+        handshake(Algorithm::P384, false, mode).await?;
+        handshake(Algorithm::P384, true, mode).await?;
+    }
+    Ok(())
+}
+#[tokio::test]
 async fn failed_handshakes_send_no_irc() -> Result<()> {
     for mode in [
         Mode::Untrusted,
-        Mode::NoRequest,
+        Mode::UntrustedRetry,
         Mode::WrongHost,
         Mode::WrongScheme,
         Mode::Future,
-        Mode::Denied,
     ] {
         handshake(Algorithm::P384, false, mode).await?;
         handshake(Algorithm::P384, true, mode).await?;

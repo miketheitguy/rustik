@@ -507,9 +507,23 @@ impl Chat {
             ensure!(users < 131072, "Connection roster limit reached");
         }
         let mut out = self.login.receive(m).inspect_err(|_| {
-            self.status.sasl_failed = self.login.sasl_pending();
+            self.status.sasl_failed |= self.login.sasl_pending();
         })?;
         self.status.observe(m);
+        if let Some(reason) = self.login.external_failure.take() {
+            self.status.sasl_failed = true;
+            let mut notice = "SASL EXTERNAL failed · continuing registration · ".to_owned();
+            let numeric = matches!(m.command.as_str(), "902" | "904" | "905" | "906" | "907");
+            if numeric {
+                notice.push_str(&crate::replies::display(m));
+            } else {
+                notice.push_str(&reason);
+            }
+            self.log(self.active, "warning", notice, None);
+            if numeric {
+                return Ok(out);
+            }
+        }
         let nick = m.nick();
         let first = m.arg(0);
         let second = m.arg(1);

@@ -53,7 +53,8 @@ stateDiagram-v2
     Registering --> Online: welcome 001
     Dialing --> Offline: dial failure
     Handshake --> Offline: TLS failure
-    Registering --> Offline: timeout or authentication failure
+    Handshake --> Handshake: one fresh connection after local signing failure
+    Registering --> Offline: timeout or required PLAIN failure
     Online --> Offline: disconnect or transport loss
     Offline --> [*]: quit or drop session
 ```

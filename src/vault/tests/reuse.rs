@@ -23,14 +23,12 @@ async fn one_prompt_independent_signers_fixed_expiry() -> Result<()> {
     let (a, b, c) = tokio::join!(request(), request(), request());
     let (a, b, c) = (a?, b?, c?);
     for (i, key) in [&a, &b, &c].iter().enumerate() {
-        assert!(key.require_signature().is_err());
         let signer = key
             .cert
             .key
             .choose_scheme(&[SignatureScheme::ECDSA_NISTP384_SHA384])
             .unwrap();
-        signer.sign(&[i as u8])?;
-        key.require_signature()?;
+        assert!(!signer.sign(&[i as u8])?.is_empty());
         assert!(signer.sign(b"again").is_err());
     }
     advance(Duration::from_millis(4900)).await;

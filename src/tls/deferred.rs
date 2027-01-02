@@ -5,10 +5,6 @@ use super::*;
 use crate::vault::Locked;
 use std::sync::{Mutex, mpsc};
 use tokio::{sync::oneshot, time::Instant};
-use tokio_rustls::rustls::{
-    self, SignatureScheme,
-    sign::{CertifiedKey, Signer, SigningKey},
-};
 
 const USER_LIMIT: Duration = Duration::from_secs(120);
 type Reply = mpsc::Sender<Arc<CertifiedKey>>;
@@ -20,7 +16,7 @@ pub(super) struct Identity {
 }
 
 impl Identity {
-    pub fn new(locked: &Locked) -> Self {
+    pub fn new(locked: &Locked, committed: Commit) -> Self {
         let (tx, request) = oneshot::channel();
         let key = Deferred {
             scheme: locked.algorithm.scheme(),
@@ -28,7 +24,7 @@ impl Identity {
         };
         let cert = Arc::new(CertifiedKey::new(
             vec![locked.cert.clone().into()],
-            Arc::new(key),
+            Arc::new(TrackedKey(Arc::new(key), committed)),
         ));
         Self {
             algorithm: locked.algorithm,
@@ -67,33 +63,30 @@ impl Identity {
         });
 
         // Dropping this future closes both the cancellation and reply channels.
-        // A failed handshake or an omitted request must never start a ceremony.
-        let reply = timeout(limit, async {
-            tokio::select! {
-                result = &mut worker => {
-                    result.context("TLS worker failed")??;
-                    anyhow::bail!("TLS server did not request a compatible client signature · refusing EXTERNAL")
-                }
-                Ok(reply) = request => Ok(reply),
-            }
-        }).await.context("TLS handshake timed out")??;
+        // Optional client authentication can complete without a signature.
+        // Only a live signing request needs a grant. SASL decides account login.
+        let reply = tokio::select! {
+            result = &mut worker => return result.context("TLS worker failed")?,
+            Ok(reply) = request => reply,
+            _ = tokio::time::sleep(limit) => anyhow::bail!("TLS handshake timed out"),
+        };
         let remaining = limit
             .checked_sub(start.elapsed())
             .context("TLS handshake timed out")?;
         committed.set();
         let locked = locked.take().context("Missing deferred authorization")?;
-        let grant = timeout(USER_LIMIT, locked.unlock())
-            .await
-            .context("YubiKey verification timed out")??;
-        reply
-            .send(grant.cert.clone())
-            .map_err(|_| anyhow::anyhow!("TLS signing request expired"))?;
-        let stream = timeout(remaining, worker)
+        // A denial closes the request so the signer reports a local failure.
+        // Join the worker before the dialer can start a fresh TLS connection.
+        match timeout(USER_LIMIT, locked.unlock()).await {
+            Ok(Ok(grant)) => {
+                let _ = reply.send(grant.cert);
+            }
+            _ => drop(reply),
+        }
+        timeout(remaining, worker)
             .await
             .context("TLS handshake timed out")?
-            .context("TLS worker failed")??;
-        grant.require_signature()?;
-        Ok(stream)
+            .context("TLS worker failed")?
     }
 }
 

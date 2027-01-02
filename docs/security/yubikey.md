@@ -48,7 +48,7 @@ The file contains public metadata. Copies can reveal that identities share a cre
 
 Rustls can resolve a certificate request before authenticating the server. [The deferred signer](../../src/tls/deferred.rs) exposes the public certificate and supported signing scheme first. Only the signature callback requests an unlock. A missing request, incompatible signature scheme, or failed server verification should cause zero prompts.
 
-Rustik disables TLS resumption for this provider and requires proof that signing occurred before IRC registration. Handshake and hardware work run on separate blocking workers. The 120-second authorization budget is separate from the 20-second TLS network budget.
+Rustik disables TLS resumption for this provider. If the server accepts TLS without a client signature, Rustik continues to SASL EXTERNAL. A declined unlock or failed signature allows [one fresh TLS connection](../happy-eyeballs.md#what-happens-when-you-connect) without a client certificate. Handshake and hardware work run on separate blocking workers. The 120-second authorization budget is separate from the 20-second TLS network budget.
 
 ## Limit authorization reuse
 

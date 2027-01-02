@@ -269,7 +269,6 @@ fn one_use_signer() -> Result<()> {
     ] {
         let (e, mut token) = fixture(alg)?;
         let u = e.unlock(&mut token)?;
-        assert!(u.require_signature().is_err());
         assert!(
             u.cert
                 .key
@@ -279,7 +278,6 @@ fn one_use_signer() -> Result<()> {
         let a = u.cert.key.choose_scheme(&[scheme]).unwrap();
         let b = u.cert.key.choose_scheme(&[scheme]).unwrap();
         assert!(!a.sign(b"test transcript")?.is_empty());
-        u.require_signature()?;
         assert!(b.sign(b"another transcript").is_err());
         assert!(u.cert.key.choose_scheme(&[scheme]).is_none());
     }
