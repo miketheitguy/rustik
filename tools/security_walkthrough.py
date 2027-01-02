@@ -37,10 +37,11 @@ USER_SID = "S-1-5-21-111-222-333-1001"
 PACKAGE_SID = "S-1-15-2-101-202-303-404-505-606-707"
 
 # Numbering also indexes the incident sources in docs/security/windows.md.
-# A pair introduces a chapter. A six-field row traces a specific operation.
+# Pairs introduce chapters. The three-field row draws the nested isolation diagram.
 SCENES = [
     ("AppContainer isolation", "Which files and processes can Rustik reach?"),
-    FileSlide("Write isolation", "WannaCry", "File tampering", "budget.xlsx",
+    ("Write isolation", "WannaCry", "File tampering"),
+    FileSlide("AppContainer SID overlap", "WannaCry", "File tampering", "budget.xlsx",
               "Read only", "Read allowed   /   Write denied",
               "Only read access appears on both sides."),
     FileSlide("File read permissions", "RedLine Stealer", "Session cookie theft",
@@ -107,21 +108,21 @@ SCENES = [
               "Code running inside Rustik still has the same package SID."),
 ]
 NOTES = {
-    4: "Changing another process requires rights to its memory.",
-    5: "In this virtualized key, only Rustik sees the new value.",
-    7: "The provider can sign without handing over the private key.",
-    13: "The default MSIX rules restrict local TCP connections.",
-    15: "Windows rejects the remote image before its code runs.",
-    16: "Windows skips legacy Winsock layered service providers.",
-    17: "DEP blocks execution. ACG blocks the permission change.",
-    19: "Rust release builds enable overflow-checks for arithmetic.",
-    20: "Rust uses -Z stack-protector=all. Native x64 C uses /GS.",
-    21: "The compiler guards the call. Windows checks its destination.",
-    22: "/DYNAMICBASE and /HIGHENTROPYVA vary image placement.",
-    23: "Enforced x64 CET compares returns. ARM64 uses signed returns.",
-    24: "ARM64 native C uses -ftrivial-auto-var-init=zero.",
-    25: "x64 /Qspectre adds fences at selected native bounds checks.",
-    26: "ARM64 native C uses -mharden-sls=retbr.",
+    5: "Changing another process requires rights to its memory.",
+    6: "In this virtualized key, only Rustik sees the new value.",
+    8: "The provider can sign without handing over the private key.",
+    14: "The default MSIX rules restrict local TCP connections.",
+    16: "Windows rejects the remote image before its code runs.",
+    17: "Windows skips legacy Winsock layered service providers.",
+    18: "DEP blocks execution. ACG blocks the permission change.",
+    20: "Rust release builds enable overflow-checks for arithmetic.",
+    21: "Rust uses -Z stack-protector=all. Native x64 C uses /GS.",
+    22: "The compiler guards the call. Windows checks its destination.",
+    23: "/DYNAMICBASE and /HIGHENTROPYVA vary image placement.",
+    24: "Enforced x64 CET compares returns. ARM64 uses signed returns.",
+    25: "ARM64 native C uses -ftrivial-auto-var-init=zero.",
+    26: "x64 /Qspectre adds fences at selected native bounds checks.",
+    27: "ARM64 native C uses -mharden-sls=retbr.",
 }
 
 
@@ -170,7 +171,7 @@ def frame(number, phase, travel=0):
         label(48, 208, scene.provider + "    /    " + scene.usage, 29, GOLD)
     else:
         label(48, 208, scene[2] + "    /    " + scene[1], 30, GOLD)
-    if isinstance(scene, FileSlide) and (number != 2 or phase == 3):
+    if isinstance(scene, FileSlide):
         label(48, 261, scene.resource, 32)
         label(716, 261, "EXAMPLE PERMISSIONS", 23, MUTED, 315)
         for i, (name, sid, rights, color) in enumerate([
@@ -187,7 +188,7 @@ def frame(number, phase, travel=0):
             label(48, 502, "Result", 28, MUTED)
             label(222, 502, scene.result, 35, GOLD if scene.app_rights == "Read only" else RED)
             label(48, 570, scene.explanation, 31, INK, bold=False)
-    elif number == 2:
+    elif len(scene) == 3:
         for i, (title, data, control, color) in enumerate([
             ("Kernel and system", "Driver memory", "User mode blocks direct writes", PURPLE),
             ("Medium integrity", "Notepad draft · budget.xlsx", "Process rights and file ACLs", BLUE),
@@ -224,21 +225,21 @@ def frame(number, phase, travel=0):
                 return image
             label(46, 496, NOTES[number], 32, INK, bold=False)
             reference = {
-                4: "Process handle   /   PROCESS_VM_WRITE + PROCESS_VM_OPERATION",
-                5: "Registry   /   Example of a virtualized key",
-                7: "Windows certificate provider   /   Non-exportable key policy",
-                13: "Network isolation   /   Default MSIX launch",
-                15: "ProcessImageLoadPolicy   /   NoRemoteImages",
-                16: "ProcessExtensionPointDisablePolicy",
-                17: "ProcessDynamicCodePolicy   /   ProhibitDynamicCode",
-                19: "Cargo.toml   /   profile.release",
-                20: "Rust   /   Stack canary check before return",
-                21: "rustc   /   -C control-flow-guard=yes     +     /GUARD:CF",
-                22: "PE loader   /   High-entropy address space layout randomization",
-                23: "x64   /   CET shadow stack enabled",
-                24: "ARM64   /   AWS-LC native C",
-                25: "x64   /   AWS-LC native C",
-                26: "ARM64   /   AWS-LC native C",
+                5: "Process handle   /   PROCESS_VM_WRITE + PROCESS_VM_OPERATION",
+                6: "Registry   /   Example of a virtualized key",
+                8: "Windows certificate provider   /   Non-exportable key policy",
+                14: "Network isolation   /   Default MSIX launch",
+                16: "ProcessImageLoadPolicy   /   NoRemoteImages",
+                17: "ProcessExtensionPointDisablePolicy",
+                18: "ProcessDynamicCodePolicy   /   ProhibitDynamicCode",
+                20: "Cargo.toml   /   profile.release",
+                21: "Rust   /   Stack canary check before return",
+                22: "rustc   /   -C control-flow-guard=yes     +     /GUARD:CF",
+                23: "PE loader   /   High-entropy address space layout randomization",
+                24: "x64   /   CET shadow stack enabled",
+                25: "ARM64   /   AWS-LC native C",
+                26: "x64   /   AWS-LC native C",
+                27: "ARM64   /   AWS-LC native C",
             }
             label(46, 569, reference[number], 24, MUTED)
     return image
@@ -250,25 +251,25 @@ def render():
         hold = 7150 if isinstance(scene, KeySlide) else 5150
         delays = [3300] if len(scene) == 2 else [950, 1100, hold]
         if isinstance(scene, FileSlide):
-            delays = [950, 1100, 5150, 8000] if i == 2 else [1300, 1500, 6400]
+            delays = [1300, 1500, 6400]
         for phase, delay in enumerate(delays):
             image = frame(i, phase)
             if i == 2 and phase == 2:
                 image.save(OUT / "msix-write-isolation.png")
-            if i == 2 and phase == 3:
+            if i == 3 and phase == 2:
                 image.save(OUT / "msix-sid-overlap.png")
             frames.append((i, image.quantize(128)))
-            moving = len(scene) != 2 and not isinstance(scene, FileSlide) and phase < 2
+            moving = len(scene) > 3 and not isinstance(scene, FileSlide) and phase < 2
             durations.append(delay - 240 if moving else delay)
             if moving:
                 for step in range(1, 5):
                     frames.append((i, frame(i, phase, step).quantize(128)))
                     durations.append(60)
     for name, start, end in [
-        ("msix-isolation", 1, len(SCENES)), ("msix-appcontainer", 1, 13),
-        ("msix-key-providers", 7, 12), ("windows-reads-and-writes", 1, 5),
-        ("windows-protections", 14, 17),
-        ("msix-compiler-options", 18, 26),
+        ("msix-isolation", 1, len(SCENES)), ("msix-appcontainer", 1, 14),
+        ("msix-key-providers", 8, 13), ("windows-reads-and-writes", 1, 6),
+        ("windows-protections", 15, 18),
+        ("msix-compiler-options", 19, 27),
     ]:
         selected = [(im, ms) for (n, im), ms in zip(frames, durations) if start <= n <= end]
         images, times = zip(*selected)

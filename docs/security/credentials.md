@@ -69,7 +69,7 @@ Suppose someone copies your disk and knows your PIN. With a TPM-backed Passport 
 
 Microsoft describes [how Hello protects its keys](https://learn.microsoft.com/en-us/windows/security/identity-protection/hello-for-business/how-it-works#provisioning). Each gesture protects a separate copy of an authentication key that unlocks the identity keys. For the PIN path, the TPM seals that authentication key using the PIN as an input. An enrolled face or fingerprint can unlock a different copy. The [Passport provider](https://learn.microsoft.com/en-us/windows/security/identity-protection/hello-for-business/rdp-sign-in#how-it-works) handles the gesture.
 
-If policy permits [software-backed Hello](https://learn.microsoft.com/en-us/windows/apps/develop/security/windows-hello), Windows can store encrypted key material on disk without a TPM. The software PIN path uses a PIN-derived key to encrypt the authentication key. The TPM binding in slide 8 applies only to the hardware-backed case.
+If policy permits [software-backed Hello](https://learn.microsoft.com/en-us/windows/apps/develop/security/windows-hello), Windows can store encrypted key material on disk without a TPM. The software PIN path uses a PIN-derived key to encrypt the authentication key. The TPM binding in slide 9 applies only to the hardware-backed case.
 
 [`/cert create hello`](../../src/cert/windows.rs) checks the provider name and non-exportable policy. `/cert show 1` reports the provider's hardware flag when available. Neither check proves that the individual key is TPM-backed.
 
