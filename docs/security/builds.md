@@ -4,11 +4,29 @@ Use this page to review a release candidate. The build scripts, executable metad
 
 [Security model](README.md) · [Windows isolation](windows.md) · [Linux isolation](linux.md)
 
+## Trace an indirect call
+
+An indirect call gets its destination from a function pointer. Suppose a bug changes that pointer. The CPU sees an address. The compiler can add a check before the CPU jumps there.
+
+![Windows CFG checks valid call targets. The Linux CFI probe traps when the expected pointer type differs from the function signature.](calls.drawio.png)
+
+| Question | Windows | Linux |
+| --- | --- | --- |
+| What does the check compare? | [Control Flow Guard](https://learn.microsoft.com/en-us/cpp/build/reference/guard-enable-control-flow-guard) checks the target address against valid call targets. | [LLVM CFI](https://clang.llvm.org/docs/ControlFlowIntegrity.html) checks the function type at an instrumented call site. |
+| How does Rustik request it? | `-C control-flow-guard=yes` instruments Rust code. `/GUARD:CF` tells the linker to emit the necessary metadata. | `-Z sanitizer=cfi` and `-C linker-plugin-lto` let LLVM check calls across compiled modules. |
+| What evidence should I look for? | Inspect the PE load configuration with [the MSIX checks](../../tests/msix.py). | Run the [CFI probe](../../examples/cfi_probe.rs) through [its test driver](../../tests/cfi.py). The matching call must pass before the mismatched call traps. |
+
+A pointer can still name a valid destination with unintended behavior. That is why the [sandbox](README.md#where-checks-run) checks the eventual resource request separately.
+
 ## Shared baseline
 
 - [Cargo policy](../../Cargo.toml) denies unsafe code by default. Narrow exceptions isolate platform calls. Unsafe operations inside unsafe functions and undocumented unsafe blocks have separate lint checks.
 - Release overflow checks catch arithmetic errors. Panic abort stops execution after a failed invariant, at the cost of skipping normal destructor cleanup. Zeroization on drop cannot cover an abort.
 - The release scripts rebuild the Rust standard library with the pinned nightly and stack protection. [Build checks](../../build.rs) reject missing required options in hardened builds. An ordinary release profile build lacks this evidence.
+
+**Worked example.** A length stored as `u8` reaches 255. Ordinary addition of one exceeds that type. With [overflow checks](https://doc.rust-lang.org/stable/rustc/codegen-options/#overflow-checks), this operation panics and the release process aborts. Explicit wrapping arithmetic still wraps. If invalid input is routine, reject it before reaching this operation.
+
+A [stack protector](https://doc.rust-lang.org/unstable-book/compiler-flags/stack-protector.html) handles a different failure. The compiler places a marker in a stack frame and checks it before return. An overwrite that changes the marker triggers a failure. Rustik requests `-Z stack-protector=all` for Rust, [`/GS`](https://learn.microsoft.com/en-us/cpp/build/reference/gs-buffer-security-check) for native Windows x64 C and `-fstack-protector-all` for native Linux C.
 
 ### What the release build adds
 
@@ -28,10 +46,11 @@ The release profiles use Cargo's `trim-paths = "object"` and `-Z ub-checks=yes`.
 
 | Mechanism | Purpose | Evidence |
 | --- | --- | --- |
-| ASLR, high-entropy VA, NX | Randomize image placement and restrict execution from data pages | PE characteristics |
+| `/DYNAMICBASE` and `/HIGHENTROPYVA` | Make fixed addresses less reliable by letting Windows randomize image placement over a wider range | PE image characteristics |
+| `/NXCOMPAT` | Mark compatibility with Data Execution Prevention. A jump into a non-executable data page faults. | PE image characteristics and runtime page permissions |
 | Control Flow Guard (CFG) | Restrict indirect call targets | Compiler instrumentation and load configuration metadata |
 | Stack protection | Detect selected stack overwrites | Rust stack-protector flags, native compiler flags, and security cookie |
-| x64 CET compatibility | Declare compatibility with hardware shadow stacks | Linker flag and PE inspection. Enforcement depends on Windows and hardware. |
+| x64 [`/CETCOMPAT`](https://learn.microsoft.com/en-us/cpp/build/reference/cetcompat) | Declare compatibility with hardware shadow stacks | Linker flag and PE inspection. Enforcement depends on Windows and hardware. |
 | ARM64 BTI and PAC-RET | Restrict branch landing sites and sign return addresses using the B key | Inspect emitted landing pads and signed returns. Assembly needs independent review. |
 | Native x64 [`/sdl`](https://learn.microsoft.com/en-us/cpp/build/reference/sdl-enable-additional-security-checks?view=msvc-170) | Catch additional C mistakes and apply stricter stack checks | Inspect the MSVC compilation of AWS-LC |
 | Native ARM64 [automatic initialization](https://clang.llvm.org/docs/UsersManual.html) | Reduce accidental disclosure of old stack contents | Check Clang's `-ftrivial-auto-var-init=zero` option |
@@ -47,7 +66,17 @@ Run `python tests/msix.py --desktop` after building both desktop architectures a
 
 [Linux release script](../../packaging/linux/release.sh) · [ELF checks](../../tests/elf.py) · [CFI probe](../../tests/cfi.py)
 
-The release script checks position-independent executables, full RELRO, a non-executable stack, no writable executable segments, and stack-check support. These checks apply to the client and ident helper. The linker treats warnings as errors with `--fatal-warnings`.
+The client and ident worker are separate ELF binaries. Inspect each executable. The [linker options](https://sourceware.org/binutils/docs/ld/Options.html) protect different stages of loading and execution.
+
+| Option | What changes | How to check |
+| --- | --- | --- |
+| `-C relocation-model=pic` | Position-independent code lets the loader vary the executable base. | Confirm the output is a position-independent executable (PIE). |
+| `-z now` and `-z relro` | Resolve imports at startup so relocation data can become read-only. A later write to that protected data fails. | Look for both `GNU_RELRO` and immediate binding. |
+| `-z noexecstack` and `-z separate-code` | Keep the stack non-executable and code in its own segment. | Inspect the stack and load segment permissions. Reject writable executable segments. |
+| `-z text` and `--fatal-warnings` | Reject text relocations and fail the build on linker warnings. | Check linker output and the final dynamic tags. |
+| `-fstack-clash-protection` | Native C probes growing stack allocations to avoid jumping past guard pages on supported targets. | Inspect native compilation and generated code for the target. |
+
+The [ELF test](../../tests/elf.py) also checks for the stack failure handler. It cannot prove that every handwritten assembly routine has a protected stack frame.
 
 GCC [initializes eligible C variables to zero](https://gcc.gnu.org/onlinedocs/gcc/Optimize-Options.html#index-ftrivial-auto-var-init). This reduces the chance of sending old stack contents when native code forgets to fill in a field. It doesn't wipe a password after use or cover handwritten assembly.
 

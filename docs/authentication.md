@@ -24,7 +24,7 @@ Set passwords outside Rustik before launching it. The account name belongs in th
 
 Use one source per password. On Windows, set the variable in the process that launches Rustik. On Linux, keep [private password files](../packaging/linux/README.md#passwords) outside Rustik’s writable folders. If Ubuntu enforces AppArmor, [allow the client to read each password file](security/linux.md#allow-a-custom-file). A server PASS must fit on one IRC line, so the password can contain at most 504 UTF-8 bytes.
 
-For PLAIN, substitute your account for `jun` in `/set Sasl PLAIN jun`. Restart Rustik with the password available. Check **F2** for the result.
+For PLAIN, substitute your account for `jun` in `/set Sasl PLAIN jun`. Restart Rustik with the password available. If the server is offline, run `/connect`. Check **F2** for the result.
 
 To sign in as a guest, run `/set Sasl NONE` and check `/cert assignments`. A certificate assigned to your startup host and port still enables EXTERNAL. Remove that binding with `/cert unassign` followed by the name or URL shown in the list. Restart Rustik.
 
@@ -37,7 +37,7 @@ Keep a working way to sign in until you verify the certificate. For [Libera.Chat
 3. Check `/services` and ask the network for its syntax with `/ns HELP CERT`. If the service accepts an explicit fingerprint, use `/ns CERT ADD FINGERPRINT`. Replace `FINGERPRINT` with the public digest the network requires. Rustik displays SHA-512 and SHA-256.
 4. Wait for the service to confirm registration. Rustik sends no registration request automatically.
 5. For the matching startup endpoint, run `/cert use` in the creation session or `/cert select 1` for an existing identity. This replaces saved SASL settings, including PLAIN.
-6. Restart Rustik and verify **F2** shows the intended account and successful EXTERNAL authentication.
+6. Restart Rustik, connect to the assigned endpoint, and verify **F2** shows the intended account and successful EXTERNAL authentication.
 
 The setup hint appears once after a TLS login when the server explicitly advertises EXTERNAL and the connection uses another method. Use `/cert later` to dismiss it. You can run `/cert setup` offline or when the server advertises only `sasl`.
 

@@ -2,6 +2,8 @@
 
 Run `/config` to see which profile Rustik loaded. All sessions edit that same startup profile, including while offline. A connection to another server does not change the file or registry location.
 
+**Which file should I edit?** The profile stores identity, the default TLS destination and authentication. [`servers.json`](servers.md#edit-the-directory) stores network URLs and autoconnect selections. Changing the default server does not enable autoconnect.
+
 [Documentation](README.md) · [Authentication](authentication.md) · [Themes](themes.md) · [Ident](identd.md)
 
 ## Profile lookup
@@ -129,4 +131,4 @@ The registry types apply to desktop HKCU. For JSON, use strings, booleans for sw
 
 Relative paths in Linux JSON resolve from the profile directory. Rustik verifies TLS servers with the Windows trust store on Windows and the [system CA bundle](security/linux.md#certificate-files-and-native-libraries) on Linux. Remove any `CaFile` setting from your registry or JSON profile before starting Rustik. Windows also rejects PEM client keys. Keep passwords out of profiles and choose a [password source](authentication.md#password-sources).
 
-After a change, check `/config`, restart, and open **F2** to confirm the live connection.
+After a change, check `/config` and restart. Connect manually if the network has [autoconnect](servers.md#autoconnect) disabled. Press **F2** to confirm the live connection.

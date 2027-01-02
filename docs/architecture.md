@@ -1,14 +1,45 @@
 # Client architecture
 
-Follow this guide to locate the owner of a behavior before changing it. A single Rustik process manages up to 16 server sessions. Each session owns its network state, conversation buffers and a bounded queue of validated outbound batches. The event loop retains partial write progress and polls other sessions while a socket is busy. Shutdown drains pending writes concurrently within a shared two-second allowance. The terminal shows one active session.
+Rustik runs one terminal and up to 16 independent IRC sessions on a current-thread Tokio runtime. If you add a command, first decide whether it changes the application, a session or one conversation. That choice determines which state to update and which tests to run.
 
 [Documentation](README.md) · [Development](development.md) · [Security model](security/README.md)
+
+## Runtime map
+
+```mermaid
+flowchart TD
+    T["Terminal events"] -->|input| R["Main loop · main.rs"]
+    R -->|local edit| P["Profile editor or network directory"]
+    R -->|dispatch and poll| A["Session A"]
+    R -->|dispatch and poll| B["Session B"]
+    A <-->|bytes| S["IRC socket A"]
+    A -->|update| C["Chat buffers A"]
+    B <-->|bytes| D["IRC socket B"]
+    B -->|update| E["Chat buffers B"]
+    C -->|when selected| V["Terminal renderer"]
+    E -->|when selected| V
+```
+
+The active session determines what you see. It does not determine which sockets get polled. While you edit a draft on A, the loop can still answer a keepalive on B. [The main loop](../src/main.rs) rotates the first session it polls and preserves partially completed work.
 
 ## Startup
 
 [The entry point](../src/main.rs) requests Windows process mitigations or drops Linux client capabilities, loads one startup profile, verifies an interactive terminal, and builds a current-thread Tokio runtime.
 
 Inside that runtime, startup prepares certificates and starts the optional [ident service](identd.md). Linux then collects required resources and installs the [sandbox](security/linux.md). Only after preparation does the client start the session and terminal loop. Setup failures that would change the identity or weaken required protections stop startup.
+
+### Why startup usually stays offline
+
+The profile answers “Which identity and default server should I use?” The network directory answers “Which sessions should I start?” Saving a profile alone never schedules a dial.
+
+![With no enabled networks Rustik stays offline. Enabled entries resolve by network name. A manual /connect uses the saved TLS endpoint.](security/startup.drawio.png)
+
+1. [The network menu](../src/ui/networks.rs) edits an in-memory directory. Enter saves the selection. Esc drops it. Neither action opens a socket.
+2. [Directory](../src/servers.rs) reads `servers.json`. A URL array means manual only. An object with `AutoConnect` set to `true` opts in. The first TLS URL wins over plaintext entries.
+3. [Session::startup](../src/session.rs) resolves each enabled name. The first successful selection reuses the offline session. Each additional selection gets a separate session. More than 16 selections leave the client offline.
+4. Resolution errors appear in the first session. An invalid directory cannot trigger a fallback connection to the profile host. A failed TLS handshake never retries in plaintext. See the [server verification and SASL sequence](security/transport.md#sasl-and-failure-handling).
+
+**Example.** Enable Office and leave Libera.Chat unchecked. On restart, Office connects even if the profile names Libera.Chat. Office receives the saved login only if its TLS host and port match. [Explicit assignments](security/credentials.md#endpoint-selection) can supply a separate client identity.
 
 ## Connection lifecycle
 
@@ -37,9 +68,17 @@ These are conceptual stages. [Session](../src/session.rs) owns the in-flight con
 | 120 seconds | IRC registration |
 | 120 / 240 seconds since incoming activity | Send an idle probe after registration / time out the connection |
 
-The runtime polls sessions fairly and keeps connection attempts alive when another event wins. [Deferred signing](../src/tls/deferred.rs) separates blocking hardware interaction from the event loop so other sessions can still answer PING.
+When a terminal event wins the polling race, the connection future stays in the session. Rebuilding it on every keystroke would restart the dial. [Deferred signing](../src/tls/deferred.rs) separates blocking hardware interaction from the event loop so other sessions can still answer PING.
 
 ## Where a line goes
+
+![Received bytes update chat state. Outgoing messages pass batch validation. The network menu stays local.](security/messages.drawio.png)
+
+**Receive a message.** Suppose the TCP read ends halfway through the UTF-8 bytes of `é` in `:Ada!a@host PRIVMSG #lab :café`. [Framer::push](../src/wire.rs) keeps those bytes until it sees LF. Only then does it decode the line. `Message::parse` separates the source, command, target and trailing text. Chat state routes the message to `#lab`. The renderer interprets supported formatting and removes terminal controls.
+
+**Send a reply.** Type `/msg #lab café`. The dispatcher expands aliases and validates the destination. The wire code splits long text at grapheme boundaries. Rustik checks every line before queueing the batch. A local echo confirms queueing. It cannot confirm delivery to the other user.
+
+**Edit a setting.** Type `/networks` instead. The dispatcher opens a local view and sends no IRC command. This is why the menu also works offline.
 
 | Stage | Owner | Responsibility |
 | --- | --- | --- |
@@ -52,6 +91,8 @@ The runtime polls sessions fairly and keeps connection attempts alive when anoth
 | Display | [Formatting](../src/style.rs), [scrollback](../src/ui/history.rs), [nicklist](../src/ui/nicklist.rs) | Convert IRC formatting to safe spans and render visible rows |
 
 ## State lifetime
+
+![One editor serves the process. Each session owns its transport. Each conversation owns a separate draft and history.](security/ownership.drawio.png)
 
 - **Application.** The [profile editor](../src/config/editor.rs) always writes the startup profile. Other sessions can edit it without copying their target settings back into it.
 - **Session.** A same-target reconnect retains buffers, drafts, aliases, and ignores. Negotiated capabilities and live membership reset. A different host, port, or transport starts fresh conversation state.

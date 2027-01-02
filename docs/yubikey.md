@@ -28,7 +28,7 @@ Rustik leaves version 1 files untouched. To use the previous identity again, res
 1. Run `/cert create yubikey alg=P-384`. Use `alg=ML-DSA-87` only with a compatible TLS 1.3 server.
 2. Approve the request on the authenticator. A key that returns a PRF result during enrollment needs one registration. Otherwise Rustik requests one additional signed assertion. The platform controls PIN prompts.
 3. Check `/cert yubikey list` and `/cert show 1` using the actual catalogue number. [Register the fingerprint and select the identity](authentication.md#set-up-sasl-external).
-4. Restart and confirm successful account authentication in **F2**. The local check before saving verifies encryption and certificate matching. The first independent unlock checks hardware recovery.
+4. Restart, connect to the assigned network, and confirm successful account authentication in **F2**. The local check before saving verifies encryption and certificate matching. The first independent unlock checks hardware recovery.
 
 Each additional identity has a fresh signing key and fingerprint. If there is one known credential, Rustik reuses it automatically. Reuse requires one assertion.
 

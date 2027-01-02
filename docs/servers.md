@@ -14,6 +14,8 @@ Rustik starts offline by default. Type `/connect` to use your saved server now. 
 
 At the next launch Rustik opens one session per checked network in directory order, up to 16. Use `/connections` and `/switch 2` to move between them. Uncheck all networks to start offline again. If you manually enable more than 16, Rustik stays offline until you reduce the selection.
 
+**Debug a missing connection.** Use `/connections` to distinguish an offline session from an inactive one. Check the preferred URL with `/servers show Office` and compare it with `/cert assignments`. A changed endpoint can trigger the [assignment check](security/credentials.md#endpoint-selection) before Rustik opens a socket. For the implementation, follow [the startup path](architecture.md#startup).
+
 ## Connect or switch
 
 | Command | Action |

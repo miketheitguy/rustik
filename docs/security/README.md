@@ -4,6 +4,23 @@ A sandbox limits what Rustik can do on your computer if a bug gives someone cont
 
 [Documentation](../README.md) · [Configuration](../configuration.md) · [Troubleshooting](../troubleshooting.md)
 
+## Where checks run
+
+Consider a server that sends a malformed message. The parser can reject the input. If a bug instead corrupts a function pointer, a control-flow check may stop the call. Even if code runs, opening a file requires a separate operating system decision.
+
+![Three independent failures can stop a bad frame, an invalid call or an unauthorized file open.](guards.drawio.png)
+
+These checks run at different times. A parser test cannot tell you which files Windows grants the installed app. An executable header cannot tell you whether the Linux kernel accepted a sandbox rule.
+
+| Developer question | Windows MSIX | Linux Strict |
+| --- | --- | --- |
+| When do restrictions start? | Windows issues the package token at launch. [Startup code](../../src/windows_security.rs) requests extra process policies. | Enforced AppArmor profiles apply at execution. [Rustik](../../src/linux.rs) installs Landlock and seccomp after preparing resources. |
+| Who authorizes a new file open? | The account and AppContainer need applicable rights. Integrity policy can further restrict writes. | Normal file permissions, any active AppArmor policy and Landlock must allow the operation. |
+| Who can listen for ident? | The packaged process uses its declared networking capabilities. | The separately confined `rustik-ident` worker listens. The client cannot listen. |
+| How do I verify a change? | [Check the installed alias and token](windows.md#running-the-isolated-build). | [Check the kernel policy and package](linux.md#how-the-package-is-tested). |
+
+Read the three-column diagrams from left to right. Blue identifies an operation, purple identifies a check or component, and the last box states the result. Green means allowed, red means blocked, amber means conditional and gray marks ordinary state.
+
 ## Choose a sandbox
 
 Use the guide for the build you run. Each diagram opens in draw.io if you download the original `.drawio.png` file.

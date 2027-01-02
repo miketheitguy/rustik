@@ -6,6 +6,10 @@ A client certificate is a stable public identifier. The security decisions here 
 
 ## Endpoint selection
 
+![Matching TLS endpoints can use the saved login. Another endpoint can use its own assigned identity. An unassigned endpoint receives no profile secrets.](identity.drawio.png)
+
+**Example.** Your profile names `irc.example.org:6697`. You enable Office in `/networks`. If Office points to `irc.example.org:7001`, the matching hostname alone cannot authorize the profile password. If you pinned a different client certificate to Office, Rustik checks that assignment before signing in.
+
 [Assignments](../../src/config/assignments.rs) store a canonical TLS host and port plus a SHA-512 certificate fingerprint. A network name is an optional label. Binding by endpoint prevents an edited directory entry from silently sending the identity to another server.
 
 | Connection | Credential behavior |
@@ -17,6 +21,23 @@ A client certificate is a stable public identifier. The security decisions here 
 | Explicit `/connectcert` | Allow the selected startup YubiKey identity on named TLS URLs. Reject conflicting assignments. |
 
 The fingerprint pins the **client** certificate. Server validation still uses the [transport trust policy](transport.md#destination-and-trust). A person who can rewrite the profile and replace its pins controls local selection. Keep configuration and backups private.
+
+### Why a network rename and an endpoint change differ
+
+```mermaid
+flowchart TD
+    A["Resolve a named network"] --> B{"Pinned name now points elsewhere?"}
+    B -->|Yes| C["Stop and review the assignment"]
+    B -->|No| D{"TLS endpoint?"}
+    D -->|No| E["Omit profile credentials"]
+    D -->|Yes| F{"Matches saved host and port?"}
+    F -->|Yes| G["Apply saved login policy"]
+    F -->|No| H{"Explicit assignment?"}
+    H -->|Yes| I["Use assigned identity for EXTERNAL"]
+    H -->|No| J["Connect without profile login"]
+```
+
+A direct TLS URL can still match the same pinned endpoint after a rename. A matching label alone cannot authorize a changed endpoint. To debug a mismatch, compare `/servers show Office` with `/cert assignments` before editing the pin. [Session::resolve](../../src/session.rs) checks the name before selecting credentials.
 
 ## Signing boundaries
 

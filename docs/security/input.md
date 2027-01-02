@@ -6,6 +6,8 @@ A server controls message text, nicknames, topics, capabilities, and many replie
 
 ## Incoming bytes
 
+**Test recovery with two lines.** Feed the parser a line containing a NUL, followed by `PING :ok` on its own line. The first line must disappear, including everything after the NUL. The next line must parse normally. [The fuzz fixture](../../fuzz/fuzz_targets/irc.rs) checks this recovery after each generated input.
+
 [The framer](../../src/wire.rs) collects bytes through LF, removes a trailing CR, and then decodes UTF-8. A multibyte character can cross TCP reads. Invalid UTF-8 produces a warning and drops that line. Oversized input or a NUL is discarded through the next delimiter so a partial tail cannot become a separate command.
 
 [The renderer](../../src/style.rs) translates supported IRC formatting into Ratatui styles and removes other control characters. This keeps terminal escape commands out of displayed remote text. Valid Unicode can still contain visually confusing characters.
@@ -28,10 +30,20 @@ See [chat state](../../src/chat.rs), [input history](../../src/chat/recall.rs), 
 ## Local input
 
 - [Bracketed paste](../../src/ui.rs) flattens line breaks and tabs into spaces. Review the draft before pressing Enter. Terminal support matters.
+- Rustik masks channel keys in `JOIN` and `MODE` and hides key changes in scrollback. If you paste a password into ordinary chat text, the client cannot infer that it is a secret.
 - [History eligibility](../../src/commands.rs) checks expanded aliases before recording the original spelling. Sensitive service commands, raw input, and keyed joins are excluded. A private conversation still retains ordinary messages.
 - [Service shortcuts](../../src/services.rs) use destinations from the local profile and server directory. A server cannot reroute `/ns` by changing its advertised `NETWORK` name.
 - Recognized credential commands require TLS and a single recipient. Unknown service syntax or arbitrary server replies can still expose sensitive data.
 - PIN and export dialogs consume input outside the normal chat editor. `/clear` removes the current history and scrollback. It cannot erase terminal recordings, clipboard history, remote logs, or an already sent message.
+
+## Slow connections and delayed replies
+
+[Each connection](../../src/session.rs) holds at most 1,024 batches and 1 MiB of queued data. A batch has a ten-second write deadline. Rustik retains the byte offset across partial writes so it can poll another session without resending the prefix. On shutdown all connections share two seconds to finish.
+
+- A local echo means the batch entered the queue. A later write can still fail.
+- [Reply routing](../../src/replies.rs) tracks the original conversation. If you close it, a delayed reply goes to the server window even if you reopen a chat with the same name.
+- Use `/names` to refresh an incomplete roster. Check server replies before relying on a stale ban or exception list.
+- [Reconnect](../servers.md#connect-or-switch) preserves drafts for the same destination. Reusing the session for a different host, port or transport resets conversation state.
 
 ## Automatic responses
 

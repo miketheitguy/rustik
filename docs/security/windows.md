@@ -1,22 +1,31 @@
 # Rustik on Windows
 
-If you want Windows to keep Rustik out of your personal files, install the [MSIX package](../../packaging/windows/README.md) and start `rustik` in Windows Terminal.
+The installed MSIX alias starts Rustik inside an AppContainer. A developer running `rustik.exe` from a build directory gets a different access token. Reproduce file and process access problems using the same launch method as the report.
 
-Even inside the MSIX sandbox, someone who takes control of the client can read your chats, change your Rustik settings, and send data over the network.
+**Trace one operation.** Suppose a bug lets remote input run code in Rustik. That code can already read chat text and use the network. Opening a browser cookie database requires a new access check. Start with the [file decision](#how-appcontainer-checks-a-file), then compare it with [reading another process](#processes-services-and-devices).
 
-[Watch the MSIX security animation](msix-isolation.gif) (3 minutes 9 seconds, plays once). Each slide pairs a public incident or vulnerability with the same type of operation in Rustik’s x64 or ARM64 package. The diagrams illustrate one step at a time. They do not show malware running in Rustik.
+### MSIX walkthrough
 
-[Watch the compiler and linker chapter](msix-compiler-options.gif) (1 minute 24 seconds) or [open the write isolation diagram](msix-write-isolation.png). The chapter keeps the original slide numbers.
+[Full animation · 2 min 26 s](msix-isolation.gif) · [Nested isolation diagram](msix-write-isolation.png)
+
+| Question | Short animation | Implementation |
+| --- | --- | --- |
+| What can the package read or change? | [File and process access · 32 s](windows-reads-and-writes.gif) | [Manifest](../../packaging/windows/AppxManifest.xml) |
+| What about keys and local services? | [Isolation through networking · 50 s](msix-appcontainer.gif) | [Capability decisions](#why-the-package-asks-for-three-permissions) |
+| Which operations can Windows block at runtime? | [Process policies · 25 s](windows-protections.gif) | [Policy requests](../../src/windows_security.rs) |
+| Which checks come from the build? | [Compiler options · 61 s](msix-compiler-options.gif) | [Release evidence](builds.md#windows) |
+
+The animations play once. The chapter clips use the full walkthrough’s numbering. Each incident illustrates a technique. The result describes the specific example operation under the stated policy. None of the incidents involved Rustik.
 
 <details>
-<summary>Find a case and its source in the 21-slide walkthrough</summary>
+<summary>Find a case and its source in the 23-slide walkthrough</summary>
 
 **Slides 1–5 · AppContainer isolation**
 
 | Slide | Public example | What happens in Rustik |
 | --- | --- | --- |
 | 2 | [WannaCry](https://www.microsoft.com/en-us/wdsi/threats/malware-encyclopedia-description?Name=Ransom%3AWin32%2FWannaCrypt) · The ransomware encrypted spreadsheets and other files. | Rustik runs in user mode. With no write access to `budget.xlsx`, it cannot encrypt the spreadsheet in place. It also can't write directly to kernel memory. Windows protects system files and [restricts writes to higher integrity processes](#processes-services-and-devices). The boxes group resources by protection. |
-| 3 | [RedLine Stealer](https://attack.mitre.org/software/S1240/) · The malware stole browser cookies used to stay signed in. | Your account can edit all three files. With [no applicable app grant](#how-appcontainer-checks-a-file), Rustik can neither read nor change the example browser cookie file. It can read the shared report and edit its own theme. |
+| 3 | [RedLine Stealer](https://attack.mitre.org/software/S1240/) · The malware stole browser cookies used to stay signed in. | Your account can read the example cookie file. Rustik has [no applicable app grant](#how-appcontainer-checks-a-file), so the direct read fails. It can still open its own network list. |
 | 4 | [QakBot](https://www.cisecurity.org/insights/blog/surge-of-qakbot-activity-using-malspam-malicious-xlsb-files) · The trojan used [process injection](https://attack.mitre.org/techniques/T1055/) to run code in Windows Explorer. | Rustik lacks the [process rights](#what-can-a-low-integrity-app-read) to read an unsaved Notepad draft or write code into File Explorer. Both examples use Medium integrity processes. |
 | 5 | [Putter Panda](https://attack.mitre.org/groups/G0024/) · A registry Run entry let malware restart at sign-in. | In this [virtualized registry](https://learn.microsoft.com/en-us/windows/msix/msix-containerization-overview) example, the package writes to a private copy. The user's actual `Run` key gains no startup command. |
 
@@ -43,14 +52,18 @@ The [MSIX release script](../../packaging/windows/release.ps1) uses the [Windows
 
 | Slide | Public example | What happens in Rustik |
 | --- | --- | --- |
-| 14 | [CVE-2013-7353](https://nvd.nist.gov/vuln/detail/CVE-2013-7353) · A crafted PNG caused an integer overflow in libpng. | With [release overflow checks](../../Cargo.toml), adding one to an 8-bit unsigned length of 255 aborts the process before the length wraps to zero. |
+| 14 | [CVE-2013-7353](https://www.cve.org/CVERecord?id=CVE-2013-7353) · A crafted PNG caused an integer overflow in libpng. | With [release overflow checks](../../Cargo.toml), adding one to an 8-bit unsigned length of 255 aborts the process before the length wraps to zero. |
 | 15 | [SQL Slammer](https://www.kb.cert.org/vuls/id/484891) · One network packet overflowed a SQL Server stack buffer. | An overwrite changes a marker called a canary on the stack. `-Z stack-protector=all` adds a check before return. The x64 native C build uses `/GS` and [`/sdl`](https://learn.microsoft.com/en-us/cpp/build/reference/sdl-enable-additional-security-checks). |
 | 16 | [CVE-2012-4969](https://www.microsoft.com/en-us/msrc/blog/2012/09/more-information-on-security-advisory-2757760s-fix-it/) · A use-after-free bug in Internet Explorer let an attacker control a function pointer. | [Control Flow Guard](https://learn.microsoft.com/en-us/cpp/build/reference/guard-enable-guard-checks) blocks a call to an invalid target. On ARM64, [branch target identification](https://doc.rust-lang.org/unstable-book/compiler-flags/branch-protection.html) rejects an incompatible landing site when enforced. |
 | 17 | [CVE-2013-3893](https://www.microsoft.com/en-us/msrc/blog/2013/09/cve-2013-3893-fix-it-workaround-available) · An Internet Explorer attack relied on fixed DLL addresses. | `/DYNAMICBASE` and [`/HIGHENTROPYVA`](https://learn.microsoft.com/en-us/cpp/build/reference/highentropyva) let Windows vary where it loads code. The attacker’s guessed address misses when the code moves. |
 | 18 | [CVE-2014-1761](https://www.microsoft.com/en-us/msrc/blog/2014/03/security-advisory-2953095-recommendation-to-stay-protected-and-for-detections) · A malicious Word document used return-oriented programming to allocate executable memory. | With hardware enforcement, [x64 shadow stacks](https://learn.microsoft.com/en-us/cpp/build/reference/cetcompat) detect a changed return address. ARM64 [return address signing](https://doc.rust-lang.org/unstable-book/compiler-flags/branch-protection.html) detects a forged signature. |
 | 19 | [Win32k leak](https://project-zero.issues.chromium.org/issues/42450198) · Project Zero found old stack data leaking from Windows 7. | In ARM64 AWS-LC code, `/clang:-ftrivial-auto-var-init=zero` clears the example local buffer before use. |
 | 20 | [Spectre v1](https://learn.microsoft.com/en-us/cpp/build/reference/qspectre) · A processor could speculatively read beyond a buffer before the bounds check finished (CVE-2017-5753). | In x64 AWS-LC C code, [`/Qspectre`](https://learn.microsoft.com/en-us/cpp/build/reference/qspectre) adds barriers at selected bounds checks. Here `LFENCE` delays the read until the processor rejects index 12 for an eight-byte buffer. |
-| 21 | [CVE-2020-13844](https://nvd.nist.gov/vuln/detail/CVE-2020-13844) · Arm CPUs could briefly run code after a return instruction. | In ARM64 AWS-LC C code, `/clang:-mharden-sls=retbr` adds barriers after returns and indirect branches. Here `DSB SY` and `ISB` stop the processor from speculatively executing the code that follows the return. |
+| 21 | [CVE-2020-13844](https://documentation-service.arm.com/static/6233364a8804d00769e9dbc1) · Arm CPUs could briefly run code after a return instruction. | In ARM64 AWS-LC C code, `/clang:-mharden-sls=retbr` adds barriers after returns and indirect branches. Here `DSB SY` and `ISB` stop the processor from speculatively executing the code that follows the return. |
+
+**Slides 22–23 · A second access check**
+
+Suppose the parser fails and the attacker can run code in Rustik. Revisit the [RedLine cookie theft example](https://attack.mitre.org/software/S1240/). The compromised process still presents the package token. If the browser file has no applicable app grant, the read fails. A chat message already in Rustik’s memory needs no such open.
 
 </details>
 
@@ -74,6 +87,10 @@ The MSIX package runs in an [AppContainer](https://learn.microsoft.com/en-us/win
 
 ### How AppContainer checks a file
 
+![Nested groups separate kernel memory, medium-integrity apps and Rustik. A spreadsheet write fails without the required permission.](msix-write-isolation.png)
+
+The boxes group resources by the checks that protect them. They do not represent a process hierarchy. **User mode** separates ordinary code from kernel memory. **Integrity policy** limits writes across integrity levels. **AppContainer** adds a separate access check for package and capability identities.
+
 Windows attaches an access token to Rustik when you launch the installed package. For a direct file request, Windows compares two sets of identifiers in that token with the file's access list. One set represents your account and groups. The other represents the package and its capabilities. A package grant can name Rustik specifically. A capability grant can cover multiple apps.
 
 [Microsoft's AppContainer access model](https://learn.microsoft.com/en-us/windows/win32/secauthz/implementing-an-appcontainer#appcontainer-overview) limits Rustik to the rights the two sets share. These examples assume no other restrictions.
@@ -93,6 +110,7 @@ A Low integrity AppContainer can write to a Medium integrity resource when the a
 
 | Can a compromised MSIX client read this? | What determines access |
 | --- | --- |
+| A browser cache owned by your user | Who created the cache does not settle the question. Without a matching app grant, a direct read fails. A grant to an applicable group such as `ALL APPLICATION PACKAGES` can allow reads even without a Rustik-specific entry. |
 | An unsaved Notepad draft or File Explorer's folder view | A direct memory read requires a handle with [`PROCESS_VM_READ`](https://learn.microsoft.com/en-us/windows/win32/procthread/process-security-and-access-rights) for that process. Without it, the read fails, even if you run both apps. |
 | A saved copy of the draft | Windows checks permissions on the file. Rustik can read a copy you put in its app storage even when it can't read the original. |
 | A chat message on your screen | Yes. Rustik already holds the text in memory. Windows doesn't isolate malicious code inside Rustik from the rest of that process. |
@@ -107,9 +125,11 @@ DCC transfers are disabled. The [Downloads code](../../packaging/windows/README.
 
 ### Processes, services, and devices
 
+For a direct [WriteProcessMemory](https://learn.microsoft.com/en-us/windows/win32/api/memoryapi/nf-memoryapi-writeprocessmemory) call, the handle needs both `PROCESS_VM_WRITE` and `PROCESS_VM_OPERATION`. A handle that can query a process does not automatically carry either right.
+
 The package runs at Low integrity. By default, Windows [blocks writes to processes at higher integrity](https://learn.microsoft.com/en-us/windows/win32/secauthz/mandatory-integrity-control), such as [File Explorer and apps you start normally](https://learn.microsoft.com/en-us/windows/security/identity-protection/user-account-control/how-user-account-control-works). For example, a compromised Rustik process cannot directly change an unsaved draft in a Medium integrity Notepad process. The integrity level belongs to the running process and can vary with how you launch it.
 
-![Windows blocks Rustik from changing unsaved text in an editor running at Medium integrity.](windows-process-boundary.drawio.png)
+![Reading a draft requires PROCESS_VM_READ. Writing with WriteProcessMemory requires PROCESS_VM_WRITE and PROCESS_VM_OPERATION.](windows-process-boundary.drawio.png)
 
 Rustik has no elevated helper and asks for no camera or microphone access. A standard user account already lacks permission to install a driver or create a system service.
 
@@ -159,7 +179,7 @@ MSIX stores the whole profile in one `REG_SZ` value and reads it back after savi
 
 Windows can [redirect a registry write](https://blogs.windows.com/windowsdeveloper/2023/06/14/public-preview-improve-win32-app-security-via-app-isolation/) to a private copy. In this example, the isolated app sees its new theme while other apps still see the original.
 
-![The app reads Dusk from its private copy. The shared registry value stays Harbor.](windows-registry-copy.drawio.png)
+![The app reads Dusk from its private copy. The original registry value stays Harbor.](windows-registry-copy.drawio.png)
 
 Rustik [opens its private registry directly](../../src/config/package_registry.rs). Instances that share a data folder use `rustik-registry.lock` to coordinate saves.
 
@@ -203,28 +223,9 @@ Use `/cert assignments` to review which TLS hosts and ports get each identity. R
 
 ## Chat sessions and private input
 
-Press **F2** to check the current server and account. You can have up to 16 connections open. Switching to another server changes which conversation you see, but `/set` still edits the same startup profile.
+[Session state](../architecture.md#state-lifetime) and [input privacy](input.md#local-input) follow the same rules on every platform. Switching sessions changes the visible conversation. `/set` still edits the startup profile. See [endpoint selection](credentials.md#endpoint-selection) before sharing an identity.
 
-Before you [change the saved server or port](../configuration.md#edit-settings-in-rustik), clear SASL and the server password setting. This applies to `/unset Port` if it changes the port.
-
-Another server doesn't inherit your startup credentials or autojoin list. To share a YubiKey identity with another TLS destination, type `/connectcert` directly. Rustik rejects that command in aliases.
-
-Rustik masks channel keys in `JOIN` and `MODE`, hides key changes in scrollback, and rejects keys in aliases. [Input history](../commands.md#recall-a-line) skips those keys but keeps ordinary messages, up to 100 lines or 32 KiB per conversation. `/clear` clears the current conversation and its history. Your terminal or the server may have kept a copy.
-
-<details>
-<summary>Slow connections, delayed replies, and busy terminals</summary>
-
-- Each [connection](../../src/session.rs) can queue up to 1,024 batches and 1 MiB total. If one server stalls, Rustik keeps the other sessions running. A local echo means Rustik queued your message. Delivery can still fail.
-- Each batch has a 10-second deadline. On exit, Rustik gives all connections up to two seconds to finish sending.
-- A tracked reply follows the original conversation. If you closed it, the reply goes to the server window, even if you reopened a chat with the same name.
-- The [Windows terminal decoder](../../src/windows_input/vt.rs) discards an unfinished navigation key sequence after a timeout so the next character reaches your draft.
-- Rustik runs provider checks, certificate creation, and [export encryption](credentials.md#export-protection) in the background. Wait for setup to finish in every session before quitting. A raw `QUIT` goes through the same check.
-
-At [256 buffers per session](input.md#resource-limits), use `/close` to make room. If a nickname list times out, refresh it with `/names`. Check the server's replies if Rustik warns that the cached ban or exception list may be stale.
-
-When you [reconnect](../servers.md#connect-or-switch), Rustik keeps your drafts and tries to rejoin your channels. You may need to enter a channel key again. Reusing an offline session for another host, port, or transport clears its conversations, aliases, and ignores.
-
-</details>
+The [Windows input decoder](../../src/windows_input/vt.rs) times out incomplete navigation sequences so the next character can reach the draft. Certificate setup and export work can continue in the background. Finish pending setup in every session before quitting.
 
 ## Process protections
 
@@ -243,6 +244,8 @@ Once Rustik starts, it asks Windows to prefer `System32`, allow explicitly regis
 Rustik also asks Windows to [disable legacy DLL extension points](https://learn.microsoft.com/en-us/windows/win32/api/winnt/ns-winnt-process_mitigation_extension_point_disable_policy). This reduces opportunities for unrelated programs to inject DLLs through legacy hooks.
 
 ### Executable memory
+
+Data Execution Prevention (DEP) blocks instruction fetches from a non-executable page. What if code asks Windows to change the page permissions first?
 
 [Arbitrary Code Guard](https://learn.microsoft.com/en-us/defender-endpoint/exploit-protection-reference#arbitrary-code-guard) stops a process from turning a page of chat text into executable code. Rustik asks Windows to prevent individual threads from opting out and other processes from weakening the rule. Code already running can still read and send messages.
 

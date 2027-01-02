@@ -1,5 +1,13 @@
 # Rustik on Linux
 
+To debug a denial, identify the operation first. Opening a path, using an existing file descriptor and launching a process take different routes through the kernel.
+
+| Symptom | Check first | Why |
+| --- | --- | --- |
+| A custom profile fails before the UI appears | [AppArmor](#check-enforcement) and file permissions | These already apply when the process opens the profile. |
+| A new server port fails after editing `servers.json` | [Startup port set](#network-access) | The running client cannot add a port to its Landlock policy. |
+| A terminal operation returns `ENOSYS` | [Seccomp](#what-seccomp-blocks) | Rustik uses this result for filtered calls, even on kernels that implement them. |
+
 Start `/usr/bin/rustik` as your regular user. Look for a line like this when Rustik starts.
 
 ```text
@@ -99,6 +107,8 @@ Your account may be able to read both `~/.rustik/servers.json` and `~/.ssh/id_ed
 
 ![Landlock allows Rustik to read servers.json and denies access to the SSH key. Seccomp blocks a shell launch.](linux-access-checks.drawio.png)
 
+Landlock checks the resource a process can access. [Seccomp](https://docs.kernel.org/userspace-api/seccomp_filter.html) filters calls by number and argument values. For example, an open terminal descriptor lets Rustik request the screen size, while seccomp can still reject a request to change it.
+
 The [client](../../src/main.rs) drops inherited capabilities before it reads your profile. It opens the profile, prepares keys and providers, and starts the optional ident worker before applying its own Landlock and seccomp rules. It connects only on request or for networks with [autoconnect](../servers.md#autoconnect) enabled. AppArmor, when enforced, covers that startup work too.
 
 ## File access
@@ -184,28 +194,7 @@ If renewal fails, the worker switches that listener to Direct mode and stops acc
 
 ## Chat sessions and private input
 
-Press **F2** to check the active server and account. You can open up to 16 sessions. They all share the profile shown by `/config`.
-
-If Rustik refuses a [server or port change](../configuration.md#edit-settings-in-rustik), check the saved login settings. Clear SASL and the server password setting before changing the destination. Even `/unset Port` can switch you to a different port.
-
-Your startup credentials and autojoin list stay with the original TLS host and port. Check `/cert assignments` for other servers that can use a certificate. To share a YubiKey identity through `/connectcert`, type the command directly. Rustik rejects it in aliases.
-
-Channel keys in `JOIN` and `MODE` stay out of aliases and [input history](../commands.md#recall-a-line). Rustik masks them as you type and hides live key changes in scrollback. A password pasted into an ordinary message can still end up in the last 100 lines or 32 KiB of recalled input. `/clear` can't erase a terminal recording or a server log.
-
-<details>
-<summary>Delayed messages and reconnects</summary>
-
-Each [session](../../src/session.rs) has room for up to 1,024 outgoing batches and 1 MiB in total. Rustik checks the whole batch before showing a local echo. That confirms the message entered the queue. Delivery can still fail.
-
-Each batch has a 10-second deadline. Rustik keeps track of the bytes already sent while other sessions continue. On exit, it gives all sessions up to two seconds to finish sending.
-
-If you close a conversation before a query reply arrives, look for the reply in the server window. Reopening a chat with the same name won't move the reply there.
-
-At [256 buffers per session](input.md#resource-limits), Rustik warns and skips new conversations. Use `/close` to make room. Refresh an incomplete nickname list with `/names`. If Rustik warns about a stale ban or exception list, check the server's replies.
-
-When you [reconnect](../servers.md#connect-or-switch), Rustik keeps your drafts and tries to rejoin your channels. You may need to enter a channel key again. Reusing an offline session for a different host, port, or transport clears its conversations, aliases, and ignores.
-
-</details>
+[Session state](../architecture.md#state-lifetime) and [input privacy](input.md#local-input) follow the same rules on every platform. Switching sessions changes the visible conversation. `/set` still edits the startup profile. See [endpoint selection](credentials.md#endpoint-selection) before sharing an identity.
 
 ## What seccomp blocks
 

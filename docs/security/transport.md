@@ -13,6 +13,10 @@ Rustik separates reaching a TCP endpoint, authenticating a TLS peer, and signing
 
 Server trust applies across endpoints. Client certificates, including those in the Windows Personal store, identify you to a server. They do not establish trust in that server.
 
+![Windows uses its platform verifier. Linux loads the CA bundle at startup and verifies against the retained roots after confinement.](trust.drawio.png)
+
+**Debug a trust change.** On Linux, [startup](../../src/linux/trust.rs) opens the system bundle once. A reconnect shares that in-memory set. Restart after updating the bundle. On Windows, [the TLS builder](../../src/tls.rs) delegates server verification to the platform. Importing a client certificate into the Personal store solves a different problem.
+
 ## TLS policy
 
 Rustik uses rustls with the AWS-LC provider. The [provider tests](../../src/tls.rs) check both the permitted suites and key exchange order.
@@ -46,18 +50,28 @@ sequenceDiagram
     participant S as IRC server
     C->>S: TCP connection and TLS ClientHello
     S-->>C: Server authentication and optional CertificateRequest
-    C->>S: Finish TLS, with client proof when requested
-    C->>S: IRC capability negotiation and registration
-    S-->>C: Advertised SASL mechanisms
-    C->>S: Request configured mechanism
-    S-->>C: Challenge
-    C->>S: AUTHENTICATE response
-    S-->>C: SASL result
-    C->>S: CAP END on success
-    S-->>C: 001 welcome
+    alt Server verification fails
+        C--xS: Close before IRC registration
+    else Server verification succeeds
+        C->>S: Complete TLS with client proof if requested
+        C->>S: CAP LS 302, NICK and USER
+        S-->>C: Advertise SASL
+        C->>S: CAP REQ for sasl
+        S-->>C: CAP ACK
+        C->>S: AUTHENTICATE with mechanism
+        S-->>C: Challenge
+        C->>S: AUTHENTICATE response
+        alt Required SASL succeeds
+            S-->>C: 903 success
+            C->>S: CAP END
+            S-->>C: 001 welcome
+        else Required SASL fails
+            C--xS: Stop login
+        end
+    end
 ```
 
-This sequence shows a successful TLS connection with required SASL. TLS 1.2 and 1.3 order handshake messages differently. A guest skips SASL.
+This example assumes required SASL and no server password. A certificate error ends the attempt before registration. A SASL error occurs after the TLS channel exists. TLS 1.2 and 1.3 order handshake messages differently. A guest skips SASL.
 
 - **PASS** supplies the separate server password. The client refuses configured PASS or SASL on plaintext.
 - **[PLAIN](https://www.rfc-editor.org/rfc/rfc4616.html)** carries account and password inside TLS. Base64 is reversible and supplies no confidentiality.

@@ -4,6 +4,8 @@ Rustik is a UTF-8 IRC client for Windows and Linux. Its Ratatui interface suppor
 
 **[Get started](docs/getting-started.md)** · [Commands](docs/commands.md) · [Configuration](docs/configuration.md) · [Security](docs/security/README.md) · [All documentation](docs/README.md)
 
+**Developing Rustik?** [Trace a message through the client](docs/architecture.md#where-a-line-goes), [compare platform boundaries](docs/security/README.md#where-checks-run), or [choose a regression test](docs/development.md#choose-a-test-by-behavior).
+
 ## First connection
 
 1. [Install or build Rustik](docs/getting-started.md#choose-a-build) for x64 or ARM64.

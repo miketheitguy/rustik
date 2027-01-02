@@ -4,6 +4,29 @@ Ident publishes a chosen alias in plaintext during registration. Rustik keeps it
 
 [Security model](README.md) · [Configuration and reachability](../identd.md)
 
+## Trace a callback
+
+The server makes a second TCP connection back to Rustik. A successful TCP connection alone does not authorize a reply. The worker must match the callback to one pending registration.
+
+```mermaid
+sequenceDiagram
+    participant C as IRC client
+    participant W as Ident worker
+    participant S as IRC server
+    C->>W: Prepare one peer address
+    C->>S: Open IRC connection
+    C->>W: Confirm actual socket endpoints
+    S->>W: Query the IRC port pair
+    alt One matching registration
+        W-->>S: Return configured alias
+        W->>W: Retire registration
+    else Wrong peer or unmatched ports
+        W--xS: No alias disclosed
+    end
+```
+
+The arrows show one possible ordering. A callback can arrive before socket confirmation. The [worker](../../src/ident/worker.rs) waits before processing it. On Linux the worker is a separate process. On Windows it runs inside Rustik.
+
 ## Minimize listener exposure
 
 1. [The dialer](../../src/session.rs) prepares a registration for one numeric peer address. This allows a server to check ident before TLS finishes.

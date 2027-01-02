@@ -2,6 +2,18 @@
 
 [Project home](../README.md) · [First connection](getting-started.md) · [Troubleshooting](troubleshooting.md)
 
+## Follow a change through the code
+
+Start with the behavior you want to change. The examples assume you know how sockets and event loops work. You can follow them without prior IRC experience.
+
+| Developer question | Read first | Verify next |
+| --- | --- | --- |
+| Why did a network connect at startup? | [Profile, directory and sessions](architecture.md#startup) | [Autoconnect settings](servers.md#autoconnect) |
+| Where does an IRC message go? | [Trace an incoming and outgoing line](architecture.md#where-a-line-goes) | [Parser limits and recovery](security/input.md#incoming-bytes) |
+| Why did TLS succeed but login fail? | [Transport and registration](security/transport.md) | [Credential selection](security/credentials.md#endpoint-selection) |
+| Which process can open this file or port? | [Platform boundaries](security/README.md#where-checks-run) | [Windows](security/windows.md) or [Linux](security/linux.md) |
+| How do I check a hardening flag? | [Compiler and linker checks](security/builds.md) | [Build and test](development.md) |
+
 ## Use Rustik
 
 | I want to… | Guide |
