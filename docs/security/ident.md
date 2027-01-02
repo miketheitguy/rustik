@@ -17,22 +17,7 @@ Most of the time Rustik starts the connection. Some IRC networks also call back 
 
 The server makes a second TCP connection back to Rustik. A successful TCP connection alone does not authorize a reply. The worker must match the callback to one pending registration.
 
-```mermaid
-sequenceDiagram
-    participant C as IRC client
-    participant W as Ident worker
-    participant S as IRC server
-    C->>W: Prepare one peer address
-    C->>S: Open IRC connection
-    C->>W: Confirm actual socket endpoints
-    S->>W: Query the IRC port pair
-    alt One matching registration
-        W-->>S: Return configured alias
-        W->>W: Retire registration
-    else Wrong peer or unmatched ports
-        W--xS: No alias disclosed
-    end
-```
+![The client prepares the peer and confirms both socket endpoints. The worker returns the alias and retires the registration only when the peer and ports match one pending connection.](media/callback.drawio.png)
 
 The arrows show one possible ordering. A callback can arrive before socket confirmation. The [worker](../../src/ident/worker.rs) waits before processing it. On Linux the worker is a separate process. On Windows it runs inside Rustik.
 

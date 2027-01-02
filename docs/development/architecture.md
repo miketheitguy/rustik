@@ -16,19 +16,7 @@ Rustik runs one terminal and up to 16 independent IRC sessions on a current-thre
 
 ## Runtime components
 
-```mermaid
-flowchart TD
-    T["Terminal events"] -->|input| R["Main loop · main.rs"]
-    R -->|local edit| P["Profile editor or network directory"]
-    R -->|dispatch and poll| A["Session A"]
-    R -->|dispatch and poll| B["Session B"]
-    A <-->|bytes| S["IRC socket A"]
-    A -->|update| C["Chat buffers A"]
-    B <-->|bytes| D["IRC socket B"]
-    B -->|update| E["Chat buffers B"]
-    C -->|when selected| V["Terminal renderer"]
-    E -->|when selected| V
-```
+![The main loop handles terminal events and local edits. Each session exchanges bytes with its own socket and updates its chat buffers. The selected conversation appears on screen.](../security/media/sessions.drawio.png)
 
 The active session determines what you see. It does not determine which sockets get polled. While you edit a draft on A, the loop can still answer a keepalive on B. [The main loop](../../src/main.rs) rotates the first session it polls and preserves partially completed work.
 
@@ -53,21 +41,7 @@ The profile answers “Which identity and default server should I use?” The ne
 
 ## Connection lifecycle
 
-```mermaid
-stateDiagram-v2
-    [*] --> Offline
-    Offline --> Dialing: enabled network or manual connect
-    Dialing --> Handshake: TLS endpoint
-    Dialing --> Registering: explicit plaintext policy
-    Handshake --> Registering: TLS succeeds
-    Registering --> Online: welcome 001
-    Dialing --> Offline: dial failure
-    Handshake --> Offline: TLS failure
-    Handshake --> Handshake: one fresh connection after local signing failure
-    Registering --> Offline: timeout or required PLAIN failure
-    Online --> Offline: disconnect or transport loss
-    Offline --> [*]: quit or drop session
-```
+![Autoconnect or /connect starts a dial. TLS precedes registration unless plaintext was selected. A local signature failure permits one fresh TLS attempt without a client certificate. Welcome 001 puts the session online. Connection loss or a required login failure returns it offline.](../security/media/connection.drawio.png)
 
 These are conceptual stages. [Session](../../src/session.rs) owns the in-flight connection, socket, registration, keepalives, and reconnect behavior. The [Happy Eyeballs dialer](happy-eyeballs.md) staggers IPv6 and IPv4 attempts. Only one socket proceeds to IRC registration.
 

@@ -59,36 +59,7 @@ SECP384R1
 
 ## SASL outcomes
 
-```mermaid
-sequenceDiagram
-    participant C as Rustik
-    participant S as IRC server
-    C->>S: TCP connection and TLS ClientHello
-    S-->>C: Server authentication and optional CertificateRequest
-    alt Server verification fails
-        C--xS: Close before IRC registration
-    else Server verification succeeds
-        C->>S: Complete TLS with client proof if requested
-        C->>S: CAP LS 302, NICK and USER
-        S-->>C: Advertise SASL
-        C->>S: CAP REQ for sasl
-        S-->>C: CAP ACK
-        C->>S: AUTHENTICATE with mechanism
-        S-->>C: Challenge
-        C->>S: AUTHENTICATE response
-        alt SASL succeeds
-            S-->>C: 903 success
-            C->>S: CAP END
-            S-->>C: 001 welcome
-        else EXTERNAL fails
-            C->>C: Show a notice and mark EXTERNAL failed
-            C->>S: CAP END
-            S-->>C: 001 welcome if the server permits guest access
-        else PLAIN fails
-            C--xS: Stop login
-        end
-    end
-```
+![A certificate error stops the connection before IRC registration. After TLS, Rustik negotiates SASL and answers the challenge. Success leads to CAP END and welcome 001. EXTERNAL failure can allow guest access. Required PLAIN failure stops login.](media/registration.drawio.png)
 
 This example assumes configured SASL and no server password. A server certificate error ends the attempt before registration. A local signing error or declined prompt during TLS allows one fresh TLS connection to the same address without a client certificate. Rustik verifies the server again. A server that requires a client certificate can reject the connection.
 

@@ -38,18 +38,7 @@ The fingerprint pins the **client** certificate. Server validation still uses th
 
 ### Network names and endpoints
 
-```mermaid
-flowchart TD
-    A["Resolve a named network"] --> B{"Pinned name now points elsewhere?"}
-    B -->|Yes| C["Stop and review the assignment"]
-    B -->|No| D{"TLS endpoint?"}
-    D -->|No| E["Omit profile credentials"]
-    D -->|Yes| F{"Matches saved host and port?"}
-    F -->|Yes| G["Apply saved login policy"]
-    F -->|No| H{"Explicit assignment?"}
-    H -->|Yes| I["Use assigned identity for EXTERNAL"]
-    H -->|No| J["Connect without profile login"]
-```
+![Stop if a pinned network changes endpoints. Omit credentials on plaintext. For TLS, use the saved login on its original host and port, an explicit assignment on another approved endpoint, or no profile credentials elsewhere.](media/assignment.drawio.png)
 
 A direct TLS URL can still match the same pinned endpoint after a rename. A matching label alone cannot authorize a changed endpoint. To debug a mismatch, compare `/servers show Office` with `/cert assignments` before editing the pin. [Session::resolve](../../src/session.rs) checks the name before selecting credentials.
 
