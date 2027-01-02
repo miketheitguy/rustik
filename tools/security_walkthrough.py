@@ -22,13 +22,30 @@ class KeySlide(NamedTuple):
     headers: tuple[str, str, str] = ("REQUEST", "PROVIDER", "RESULT")
 
 
+class FileSlide(NamedTuple):
+    title: str
+    incident: str
+    attack: str
+    resource: str
+    app_rights: str
+    result: str
+    explanation: str
+
+
+# Fictional token identities shared with the Windows guide.
+USER_SID = "S-1-5-21-111-222-333-1001"
+PACKAGE_SID = "S-1-15-2-101-202-303-404-505-606-707"
+
 # Numbering also indexes the incident sources in docs/security/windows.md.
 # A pair introduces a chapter. A six-field row traces a specific operation.
 SCENES = [
     ("AppContainer isolation", "Which files and processes can Rustik reach?"),
-    ("Write isolation", "WannaCry", "File tampering", "Rustik", "Write access", "Denied"),
-    ("File read permissions", "RedLine Stealer", "Session cookie theft",
-     "Read cookies", "No app grant", "Read denied"),
+    FileSlide("Write isolation", "WannaCry", "File tampering", "budget.xlsx",
+              "Read only", "Read allowed   /   Write denied",
+              "Only read access appears on both sides."),
+    FileSlide("File read permissions", "RedLine Stealer", "Session cookie theft",
+              "Browser cookies", "No grant", "Read denied",
+              "No package, capability or app group grants access here."),
     ("Process access rights", "QakBot", "Process injection",
      "Write to Explorer", "No write handle", "Write denied"),
     ("Registry virtualization", "Putter Panda", "Persistence at sign-in",
@@ -85,11 +102,11 @@ SCENES = [
     ("Straight-line speculation", "CVE-2020-13844", "Speculation after a return",
      "ARM64 return", "DSB SY + ISB", "Stop fallthrough"),
     ("Combined protections", "What happens if one check misses a bug?"),
-    ("Independent access checks", "RedLine Stealer", "Compromised client",
-     "Read cookies", "AppContainer", "Read denied"),
+    FileSlide("Independent access checks", "RedLine Stealer", "Compromised client",
+              "Browser cookies", "No grant", "Read denied",
+              "Code running inside Rustik still has the same package SID."),
 ]
 NOTES = {
-    3: "Your account can read the file. The app also needs permission.",
     4: "Changing another process requires rights to its memory.",
     5: "In this virtualized key, only Rustik sees the new value.",
     7: "The provider can sign without handing over the private key.",
@@ -105,7 +122,6 @@ NOTES = {
     24: "ARM64 native C uses -ftrivial-auto-var-init=zero.",
     25: "x64 /Qspectre adds fences at selected native bounds checks.",
     26: "ARM64 native C uses -mharden-sls=retbr.",
-    28: "Code running as Rustik still needs an app grant for the file.",
 }
 
 
@@ -154,11 +170,28 @@ def frame(number, phase, travel=0):
         label(48, 208, scene.provider + "    /    " + scene.usage, 29, GOLD)
     else:
         label(48, 208, scene[2] + "    /    " + scene[1], 30, GOLD)
-    if number == 2:
+    if isinstance(scene, FileSlide) and (number != 2 or phase == 3):
+        label(48, 261, scene.resource, 32)
+        label(716, 261, "EXAMPLE PERMISSIONS", 23, MUTED, 315)
+        for i, (name, sid, rights, color) in enumerate([
+            ("User SID", USER_SID, "Read + write", BLUE),
+            ("App SID", PACKAGE_SID, scene.app_rights, PURPLE),
+        ]):
+            if phase >= i:
+                y = 290 + 88*i
+                box(46, y, 988, 77, color)
+                label(66, y+38, name, 29, color)
+                label(221, y+38, sid, 28, INK, 545, bold=False)
+                label(802, y+38, rights, 30, INK, 217)
+        if phase >= 2:
+            label(48, 502, "Result", 28, MUTED)
+            label(222, 502, scene.result, 35, GOLD if scene.app_rights == "Read only" else RED)
+            label(48, 570, scene.explanation, 31, INK, bold=False)
+    elif number == 2:
         for i, (title, data, control, color) in enumerate([
             ("Kernel and system", "Driver memory", "User mode blocks direct writes", PURPLE),
             ("Medium integrity", "Notepad draft · budget.xlsx", "Process rights and file ACLs", BLUE),
-            ("Rustik AppContainer", "Low integrity · LocalState", "No grant for the spreadsheet", GREEN),
+            ("Rustik AppContainer", "Low integrity · LocalState", "Read only on budget.xlsx", GREEN),
         ]):
             x, y = 46 + 36*i, 256 + 87*i
             box(x, y, 484-47*i, 266-96*i, color)
@@ -191,7 +224,6 @@ def frame(number, phase, travel=0):
                 return image
             label(46, 496, NOTES[number], 32, INK, bold=False)
             reference = {
-                3: "Windows token   /   account and package permissions",
                 4: "Process handle   /   PROCESS_VM_WRITE + PROCESS_VM_OPERATION",
                 5: "Registry   /   Example of a virtualized key",
                 7: "Windows certificate provider   /   Non-exportable key policy",
@@ -207,7 +239,6 @@ def frame(number, phase, travel=0):
                 24: "ARM64   /   AWS-LC native C",
                 25: "x64   /   AWS-LC native C",
                 26: "ARM64   /   AWS-LC native C",
-                28: "Same file check as slide 3   /   Independent of the parser",
             }
             label(46, 569, reference[number], 24, MUTED)
     return image
@@ -217,12 +248,17 @@ def render():
     frames, durations = [], []
     for i, scene in enumerate(SCENES, 1):
         hold = 7150 if isinstance(scene, KeySlide) else 5150
-        for phase, delay in enumerate([3300] if len(scene) == 2 else [950, 1100, hold]):
+        delays = [3300] if len(scene) == 2 else [950, 1100, hold]
+        if isinstance(scene, FileSlide):
+            delays = [950, 1100, 5150, 8000] if i == 2 else [1300, 1500, 6400]
+        for phase, delay in enumerate(delays):
             image = frame(i, phase)
             if i == 2 and phase == 2:
                 image.save(OUT / "msix-write-isolation.png")
+            if i == 2 and phase == 3:
+                image.save(OUT / "msix-sid-overlap.png")
             frames.append((i, image.quantize(128)))
-            moving = len(scene) != 2 and i != 2 and phase < 2
+            moving = len(scene) != 2 and not isinstance(scene, FileSlide) and phase < 2
             durations.append(delay - 240 if moving else delay)
             if moving:
                 for step in range(1, 5):

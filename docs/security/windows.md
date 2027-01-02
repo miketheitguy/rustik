@@ -6,13 +6,13 @@ The installed MSIX alias starts Rustik inside an AppContainer. A developer runni
 
 ### MSIX walkthrough
 
-[Full animation · 3 min 12 s](msix-isolation.gif) · [Nested isolation diagram](msix-write-isolation.png)
+[Full animation · 3 min 24 s](msix-isolation.gif) · [Nested isolation diagram](msix-write-isolation.png)
 
 | Question | Short animation | Implementation |
 | --- | --- | --- |
-| What can the package read or change? | [File and process access · 32 s](windows-reads-and-writes.gif) | [Manifest](../../packaging/windows/AppxManifest.xml) |
+| What can the package read or change? | [File and process access · 42 s](windows-reads-and-writes.gif) | [Manifest](../../packaging/windows/AppxManifest.xml) |
 | How does Windows protect a signing key? | [Key providers · 53 s](msix-key-providers.gif) | [Provider comparison](credentials.md#windows-providers) |
-| What about keys and local services? | [Isolation through networking · 1 min 36 s](msix-appcontainer.gif) | [Capability decisions](#why-the-package-asks-for-three-permissions) |
+| What about keys and local services? | [Isolation through networking · 1 min 46 s](msix-appcontainer.gif) | [Capability decisions](#why-the-package-asks-for-three-permissions) |
 | Which operations can Windows block at runtime? | [Process policies · 25 s](windows-protections.gif) | [Policy requests](../../src/windows_security.rs) |
 | Which checks come from the build? | [Compiler options · 61 s](msix-compiler-options.gif) | [Release evidence](builds.md#windows) |
 
@@ -25,7 +25,7 @@ The animations play once. The chapter clips use the full walkthrough’s numberi
 
 | Slide | Public example | What happens in Rustik |
 | --- | --- | --- |
-| 2 | [WannaCry](https://www.microsoft.com/en-us/wdsi/threats/malware-encyclopedia-description?Name=Ransom%3AWin32%2FWannaCrypt) · The ransomware encrypted spreadsheets and other files. | Rustik runs in user mode. With no write access to `budget.xlsx`, it cannot encrypt the spreadsheet in place. It also can't write directly to kernel memory. Windows protects system files and [restricts writes to higher integrity processes](#processes-services-and-devices). The boxes group resources by protection. |
+| 2 | [WannaCry](https://www.microsoft.com/en-us/wdsi/threats/malware-encyclopedia-description?Name=Ransom%3AWin32%2FWannaCrypt) · The ransomware encrypted spreadsheets and other files. | Rustik runs in user mode. The [overlapping permissions](#how-appcontainer-checks-a-file) let Rustik read `budget.xlsx` but prevent it from encrypting the spreadsheet in place. It also can't write directly to kernel memory. Windows protects system files and [restricts writes to higher integrity processes](#processes-services-and-devices). The boxes group resources by protection. |
 | 3 | [RedLine Stealer](https://attack.mitre.org/software/S1240/) · The malware stole browser cookies used to stay signed in. | Your account can read the example cookie file. Rustik has [no applicable app grant](#how-appcontainer-checks-a-file), so the direct read fails. It can still open its own network list. |
 | 4 | [QakBot](https://www.cisecurity.org/insights/blog/surge-of-qakbot-activity-using-malspam-malicious-xlsb-files) · The trojan used [process injection](https://attack.mitre.org/techniques/T1055/) to run code in Windows Explorer. | Rustik lacks the [process rights](#what-can-a-low-integrity-app-read) to read an unsaved Notepad draft or write code into File Explorer. Both examples use Medium integrity processes. |
 | 5 | [Putter Panda](https://attack.mitre.org/groups/G0024/) · A registry Run entry let malware restart at sign-in. | In this [virtualized registry](https://learn.microsoft.com/en-us/windows/msix/msix-containerization-overview) example, the package writes to a private copy. The user's actual `Run` key gains no startup command. |
@@ -97,16 +97,26 @@ The MSIX package runs in an [AppContainer](https://learn.microsoft.com/en-us/win
 
 The boxes group resources by the checks that protect them. They do not represent a process hierarchy. **User mode** separates ordinary code from kernel memory. **Integrity policy** limits writes across integrity levels. **AppContainer** adds a separate access check for package and capability identities.
 
-Windows attaches an access token to Rustik when you launch the installed package. For a direct file request, Windows compares two sets of identifiers in that token with the file's access list. One set represents your account and groups. The other represents the package and its capabilities. A package grant can name Rustik specifically. A capability grant can cover multiple apps.
+Suppose the owner of `budget.xlsx` gives Rustik read access to this one spreadsheet. Windows checks the file's discretionary access control list (DACL) against security identifiers (SIDs) in Rustik’s access token. Here are two fictional SIDs and the permissions the file grants them.
 
-[Microsoft's AppContainer access model](https://learn.microsoft.com/en-us/windows/win32/secauthz/implementing-an-appcontainer#appcontainer-overview) limits Rustik to the rights the two sets share. These examples assume no other restrictions.
-
-| Your rights | App rights | What Rustik can do |
+| Identity in the token | Example SID | Allow entry on `budget.xlsx` |
 | --- | --- | --- |
-| Read and write | None | Neither read nor write |
-| Read and write | Read | Read only |
-| Read | Read and write | Read only |
-| Read and write | Read and write | Read and write |
+| User SID | `S-1-5-21-111-222-333-1001` | Read and write |
+| Application SID (Rustik’s package SID) | `S-1-15-2-101-202-303-404-505-606-707` | Read |
+
+![The user SID has read and write access. The application SID has read access. Rustik can only read the spreadsheet.](msix-sid-overlap.png)
+
+[Windows checks the overlap](https://learn.microsoft.com/en-us/windows/win32/secauthz/implementing-an-appcontainer#appcontainer-overview) between the rights granted to the user and their groups and those granted to the app. A read succeeds because both sides allow it. An open requesting **read and write together** fails because the app lacks write access. Assume no other restrictions in these examples.
+
+| File | User side | App side | Effective access |
+| --- | --- | --- | --- |
+| `budget.xlsx` | Read and write | Package SID grants read | Read only |
+| Browser cookies | Read and write | No applicable grant | No access |
+| Shared help file | Read and write | `ALL APPLICATION PACKAGES` grants read | Read only |
+| Read-only account file | Read | Package SID grants read and write | Read only |
+| Rustik settings | Read and write | Package SID grants read and write | Read and write |
+
+Rustik uses the same token for each request. Each file has its own access list. A matching capability or a group such as [`ALL APPLICATION PACKAGES`](https://learn.microsoft.com/en-us/troubleshoot/windows-client/shell-experience/uwp-apps-fails-incorrect-registry-permissions) (`S-1-15-2-1`) can satisfy the app side even when the file has no entry naming Rustik. In the cookie example, none of those grants apply.
 
 A Low integrity AppContainer can write to a Medium integrity resource when the access list explicitly allows it through a package or capability SID and your account also has write access. Check the specific resource and requested operation before drawing conclusions from the integrity label.
 
