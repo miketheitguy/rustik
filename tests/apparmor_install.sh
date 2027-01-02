@@ -98,7 +98,7 @@ test "$before" = "$(sudo sha256sum "$override")"
 python3 tests/apparmor.py "$(new_home)" enforce
 
 # The standard integration fixtures use a different custom HOME per test,
-# plus an explicit RUSTIK_CONFIG, CA, PEM files and disposable token store.
+# plus an explicit RUSTIK_CONFIG, PEM files and disposable token store.
 export TMPDIR
 TMPDIR=$(new_home)
 sudo tee -a "$override" >/dev/null <<EOF
@@ -106,7 +106,7 @@ owner @{HOME}/.config/rustik/server-password r,
 owner $TMPDIR/tmp*/config.json rwk,
 owner $TMPDIR/tmp*/.rustik/{,**} rwk,
 owner $TMPDIR/tmp*/certificates/{,**} rwk,
-owner $TMPDIR/tmp*/{client.pem,client-key.pem,tls.pem,pin,softhsm.conf} r,
+owner $TMPDIR/tmp*/{client.pem,client-key.pem,pin,softhsm.conf} r,
 owner $TMPDIR/tmp*/tokens/{,**} rwk,
 /usr/lib/@{multiarch}/softhsm/libsofthsm2.so mr,
 /usr/lib/@{multiarch}/libstdc++.so.* mr,
@@ -117,10 +117,10 @@ sudo dpkg -i "$deb"
 check_loaded enforce
 test "$before" = "$(sudo sha256sum "$override")"
 python3 tests/apparmor.py "$(new_home)" password
-python3 tests/terminal.py "$binary"
-RUSTIK_TEST_SOFTHSM=/usr/lib/softhsm/libsofthsm2.so python3 tests/certificates.py "$binary"
-python3 tests/ident.py "$binary"
-python3 tests/conformance.py "$binary"
+sudo bash tests/linux_trust.sh "$(id -un)" env TMPDIR="$TMPDIR" python3 tests/terminal.py "$binary"
+sudo bash tests/linux_trust.sh "$(id -un)" env TMPDIR="$TMPDIR" RUSTIK_TEST_SOFTHSM=/usr/lib/softhsm/libsofthsm2.so python3 tests/certificates.py "$binary"
+sudo bash tests/linux_trust.sh "$(id -un)" env TMPDIR="$TMPDIR" python3 tests/ident.py "$binary"
+sudo bash tests/linux_trust.sh "$(id -un)" env TMPDIR="$TMPDIR" python3 tests/conformance.py "$binary"
 sudo dpkg --remove rustik
 test ! -e "$binary"
 test ! -e "$binary-ident"

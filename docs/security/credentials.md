@@ -11,7 +11,7 @@ A client certificate is a stable public identifier. The security decisions here 
 | Connection | Credential behavior |
 | --- | --- |
 | Startup TLS host and port | Use the saved selection or its nonconflicting assignment |
-| Different destination | Omit startup authentication, server password, custom Linux CA, authorization ID, and autojoin list |
+| Different destination | Omit startup authentication, server password, authorization ID, and autojoin list |
 | Assigned TLS endpoint | Select the assigned identity for EXTERNAL, including when reached by a direct URL |
 | Assigned network whose preferred endpoint changed | Stop and require review |
 | Explicit `/connectcert` | Allow the selected startup YubiKey identity on named TLS URLs. Reject conflicting assignments. |

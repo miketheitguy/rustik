@@ -49,7 +49,7 @@ profile rustik /usr/bin/rustik {
   owner @{HOME}/.config/rustik/certificates/*/ rw,
   owner @{HOME}/.config/rustik/certificates/*/{certificate.pem,private-key.pem,.rustik-pending,.rustik-complete} rw,
   owner @{HOME}/.config/rustik/*.{pem,crt,key} r,
-  /etc/ssl/certs/{*.crt,*.pem} r,
+  /etc/ssl/certs/ca-certificates.crt r,
 
   # libfido2 is loaded before Landlock. The client checks USB vendor and
   # FIDO usage before opening a hidraw node. DAC/udev still control access.
@@ -59,6 +59,6 @@ profile rustik /usr/bin/rustik {
   /{usr/,}lib/@{multiarch}/lib{fido2,cbor,crypto,udev,cap,z,zstd}.so.* mr,
   /etc/ssl/openssl.cnf r,
 
-  # Exact custom configuration, CA, password, token module and PIN paths.
+  # Exact custom configuration, password, token module and PIN paths.
   include if exists <local/usr.bin.rustik>
 }

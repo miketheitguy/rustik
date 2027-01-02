@@ -275,8 +275,7 @@ if __name__ == "__main__":
         if os.name == "nt":
             windows_store(sys.argv[1], home, profile)
         else:
-            ca, _, _ = tls_fixture(shutil.which("openssl"), home, sys.argv[1])
-            profile["CaFile"] = str(ca)
+            tls_fixture(shutil.which("openssl"), home, sys.argv[1])
             managed(sys.argv[1], home, profile)
             if module:
                 token(sys.argv[1], home, profile, module)

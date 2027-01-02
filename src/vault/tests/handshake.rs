@@ -78,7 +78,6 @@ impl ClientCertVerifier for Pin {
 #[derive(PartialEq, Debug, Clone, Copy)]
 enum Mode {
     Valid,
-    #[cfg(windows)]
     Untrusted,
     NoRequest,
     WrongHost,
@@ -192,15 +191,15 @@ async fn connect(
         profile.test_root = Some(server.cert.der().clone());
     }
     #[cfg(target_os = "linux")]
-    let path = {
-        let path = std::env::temp_dir().join(format!("rustik-{}.pem", digest(&random::<32>()?)));
-        fs::File::create_new(&path)?.write_all(server.cert.pem().as_bytes())?;
-        profile.ca_file = Some(crate::certificate_file::CaFile::new(
-            &std::env::temp_dir(),
-            path.clone(),
-        ));
-        path
-    };
+    {
+        profile.server_roots = Some(if mode == Mode::Untrusted {
+            crate::linux::trust::load()?
+        } else {
+            let mut roots = rustls::RootCertStore::empty();
+            roots.add(server.cert.der().clone())?;
+            Arc::new(roots)
+        });
+    }
 
     let version = if tls12 {
         &rustls::version::TLS12
@@ -309,8 +308,6 @@ async fn connect(
         tokio::join!(accept, dial, ui)
     })
     .await;
-    #[cfg(target_os = "linux")]
-    fs::remove_file(path)?;
     let (server, client, ui) = res?;
     ui?;
     if success {
@@ -338,7 +335,6 @@ async fn authenticated_tls_and_external() -> Result<()> {
 #[tokio::test]
 async fn failed_handshakes_send_no_irc() -> Result<()> {
     for mode in [
-        #[cfg(windows)]
         Mode::Untrusted,
         Mode::NoRequest,
         Mode::WrongHost,

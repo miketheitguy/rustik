@@ -21,7 +21,7 @@ Start with the failing stage. If Rustik opens, use `/config` for the active prof
 | Symptom | Next action |
 | --- | --- |
 | A network uses plaintext | Check `/servers show Libera.Chat` with your network name. Choose a documented TLS endpoint. Changing the port alone cannot upgrade an explicit `irc://` URL. |
-| TLS validation fails | Check the hostname and system time. Windows desktop and MSIX use Windows certificate trust and reject `CaFile`. On Linux, check any configured `CaFile`, which replaces the default roots. |
+| TLS validation fails | Check the hostname and system time. Remove `CaFile` from the profile. Check the Windows trust store or the [Linux system CA bundle](security/linux.md#certificate-files-and-native-libraries). Restart Rustik after Linux trust updates. |
 | F2 shows X25519 | The server selected a classical group from the [offered list](security/transport.md#tls-policy). This is permitted by policy. |
 | A newly added Linux port fails | Restart to reload the directory and sandbox port list. For a port outside that list, [add it to `LinuxSandbox.ExtraPorts`](configuration.md#linux-sandbox-settings). |
 | SASL is unavailable or rejected | Check the advertised mechanism, account, and password source or fingerprint. A configured mechanism must succeed. |

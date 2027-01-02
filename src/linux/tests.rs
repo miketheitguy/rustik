@@ -130,13 +130,15 @@ fn strict_policy() -> Result<()> {
         profile.linux.managed_keys.push(allowed.clone());
         let redirected = certs.join("redirected.pem");
         std::os::unix::fs::symlink(&other, &redirected)?;
-        profile.ca_file = Some(crate::certificate_file::CaFile::new(&certs, redirected));
+        profile.linux.managed_keys.push(redirected);
         assert!(client_policy(&profile, &root, abi).is_err());
-        profile.ca_file = None;
+        profile.linux.managed_keys.pop();
+        profile.server_roots = Some(trust::load()?);
         profile.linux.ports.insert(7001);
         let listener = TcpListener::bind("127.0.0.1:0")?;
         profile.linux.ports.insert(listener.local_addr()?.port());
         client_policy(&profile, &root, abi)?;
+        check_trust_snapshot(&profile)?;
         let denied = io::ErrorKind::PermissionDenied;
         assert_eq!(fs::read_dir(&root).unwrap_err().kind(), denied);
         fs::read_dir(root.join("themes")).context("Enumerating themes")?;
@@ -191,6 +193,7 @@ fn strict_policy() -> Result<()> {
         "Linux sandbox · strict · Landlock ABI {abi} · seccomp"
     )));
     println!("{notices:?}");
+    check_trust_snapshot(&config)?;
     assert_eq!(config.linux.sasl.as_ref().unwrap().as_str(), "café");
     config.linux.check_port(7001)?;
     assert!(config.linux.check_port(1).is_err());
@@ -245,5 +248,19 @@ fn strict_policy() -> Result<()> {
     })
     .join()
     .unwrap();
+    Ok(())
+}
+
+fn check_trust_snapshot(profile: &Config) -> Result<()> {
+    let roots = profile
+        .server_roots
+        .as_ref()
+        .context("missing system roots")?;
+    assert!(!roots.is_empty());
+    assert_eq!(
+        fs::File::open(trust::BUNDLE).unwrap_err().kind(),
+        io::ErrorKind::PermissionDenied
+    );
+    println!("System trust available in memory, CA bundle denied after confinement");
     Ok(())
 }

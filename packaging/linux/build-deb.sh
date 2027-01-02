@@ -150,7 +150,7 @@ Section: net
 Priority: optional
 Architecture: $arch
 Maintainer: Rustik <rustik@rustik.invalid>
-Depends: ${deps#shlibs:Depends=}
+Depends: ca-certificates, ${deps#shlibs:Depends=}
 Suggests: libfido2-1
 Description: UTF-8 terminal IRC client with optional ident support
  Includes the matching rustik-ident worker. Strict sandboxing requires

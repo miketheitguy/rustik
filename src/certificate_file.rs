@@ -1,24 +1,6 @@
 //! Validate the file we actually read. Never check a path and reopen it for PEM parsing.
 use anyhow::{Result, ensure};
-use std::{
-    fs::File,
-    path::{Path, PathBuf},
-};
-
-#[derive(Clone, Debug)]
-pub struct CaFile {
-    pub path: PathBuf,
-}
-
-impl CaFile {
-    pub fn new(_base: &Path, path: PathBuf) -> Self {
-        Self { path }
-    }
-
-    pub fn open(&self) -> Result<File> {
-        open(&self.path)
-    }
-}
+use std::{fs::File, path::Path};
 
 #[cfg(test)]
 #[test]
@@ -46,8 +28,12 @@ fn certificate_paths_reject_redirection() -> Result<()> {
     Ok(())
 }
 
-#[allow(unsafe_code)]
 pub fn open(path: &Path) -> Result<File> {
+    open_checked(path, |_| Ok(()))
+}
+
+#[allow(unsafe_code)]
+pub(crate) fn open_checked(path: &Path, check: impl Fn(&File) -> Result<()>) -> Result<File> {
     use std::{
         ffi::CString,
         os::{
@@ -84,7 +70,9 @@ pub fn open(path: &Path) -> Result<File> {
             return Err(std::io::Error::last_os_error().into());
         }
         // SAFETY: A successful openat returns a fresh owned descriptor.
-        parent = Some(unsafe { File::from_raw_fd(fd) });
+        let file = unsafe { File::from_raw_fd(fd) };
+        check(&file)?;
+        parent = Some(file);
     }
     let file = parent.ok_or_else(|| anyhow::anyhow!("Empty certificate path"))?;
     ensure!(

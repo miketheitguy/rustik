@@ -417,7 +417,7 @@ impl Session {
                 #[cfg(all(test, windows))]
                 test_root: None,
                 #[cfg(target_os = "linux")]
-                ca_file: None,
+                server_roots: self.profile.server_roots.clone(),
                 use_server_password: false,
             })
         };
@@ -1044,14 +1044,12 @@ mod tests {
             })
         };
         let cfg=crate::config::test_profile(&serde_json::json!({
-            "Server":"one.invalid","Nick":"Tester","CaFile":cfg!(target_os="linux").then_some("ca.pem"),"UseServerPassword":true,"Join":["#test"],
+            "Server":"one.invalid","Nick":"Tester","UseServerPassword":true,"Join":["#test"],
             "CertificateAssignments":[row("ircs://one.invalid","1"),row("ircs://two.invalid:7001","2"),
                  row("ircs://[2001:db8::1]","1")]
         }).to_string());
         let s = Session::new(cfg, Err(anyhow::anyhow!("test")))?;
         let assigned = s.for_endpoint(Endpoint::parse("ircs://TWO.invalid:7001")?);
-        #[cfg(target_os = "linux")]
-        assert!(assigned.ca_file.is_none());
         assert!(
             matches!(&assigned.auth,Authentication::External{identity:Identity::YubiKey(slot),authzid} if slot.provider()==format!("YUBIKEY:{}","2".repeat(64))&&authzid.is_empty())
         );
@@ -1081,7 +1079,7 @@ mod tests {
         let profile=crate::config::test_profile(&serde_json::json!({
             "Server":"irc.example.org","Nick":"Tester","Join":["#private"],"Sasl":"EXTERNAL","SaslAuthzid":"private",
             "ClientCertProvider":format!("YUBIKEY:{}","a".repeat(64)), "ClientCertThumbprint":"b".repeat(128),
-            "UseServerPassword":true,"CaFile":cfg!(target_os="linux").then_some("ca.pem")
+            "UseServerPassword":true
         }).to_string());
         let session = Session::new(profile, Err(anyhow::anyhow!("test")))?;
         assert!(session.fork_yubikey("irc://elsewhere.org").is_err());
@@ -1092,8 +1090,6 @@ mod tests {
             Authentication::None
         ));
         let other = session.fork_yubikey(url)?;
-        #[cfg(target_os = "linux")]
-        assert!(other.target.ca_file.is_none());
         assert!(other.target.join.is_empty() && !other.target.use_server_password);
         assert!(
             matches!(&other.target.auth,Authentication::External{identity:crate::config::Identity::YubiKey(_),authzid} if authzid.is_empty())
@@ -1164,8 +1160,13 @@ mod tests {
     #[test]
     fn credentials_and_autojoin_are_scoped_to_the_tls_endpoint() {
         let profile = crate::config::test_profile(
-            &serde_json::json!({"Server":"irc.example.org","Port":7001,"Nick":"Tester","Join":["#private"],"Sasl":"PLAIN","SaslAccount":"account","UseServerPassword":true,"CaFile":cfg!(target_os="linux").then_some("ca.pem")}).to_string(),
+            &serde_json::json!({"Server":"irc.example.org","Port":7001,"Nick":"Tester","Join":["#private"],"Sasl":"PLAIN","SaslAccount":"account","UseServerPassword":true}).to_string(),
         );
+        #[cfg(target_os = "linux")]
+        let profile = crate::config::Config {
+            server_roots: Some(crate::linux::trust::load().unwrap()),
+            ..profile
+        };
         let session = Session::new(profile, Err(anyhow::anyhow!("test"))).unwrap();
         let selected =
             session.for_endpoint(Endpoint::parse("ircs://IRC.EXAMPLE.ORG:7001/café").unwrap());
@@ -1180,7 +1181,10 @@ mod tests {
             let selected = session.for_endpoint(Endpoint::parse(url).unwrap());
             assert!(selected.join.is_empty());
             #[cfg(target_os = "linux")]
-            assert!(selected.ca_file.is_none());
+            assert!(std::sync::Arc::ptr_eq(
+                selected.server_roots.as_ref().unwrap(),
+                session.profile.server_roots.as_ref().unwrap(),
+            ));
             assert!(!selected.use_server_password && matches!(selected.auth, Authentication::None));
             let (_, lines) = selected.registration().unwrap();
             assert_eq!(

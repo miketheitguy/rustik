@@ -7,6 +7,7 @@ pub use kernel::user_id;
 mod secret;
 #[cfg(test)]
 mod tests;
+pub(crate) mod trust;
 
 use crate::{
     config::{Authentication, Config, Identity},
@@ -180,9 +181,6 @@ fn client_policy(options: &Config, root: &Path, version: i32) -> Result<()> {
     }
     rules = rules.add_rule(PathBeneath::new(PathFd::new("/dev/tty")?, terminal))?;
     let mut files: Vec<_> = options.linux.managed_keys.iter().collect();
-    if let Some(ca) = &options.ca_file {
-        files.push(&ca.path);
-    }
     if let Authentication::External {
         identity: Identity::Pem { cert, key },
         ..
@@ -223,6 +221,8 @@ pub fn prepare(
     root: &Path,
     child: Option<u32>,
 ) -> Result<(Config, Vec<String>)> {
+    // Read once, before Landlock. No directory or bundle grant survives startup.
+    options.server_roots = Some(trust::load()?);
     let strict = options.linux.policy.mode == Mode::Strict;
     let mut notices = vec![kernel::hardware_status()];
     kernel::set(libc::PR_SET_NO_NEW_PRIVS, 1).context("Setting no_new_privs")?;

@@ -64,7 +64,6 @@ struct Profile {
     real_name: String,
     #[serde(default)]
     join: Vec<String>,
-    ca_file: Option<PathBuf>,
     #[serde(default)]
     use_server_password: bool,
     #[serde(default)]
@@ -126,7 +125,7 @@ pub struct Config {
     #[cfg(all(test, windows))]
     pub test_root: Option<tokio_rustls::rustls::pki_types::CertificateDer<'static>>,
     #[cfg(target_os = "linux")]
-    pub ca_file: Option<crate::certificate_file::CaFile>,
+    pub server_roots: Option<std::sync::Arc<tokio_rustls::rustls::RootCertStore>>,
     pub use_server_password: bool,
     pub auth: Authentication,
 }
@@ -175,11 +174,6 @@ impl Profile {
                 "Invalid Nick, User or RealName"
             );
         }
-        #[cfg(windows)]
-        ensure!(
-            self.ca_file.is_none(),
-            "Remove CaFile from the Windows profile. Windows verifies server certificates."
-        );
         #[cfg(target_os = "linux")]
         let path = |p: PathBuf| -> Result<PathBuf> {
             ensure!(!p.as_os_str().is_empty(), "Empty certificate path");
@@ -306,11 +300,7 @@ impl Profile {
             #[cfg(all(test, windows))]
             test_root: None,
             #[cfg(target_os = "linux")]
-            ca_file: self
-                .ca_file
-                .map(path)
-                .transpose()?
-                .map(|file| crate::certificate_file::CaFile::new(base, file)),
+            server_roots: None,
             use_server_password: self.use_server_password,
             auth,
         })
@@ -467,6 +457,7 @@ mod registry {
         "User",
         "RealName",
         "Join",
+        // Read the retired value so validation rejects a stale registry override.
         "CaFile",
         "UseServerPassword",
         "Sasl",
@@ -1241,9 +1232,8 @@ mod tests {
         assert!(matches!(c.auth, Authentication::None));
         assert!(json(&[0xff], Path::new("")).is_err());
     }
-    #[cfg(windows)]
     #[test]
-    fn windows_rejects_all_profile_ca_files() {
+    fn rejects_all_profile_ca_files() {
         for file in [
             "tls/root.pem",
             "../root.pem",

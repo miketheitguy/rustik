@@ -51,7 +51,7 @@ Use `/config Nick` to read a value. `/set` saves immediately. `/unset` removes a
 | `/unset Email` | Remove the local email address from the saved profile. |
 | `/set User jun`, `/set RealName Juniper Lee` | Set registration details. `Username` and `Nickname` also work. |
 | `/set Theme Dusk`, `/unset Theme` | Save and apply a theme in this session or restore Harbor. |
-| `/set Server irc.libera.chat`, `/set Port 6697` | Set the TLS endpoint. Clear authentication before switching hosts or ports, including `/unset Port`. On Linux, also use `/unset CaFile` to remove custom trust. |
+| `/set Server irc.libera.chat`, `/set Port 6697` | Set the TLS endpoint. Clear authentication before switching hosts or ports, including `/unset Port`. |
 | `/set Join #rust,#help`, `/unset Join` | Replace or remove the autojoin list. |
 | `/set IdentUser jun`, then `/set IdentEnabled on` | Configure the alias before enabling ident. |
 | `/set IdentUsers {"Libera.Chat":"work"}` | Replace the JSON object of per-network or per-URL aliases. |
@@ -116,7 +116,6 @@ The registry types apply to desktop HKCU. For JSON, use strings, booleans for sw
 | IdentLocalPort, IdentTimeoutSeconds | REG_DWORD | Defaults to TCP 113 and 30 seconds. Auto requires TCP 113 on both ends for IPv4 and IPv6 |
 | User, RealName | REG_SZ | Registration fields, both default to rustik |
 | Join | REG_MULTI_SZ | Channels to join after welcome, one per line in Registry Editor |
-| CaFile | Linux JSON | Optional PEM bundle replacing the WebPKI roots |
 | UseServerPassword | REG_DWORD | Set to 1 to send PASS from `RUSTIK_SERVER_PASSWORD`. Default 0 |
 | Sasl | REG_SZ | NONE (default), PLAIN or EXTERNAL |
 | SaslAccount | REG_SZ | PLAIN account. Set the password in `RUSTIK_SASL_PASSWORD` |
@@ -128,6 +127,6 @@ The registry types apply to desktop HKCU. For JSON, use strings, booleans for sw
 | SaslAuthzid | REG_SZ | Optional EXTERNAL authorization identity, empty by default |
 | LinuxSandbox | Linux JSON | [Sandbox mode and allowed ports](#linux-sandbox-settings). Omit for Strict mode and the default ports. |
 
-Relative paths in Linux JSON resolve from the profile directory. On Windows, desktop and MSIX use the Windows trust store for TLS servers. Remove any `CaFile` setting from your registry or JSON profile before starting Rustik. Windows also rejects PEM client keys. Keep passwords out of profiles and choose a [password source](authentication.md#password-sources).
+Relative paths in Linux JSON resolve from the profile directory. Rustik verifies TLS servers with the Windows trust store on Windows and the [system CA bundle](security/linux.md#certificate-files-and-native-libraries) on Linux. Remove any `CaFile` setting from your registry or JSON profile before starting Rustik. Windows also rejects PEM client keys. Keep passwords out of profiles and choose a [password source](authentication.md#password-sources).
 
 After a change, check `/config`, restart, and open **F2** to confirm the live connection.

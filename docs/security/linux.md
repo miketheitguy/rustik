@@ -14,7 +14,11 @@ Even with all three protections, a compromised client can read your chats, chang
 
 ## Certificate files and native libraries
 
-Use regular files for `CaFile`, PEM client certificates, private keys and token PINs. Rustik rejects `..` and symbolic links anywhere in these paths. If a path used to point through a symbolic link, configure its real path. Relative certificate paths start at the profile directory. Absolute paths are still supported.
+Rustik reads the system CA bundle at `/etc/ssl/certs/ca-certificates.crt` once before applying Landlock and seccomp. The `ca-certificates` package supplies this file. The file and its parent directories must belong to root and must not allow group or other writes. Rustik refuses to start if the bundle is missing, empty, or contains an invalid certificate.
+
+AppArmor allows the client to read this file at startup. Landlock grants no access to reopen it. Reconnects and new sessions use the same roots in memory. Restart Rustik after the system trust store changes. Remove `CaFile` from existing profiles. Neither `SSL_CERT_FILE` nor `SSL_CERT_DIR` changes server trust.
+
+Use regular files for PEM client certificates, private keys and token PINs. Rustik rejects `..` and symbolic links anywhere in these paths. If a path used to point through a symbolic link, configure its real path. Relative certificate paths start at the profile directory. Absolute paths are still supported.
 
 Install PKCS#11 modules and libfido2 in system directories. Rustik resolves distribution symlinks and checks that root owns the library and every directory in the resolved path. Group and other users must have no write permission there. A module in a user-writable directory will fail this check.
 
@@ -50,18 +54,17 @@ sudo journalctl -k -b --grep='apparmor="DENIED".*profile="rustik(-ident)?"'
 
 Look for the profile name, file path, and operation. The client expects `~/.config/rustik/config.json` and `~/.rustik/`. If you set `RUSTIK_CONFIG` or `XDG_CONFIG_HOME`, your file may be elsewhere. Changing Rustik to Compatibility mode won't fix an AppArmor denial.
 
-This example lets Rustik edit `work.json`, read `network-ca.pem`, and read a private server password file. Ask an administrator to add only the rules you need.
+This example lets Rustik edit `work.json` and read a private server password file. Ask an administrator to add only the rules you need.
 
 1. Create `/etc/apparmor.d/local/` if it doesn't exist.
 2. Add the following rules to `/etc/apparmor.d/local/usr.bin.rustik`. Substitute the paths from your installation.
 
    ```text
    owner @{HOME}/.config/chat/work.json rwk,
-   owner @{HOME}/.config/chat/network-ca.pem r,
-owner @{HOME}/.config/rustik/server-password r,
+   owner @{HOME}/.config/rustik/server-password r,
    ```
 
-   `owner` limits each rule to files owned by the account running Rustik. The profile needs read (`r`), write (`w`), and lock (`k`) access. The certificate and password need only read access. Set `RUSTIK_SERVER_PASSWORD_FILE` to the full path of `server-password` before launching Rustik. For SASL PLAIN, use a separate file and `RUSTIK_SASL_PASSWORD_FILE`.
+   `owner` limits each rule to files owned by the account running Rustik. The profile needs read (`r`), write (`w`), and lock (`k`) access. The password file needs only read access. Set `RUSTIK_SERVER_PASSWORD_FILE` to the full path of `server-password` before launching Rustik. For SASL PLAIN, use a separate file and `RUSTIK_SASL_PASSWORD_FILE`.
 
 3. Reload the client profile.
 
@@ -129,7 +132,7 @@ If certificate creation stops halfway through, restart Rustik. It preserves a ma
 <details>
 <summary>Which keys and devices the client can use</summary>
 
-- **PEM files.** Rustik locks `certificates/.enroll.lock` during creation and recovery. It marks a new directory as pending, writes the certificate and key, then marks it complete. After setup, Landlock lets Rustik create new files without giving it general permission to list, read, delete, or truncate existing keys. Selected keys and CA files get individual read permissions.
+- **PEM files.** Rustik locks `certificates/.enroll.lock` during creation and recovery. It marks a new directory as pending, writes the certificate and key, then marks it complete. After setup, Landlock lets Rustik create new files without giving it general permission to list, read, delete, or truncate existing keys. Selected keys get individual read permissions.
 - **PKCS#11.** A [token module](../../packaging/linux/README.md#certificate-access) runs inside the client. Use a provider you trust. Certificates on the same token share a login, and Rustik selects each signing key separately. `RUSTIK_PKCS11_STORE` gives the provider read and listing access to one private directory under Landlock.
 - **YubiKey.** Connect the key before starting Rustik. The AppArmor profile allows reads of Yubico USB metadata and report descriptors. Rustik checks the vendor and FIDO usage before opening a `/dev/hidraw` device. The device name alone can't identify a YubiKey. Normal device permissions still apply.
 
@@ -183,7 +186,7 @@ If renewal fails, the worker switches that listener to Direct mode and stops acc
 
 Press **F2** to check the active server and account. You can open up to 16 sessions. They all share the profile shown by `/config`.
 
-If Rustik refuses a [server or port change](../configuration.md#edit-settings-in-rustik), check the saved login and trust settings. Clear SASL, the server password setting, and any custom CA before changing the destination. Even `/unset Port` can switch you to a different port.
+If Rustik refuses a [server or port change](../configuration.md#edit-settings-in-rustik), check the saved login settings. Clear SASL and the server password setting before changing the destination. Even `/unset Port` can switch you to a different port.
 
 Your startup credentials and autojoin list stay with the original TLS host and port. Check `/cert assignments` for other servers that can use a certificate. To share a YubiKey identity through `/connectcert`, type the command directly. Rustik rejects it in aliases.
 

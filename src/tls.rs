@@ -6,11 +6,6 @@ use anyhow::{Context, Result, ensure};
 use rustls_platform_verifier::BuilderVerifierExt;
 use std::{sync::Arc, time::Duration};
 use tokio::{net::TcpStream, time::timeout};
-#[cfg(target_os = "linux")]
-use tokio_rustls::rustls::{
-    RootCertStore,
-    pki_types::{CertificateDer, pem::PemObject},
-};
 use tokio_rustls::{
     TlsConnector,
     client::TlsStream,
@@ -93,19 +88,10 @@ fn configured(options: &Config, deferred: Option<&deferred::Identity>) -> Result
         );
     }
     #[cfg(target_os = "linux")]
-    let roots = if let Some(path) = &options.ca_file {
-        let mut store = RootCertStore::empty();
-        let file = path.open().context("Opening CA certificate bundle")?;
-        for cert in CertificateDer::pem_reader_iter(file) {
-            store
-                .add(cert.context("Reading CA certificate")?)
-                .context("Invalid CA certificate")?;
-        }
-        ensure!(!store.is_empty(), "No certificates in CA bundle");
-        store
-    } else {
-        RootCertStore::from_iter(webpki_roots::TLS_SERVER_ROOTS.iter().cloned())
-    };
+    let roots = options
+        .server_roots
+        .clone()
+        .context("Linux system trust was not initialized")?;
 
     let mut provider = default_provider();
     // The first group supplies the preferred TLS 1.3 key share. Keep ECDHE
@@ -181,7 +167,7 @@ fn configured(options: &Config, deferred: Option<&deferred::Identity>) -> Result
         #[cfg(target_os = "linux")]
         Some(Identity::Managed(_)) => anyhow::bail!("Unresolved client certificate"),
         Some(Identity::Pem { cert, key }) => {
-            use tokio_rustls::rustls::pki_types::PrivateKeyDer;
+            use tokio_rustls::rustls::pki_types::{CertificateDer, PrivateKeyDer, pem::PemObject};
             let chain = CertificateDer::pem_reader_iter(
                 crate::certificate_file::open(cert).context("Opening client certificate chain")?,
             )
@@ -235,6 +221,11 @@ mod tests {
 
     fn config() -> ClientConfig {
         let profile = crate::config::test_profile(r#"{"Server":"irc.example.org","Nick":"test"}"#);
+        #[cfg(target_os = "linux")]
+        let profile = Config {
+            server_roots: Some(crate::linux::trust::load().unwrap()),
+            ..profile
+        };
         configured(&profile, None).unwrap()
     }
 

@@ -40,8 +40,6 @@ const FIELDS: &[&str] = &[
     "Theme",
     "Server",
     "Port",
-    #[cfg(target_os = "linux")]
-    "CaFile",
     "Join",
     "IdentUser",
     "IdentEnabled",
@@ -97,8 +95,6 @@ fn clear_auth(values: &mut Values) {
 
 fn change(values: &mut Values, name: &str, input: &str) -> Result<()> {
     let value = match name {
-        #[cfg(target_os = "linux")]
-        "CaFile" => bail!("Use /unset CaFile to remove custom trust or edit the profile to set it"),
         "Port" | "IdentLocalPort" | "IdentTimeoutSeconds" => Value::from(
             input
                 .parse::<u16>()
@@ -354,13 +350,8 @@ impl Editor {
         {
             ensure!(
                 next.get("Sasl").and_then(Value::as_str).unwrap_or("NONE") == "NONE"
-                    && next.get("UseServerPassword") != Some(&Value::Bool(true))
-                    && next.get("CaFile").is_none_or(Value::is_null),
-                if cfg!(windows) {
-                    "Remove authentication before changing servers or ports"
-                } else {
-                    "Remove authentication and custom CA settings before changing servers or ports"
-                }
+                    && next.get("UseServerPassword") != Some(&Value::Bool(true)),
+                "Remove authentication before changing servers or ports"
             );
         }
         let candidate = validate(&next, &self.base)?;
@@ -633,10 +624,7 @@ mod tests {
         let path = std::env::temp_dir().join(format!("rustik-profile-{}.json", std::process::id()));
         let mut file = fs::File::create_new(&path)?;
         use std::io::Write;
-        let mut profile = serde_json::json!({"Server":"localhost","Nick":"old","Port":7000});
-        if cfg!(target_os = "linux") {
-            profile["CaFile"] = "ca.pem".into();
-        }
+        let profile = serde_json::json!({"Server":"localhost","Nick":"old","Port":7000});
         file.write_all(format!("\u{feff}{profile}").as_bytes())?;
         drop(file);
         let result = check_edits(&path);
@@ -722,13 +710,10 @@ mod tests {
             Some("alias")
         );
         assert!(matches!(saved.auth, Authentication::Plain(account) if account == "test"));
-        #[cfg(target_os = "linux")]
-        assert_eq!(
-            saved.ca_file.map(|ca| ca.path),
-            path.parent().map(|p| p.join("ca.pem"))
-        );
         let bytes = fs::read(path)?;
         for (op, cmd) in [
+            ("SET", "CaFile ca.pem"),
+            ("UNSET", "CaFile"),
             ("SET", "Nick #bad"),
             ("SET", "AltNick Étoile"),
             ("SET", "AltNick two words"),
@@ -762,11 +747,6 @@ mod tests {
             [r#"Nick = "Étoile""#]
         );
         editor.command("UNSET", "Sasl", &mut themes)?;
-        #[cfg(target_os = "linux")]
-        {
-            assert!(editor.command("UNSET", "Port", &mut themes).is_err());
-            editor.command("UNSET", "CaFile", &mut themes)?;
-        }
         editor.command("SET", "UseServerPassword on", &mut themes)?;
         assert!(editor.command("SET", "Port 7002", &mut themes).is_err());
         editor.command("UNSET", "UseServerPassword", &mut themes)?;

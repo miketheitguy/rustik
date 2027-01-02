@@ -32,9 +32,9 @@ Check that both MSIX files match their bundle members and that the two Debian fi
 
 ## Certificate tests
 
-Run `python tests/certificates.py <binary>` with the same prerequisites as the terminal test. On Windows it checks that the client lists the Personal store and rejects Linux PEM creation without creating a directory or changing the profile.
+On Windows, `python tests/certificates.py <binary>` checks that the client lists the Personal store and rejects Linux PEM creation without creating a directory or changing the profile.
 
-On Linux the test creates a disposable PEM identity through the UI, selects it, restarts and checks the exact certificate received by a loopback TLS server during SASL EXTERNAL. For token tests, install SoftHSM2 and OpenSC and set `RUSTIK_TEST_SOFTHSM` to the absolute path of the **SoftHSM test module only**. The test creates a temporary store, generates P-256 and P-384 signing keys on that token and checks fingerprint selection on TLS 1.3 and URI selection on TLS 1.2. Run against the hardened release to exercise the CFI boundary.
+On Linux, use the [terminal test commands](#native-terminal-test) below. The test creates a disposable PEM identity through the UI, selects it, restarts and checks the exact certificate received by a loopback TLS server during SASL EXTERNAL. For token tests, install SoftHSM2 and OpenSC and insert `env RUSTIK_TEST_SOFTHSM=/usr/lib/softhsm/libsofthsm2.so` before `python3` in the certificate test command. Use the absolute path of the **SoftHSM test module only**. The test creates a temporary store, generates P-256 and P-384 signing keys on that token and checks fingerprint selection on TLS 1.3 and URI selection on TLS 1.2. Run against the hardened release to exercise the CFI boundary.
 
 ## Native terminal test
 
@@ -54,7 +54,7 @@ python tests/terminal.py target/release/rustik.exe
 python tests/ident.py target/release/rustik.exe
 ```
 
-On Linux use Python 3.11 or newer with its standard library.
+On Linux use Python 3.11 or newer, OpenSSL, util-linux and `ca-certificates`. Run the TLS tests through `tests/linux_trust.sh`. It needs root to create a private mount namespace and mount a temporary filesystem over `/etc/ssl/certs` there. The script creates a disposable CA and server certificate, makes the mount read-only and runs the tests as your regular user. It leaves the host trust store unchanged. The release client must reject an unrelated certificate even with `SSL_CERT_FILE` set, then accept the certificate signed by the temporary system CA.
 
 For paired x86-64 and ARM64 release checks, boot both guests from the same kernel source package and revision. The 0.1.15 comparison uses Debian `linux` version `7.4-1~exp1` with images `7.4-amd64` and `7.4-arm64`. Record `uname -mrv` inside each guest and compare the Debian revision and the Landlock ABI reported by the client and ident policy tests. Keep older-kernel coverage separate from the architecture comparison.
 
@@ -72,15 +72,15 @@ cargo +nightly-2026-10-01 test --locked -Zpanic-abort-tests --bin rustik-ident -
 # This also starts the adjacent ident worker on an unprivileged port
 # and checks the capabilities, no_new_privs and seccomp state of each thread.
 python3 tests/linux_setup.py "$binary"
-python3 tests/terminal.py "$binary"
-python3 tests/certificates.py "$binary"
-python3 tests/conformance.py "$binary"
-python3 tests/ident.py "$binary"
+sudo bash tests/linux_trust.sh "$(id -un)" python3 tests/terminal.py "$binary"
+sudo bash tests/linux_trust.sh "$(id -un)" python3 tests/certificates.py "$binary"
+sudo bash tests/linux_trust.sh "$(id -un)" python3 tests/conformance.py "$binary"
+sudo bash tests/linux_trust.sh "$(id -un)" python3 tests/ident.py "$binary"
 ```
 
 The ident fixture uses loopback only and requires the matching `rustik-ident` beside the client on Linux. It tests a second source IP with the correct port pair, a callback before TLS, independent simultaneous registrations, IPv4 and IPv6, session switching and listener shutdown. It uses Direct on TCP 9113 by default. Set `RUSTIK_TEST_IDENT_PORT=113` to test Auto on loopback where binding TCP 113 is permitted. Loopback skips gateway discovery. The Rust worker tests exercise PCP, NAT-PMP and UPnP IGD against local simulators and check stale callbacks, cancellation and deadlines.
 
-The Linux setup test uses a temporary home directory and pseudo-terminal. It checks first launch, UTF-8 profile creation, directory and file permissions, profile editing after confinement and the running client's capability sets. The client policy test checks Landlock separately before testing the combined sandbox. It exercises allowed and denied TCP connections, denied listeners, UDP filtering, theme enumeration, write-only enrollment and read access to individual managed keys.
+The Linux setup test uses a temporary home directory and pseudo-terminal. It checks first launch, UTF-8 profile creation, directory and file permissions, profile editing after confinement and the running client's capability sets. The client policy test checks Landlock separately before testing the combined sandbox. It exercises allowed and denied TCP connections, denied listeners, UDP filtering, theme enumeration, write-only enrollment and read access to individual managed keys. It also verifies that the loaded roots remain available while Landlock blocks reopening the system bundle.
 
 The Linux helper policy test uses fresh subprocesses for Direct, Auto and Auto with an empty gateway list. It verifies outbound TCP permissions against IPv4 and IPv6 loopback listeners, bind restrictions, denied file reads, UNIX socket and executable memory restrictions, and UDP filtering on ABI 10 or later. It needs no privileged port.
 
@@ -189,7 +189,7 @@ python tests/conformance.py target/release/rustik.exe
 Linux
 
 ```sh
-python3 tests/conformance.py "$binary"
+sudo bash tests/linux_trust.sh "$(id -un)" python3 tests/conformance.py "$binary"
 ```
 
 For the independent server tests, the following Ubuntu 26.04 commands unpack the daemons without installing system services. The binaries need the usual runtime libraries, including GnuTLS. Run as an ordinary user. The script starts each server on IPv4 loopback with a temporary configuration, runs a second client as an observer, then stops the server.

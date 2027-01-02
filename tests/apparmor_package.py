@@ -17,6 +17,12 @@ def verify(package):
         subprocess.run(["dpkg-deb", "-R", package, root], check=True)
         control = root / "DEBIAN"
         policies = root / "etc/apparmor.d"
+        deps, = (line for line in (control / "control").read_text().splitlines()
+                 if line.startswith("Depends:"))
+        assert "ca-certificates" in [dep.strip() for dep in deps.split(":", 1)[1].split(",")]
+        bundle = "/etc/ssl/certs/ca-certificates.crt"
+        assert bundle + " r," in (policies / PROFILES[0]).read_text()
+        assert bundle not in (policies / PROFILES[1]).read_text()
         expected = {f"/etc/apparmor.d/{name}" for name in FILES}
         assert set((control / "conffiles").read_text().splitlines()) == expected
         assert not (policies / "local").exists(), "Never ship site overrides"

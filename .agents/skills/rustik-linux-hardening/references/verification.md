@@ -35,7 +35,7 @@ RUSTIK_TARGET=aarch64-unknown-linux-gnu bash packaging/linux/release.sh
 
 For [Debian packages](../../../../packaging/linux/README.md#build-a-debian-package) use `bash packaging/linux/build-deb.sh --all` entirely on Linux, or `./packaging/linux/build-deb.ps1 -All` through WSL2. Omit the architecture switch for a host-only build. Verify ELF architecture, runtime dependencies without cross-tool packages, ordinary file modes and matching extracted binaries. Distinguish the QEMU cross-target CFI probe from native enforcement. Keep installation and capability grants separate.
 
-On each target machine with matching binaries, adjust `release` for cross-built or relocated artifacts.
+On each target machine with matching binaries, adjust `release` for cross-built or relocated artifacts. The TLS test wrapper mounts a temporary CA bundle in a private mount namespace and runs the suite as the original user. Never install a test CA in the host trust store.
 
 ```bash
 release="target/linux/$(rustc -vV | sed -n 's/^host: //p')/release"
@@ -43,10 +43,10 @@ python3 tests/elf.py "$release/rustik"
 python3 tests/elf.py "$release/rustik-ident"
 python3 tests/cfi.py "$release/examples/cfi_probe" enabled
 python3 tests/linux_setup.py "$release/rustik"
-python3 tests/terminal.py "$release/rustik"
-python3 tests/certificates.py "$release/rustik"
-python3 tests/conformance.py "$release/rustik"
-python3 tests/ident.py "$release/rustik"
+sudo bash tests/linux_trust.sh "$(id -un)" python3 tests/terminal.py "$release/rustik"
+sudo bash tests/linux_trust.sh "$(id -un)" python3 tests/certificates.py "$release/rustik"
+sudo bash tests/linux_trust.sh "$(id -un)" python3 tests/conformance.py "$release/rustik"
+sudo bash tests/linux_trust.sh "$(id -un)" python3 tests/ident.py "$release/rustik"
 ```
 
 - Require PIE, full RELRO, NX stack, separate code, no writable executable segments, TEXTREL, RPATH or RUNPATH, and the stack-check handler. Inspect ENDBR64 or PACIASP, AUTIASP and BTI samples separately from ELF notes and live hardware. The enabled CFI probe must pass a matching call and trap a mismatched one. Ship only the matching `rustik` and `rustik-ident` pair, never the probe.

@@ -1,5 +1,6 @@
-"""Exercise Windows server trust and the interactive client on a native PTY."""
+"""Exercise system server trust and the interactive client on a native PTY."""
 from functools import cache
+from unittest.mock import patch
 import base64
 import errno
 import hashlib
@@ -396,11 +397,8 @@ def windows_fixture_command():
 
 def launch(binary, home, profile, exercise, *, tls_cert=None):
     args = [binary]
-    if tls_cert is not None:
-        if os.name == "nt":
-            args = windows_fixture_command()
-        else:
-            profile = dict(profile, CaFile=str(tls_cert))
+    if tls_cert is not None and os.name == "nt":
+        args = windows_fixture_command()
     config = home / "config.json"
     config.write_text(json.dumps(profile), encoding="utf-8")
     os.environ["RUSTIK_CONFIG"] = str(config)
@@ -449,11 +447,23 @@ def tls_fixture(openssl, tmp, binary):
     context.load_cert_chain(cert, key)
     if os.name == "nt":
         windows_fixture_command()
-        check_windows_trust(binary, Path(tmp), context)
+    # A user-controlled OpenSSL environment must not replace system trust.
+    with patch.dict(os.environ, SSL_CERT_FILE=str(cert), SSL_CERT_DIR=str(tmp)):
+        check_untrusted(binary, Path(tmp), context)
+    if sys.platform == "linux":
+        # The test namespace exposes a real system bundle and a leaf signed by it.
+        # Only the Python server needs the leaf and key.
+        fixture = Path("/etc/ssl/certs")
+        if not (fixture / "rustik-loopback.crt").is_file():
+            raise RuntimeError("Run Linux TLS tests with tests/linux_trust.sh")
+        shutil.copyfile(fixture / "rustik-loopback.crt", cert)
+        shutil.copyfile(fixture / "rustik-loopback.key", key)
+        context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+        context.load_cert_chain(cert, key)
     return cert, key, context
 
 
-def check_windows_trust(binary, home, context):
+def check_untrusted(binary, home, context):
     # The shipped executable must refuse the self-signed fixture before IRC login.
     with loopback() as listener:
         listener.settimeout(8)

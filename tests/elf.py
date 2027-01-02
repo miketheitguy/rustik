@@ -20,6 +20,11 @@ def check(binary):
         if not ok:
             raise RuntimeError(f"{binary}: {description}")
 
+    if binary.name == "rustik":
+        require(b"/etc/ssl/certs/ca-certificates.crt" in contents, "missing system trust path")
+        require(b"ISRG Root X1" not in contents, "embedded WebPKI root sample")
+        require(b"SSL_CERT_FILE" not in contents, "unexpected environment trust override")
+
     require(b"unsafe precondition(s) violated" in contents, "missing Rust UB check diagnostics")
     require(re.search(r"Type:\s+DYN", text) and " PIE" in text, "missing PIE")
     require("GNU_RELRO" in text and "BIND_NOW" in text, "missing full RELRO")

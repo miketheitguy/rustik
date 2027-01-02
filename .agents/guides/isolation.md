@@ -18,6 +18,7 @@ Follow the [repository instructions](../../AGENTS.md). Code paths and commands s
 
 ## GNU/Linux client and ident worker
 
+- Read the root-owned system CA bundle once before Landlock in Strict and Compatibility modes. Fail startup on missing or invalid trust. Allow only the client to read the bundle under AppArmor and give neither process a Landlock grant for it.
 - Open each certificate and PIN path component relative to a pinned parent without following links. Grant Landlock access to the checked file descriptor. Resolve PKCS#11 and libfido2 to a root-owned file under root-owned directories with no group or other writes. Check the client and ident worker threads in the release and installed tests.
 
 - Ship the AppArmor source profiles in `packaging/linux/apparmor` by default. Keep the client and worker in separate profiles from exec. Use a mandatory `Px` transition and preserve administrator overrides. AppArmor adds to the controls below. Never derive privileged policy from a user profile or grant the client low-port capabilities. Exercise the installed package in complain and enforce modes on both native Ubuntu architectures.
