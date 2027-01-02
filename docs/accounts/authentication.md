@@ -2,6 +2,12 @@
 
 [Documentation](../README.md) / [Accounts](README.md)
 
+**Table of contents**
+
+- [Choose a password source](#choose-a-password-source)
+- [Set up SASL EXTERNAL](#set-up-sasl-external)
+- [Assign certificates to networks](#assign-certificates-to-networks)
+
 Choose the login method your network supports. A server password controls access to the server. SASL authenticates an account during IRC registration. A network can require both.
 
 | Method | Use it when | Profile |
@@ -13,9 +19,9 @@ Choose the login method your network supports. A server password controls access
 
 Rustik requires TLS for configured credentials. A failed PLAIN login stops registration. If EXTERNAL fails or is unavailable, Rustik shows a notice and continues registration. The server may let you join as a guest or may require an account. Check **F2** for the result and account.
 
-If you decline a signing prompt or your client key fails to sign, Rustik can [retry TLS once](../development/happy-eyeballs.md#what-happens-when-you-connect) without a client certificate. It still verifies the server and attempts EXTERNAL if available. Use `/disconnect` to cancel the connection. Server passwords and automatic channel joins still apply to the configured endpoint.
+If you decline a signing prompt or your client key fails to sign, Rustik can [retry TLS once](../development/happy-eyeballs.md#connection-sequence) without a client certificate. It still verifies the server and attempts EXTERNAL if available. Use `/disconnect` to cancel the connection. Server passwords and automatic channel joins still apply to the configured endpoint.
 
-## Password sources
+## Choose a password source
 
 Set passwords outside Rustik before launching it. The account name belongs in the profile. **Never enter a password in `/set` or a shell command that records the literal value.**
 
@@ -24,7 +30,7 @@ Set passwords outside Rustik before launching it. The account name belongs in th
 | SASL PLAIN | `RUSTIK_SASL_PASSWORD` | `RUSTIK_SASL_PASSWORD_FILE` |
 | Server PASS | `RUSTIK_SERVER_PASSWORD` | `RUSTIK_SERVER_PASSWORD_FILE` |
 
-Use one source per password. On Windows, set the variable in the process that launches Rustik. On Linux, keep [private password files](../../packaging/linux/README.md#passwords) outside Rustik’s writable folders. If Ubuntu enforces AppArmor, [allow the client to read each password file](../security/apparmor.md#allow-a-custom-file). A server PASS must fit on one IRC line, so the password can contain at most 504 UTF-8 bytes.
+Use one source per password. On Windows, set the variable in the process that launches Rustik. On Linux, keep [private password files](../../packaging/linux/README.md#configure-password-files) outside Rustik’s writable folders. If Ubuntu enforces AppArmor, [allow the client to read each password file](../security/apparmor.md#allow-a-custom-file). A server PASS must fit on one IRC line, so the password can contain at most 504 UTF-8 bytes.
 
 For PLAIN, substitute your account for `jun` in `/set Sasl PLAIN jun`. Restart Rustik with the password available. If the server is offline, run `/connect`. Check **F2** for the result.
 

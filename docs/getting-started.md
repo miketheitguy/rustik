@@ -2,6 +2,11 @@
 
 [Documentation](README.md)
 
+**Table of contents**
+
+- [Create a profile](#create-a-profile)
+- [Join a channel](#join-a-channel)
+
 Connect to Libera.Chat and join a channel using a guest nickname. You need a UTF-8 terminal and outbound access to TCP port 6697. No IRC account is required for this walkthrough. Some channels restrict participation to registered accounts.
 
 [Install Rustik](install.md#choose-a-build) if you have not already done so. A **network** connects people through one or more servers. A **channel** is a shared conversation on a network. Its name usually starts with `#`.
@@ -21,7 +26,7 @@ On first launch, press **Enter** at each prompt to use the suggestions. Type `/q
 | Email | For privacy, keep the generated address ending in `@example.invalid`. You can enter another address. Rustik saves it locally and never sends it during IRC registration. |
 | Network | Press **Enter** for **Libera.Chat** (recommended), type another listed number or name, or enter `0` for a custom TLS host and port. |
 
-Rustik saves the profile and stays offline. Type `/connect` to connect to the saved server. Use **F4** or `/networks` to [choose networks for future launches](chat/servers.md#autoconnect). Press **F2** to check the network, TLS version and registration status. Press **Esc** to return to chat. Use `/go 0` for server replies.
+Rustik saves the profile and stays offline. Type `/connect` to connect to the saved server. Use **F4** or `/networks` to [choose networks for future launches](chat/servers.md#enable-automatic-connections). Press **F2** to check the network, TLS version and registration status. Press **Esc** to return to chat. Use `/go 0` for server replies.
 
 ## Join a channel
 
@@ -42,4 +47,4 @@ Look for the channel tab and nicklist. Read the topic before posting. An explici
 | Leave the channel | `/part` in the channel |
 | End all sessions | `/quit` |
 
-Next, [switch conversations and manage drafts](chat/README.md), [set up an account](accounts/README.md) or [connect to another network](chat/servers.md). If you never saw the welcome message, [check your connection](troubleshooting.md#network-and-login).
+Next, [switch conversations and manage drafts](chat/README.md), [set up an account](accounts/README.md) or [connect to another network](chat/servers.md). If you never saw the welcome message, [check your connection](troubleshooting.md#resolve-connection-and-login-failures).

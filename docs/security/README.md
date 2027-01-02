@@ -2,17 +2,25 @@
 
 [Documentation](../README.md) / Security
 
-Rustik is a terminal client for Internet Relay Chat (IRC). Its security design starts with a practical problem. Anyone in a public channel can send data to your computer, but joining that channel should give them no access to your other files.
+**Table of contents**
+
+- [Start a review](#start-a-review)
+- [Protection layers](#protection-layers)
+- [Connection protocols](#connection-protocols)
+- [Compare platform controls](#compare-platform-controls)
+- [Verify the protections](#verify-the-protections)
+
+Rustik limits what an IRC message can do on your computer. Anyone in a public channel can send you text. That access should never extend to your private files.
 
 **The IRC server can read the conversation.** Transport Layer Security (TLS) protects messages on the way to that server. The operator can log them, and recipients can copy them. If your organization requires a conversation to stay private from the server operator, this connection cannot meet that requirement.
 
-## Start with a decision
+## Start a review
 
 - **Can we use Rustik for this team?** Review [data exposure, deployment choices and evidence](deployment.md).
 - **What happens when someone posts a malicious message?** Follow [one message through the client](message.md), then see [Windows incident examples](windows-cases.md).
 - **Why can I connect but still appear as a guest?** Check [server trust and account sign-in](transport.md).
 
-## Where checks run
+## Protection layers
 
 A **process** is a running copy of a program. A **sandbox** limits what that process can do, even if a programming error gives someone control over it. The operating system enforces those limits independently of Rustik's message handling.
 
@@ -28,24 +36,24 @@ For example, Rustik can discard a malformed line. If a bug instead sends the pro
 | [Binary hardening](builds.md) | Detect some attempts to redirect program execution after memory corruption. | Coverage varies by code, processor and operating system. |
 | [Windows](windows.md) and [Linux](linux.md) isolation | Restrict access to unrelated files and system operations. | The running client still needs chat text and network access. |
 
-## Explore the protocols
+## Connection protocols
 
 1. [Transport and registration](transport.md) explains how Rustik verifies the server and what happens when account sign-in fails.
 2. [Credential selection](credentials.md) explains which server can use an identity. [YubiKey authorization](yubikey.md) covers the encrypted file, user consent and key lifetime.
 3. [Ident](ident.md) explains why some networks ask for a separate connection back to the client.
 4. [Message handling and privacy](input.md) covers malformed input, limits and history.
 
-## Compare operating systems
+## Compare platform controls
 
 | Question | Windows | Linux |
 | --- | --- | --- |
 | Which files and ports can the client access? | [Desktop and MSIX permissions](windows.md) | [Landlock and the ident helper](linux.md) |
 | Can a bug make chat text executable? | [Process protections](windows-process.md) | [System calls and memory](linux-process.md) |
 | How does the installed package change access? | [Illustrated incident examples](windows-cases.md) | [Ubuntu AppArmor profiles](apparmor.md) |
-| What does the release build add? | [Windows compiler and linker checks](builds.md#windows) | [Linux compiler and linker checks](builds.md#linux) |
+| What does the release build add? | [Windows compiler and linker checks](builds.md#windows-safeguards) | [Linux compiler and linker checks](builds.md#linux-safeguards) |
 
 ## Verify the protections
 
 - **Running client** — Press **F2** to inspect the connection and account. Check [certificate assignments](../accounts/authentication.md#assign-certificates-to-networks) to see which endpoints can use each identity.
-- **Installed sandbox** — Check the [Windows package and token](windows.md#running-the-isolated-build) or the [Linux confinement tests](linux.md#how-the-package-is-tested).
-- **Release or code change** — Review the [release checks](builds.md#release-checks), [test procedures](../../tests/README.md), and [protocol coverage and gaps](../../CONFORMANCE.md).
+- **Installed sandbox** — Check the [Windows package and token](windows.md#verify-the-isolated-build) or the [Linux confinement tests](linux.md#package-tests).
+- **Release or code change** — Review the [release checks](builds.md#verify-release-protections), [test procedures](../../tests/README.md), and [protocol coverage and gaps](../../CONFORMANCE.md).

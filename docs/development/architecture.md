@@ -2,9 +2,19 @@
 
 [Documentation](../README.md) / [Development](README.md)
 
+**Table of contents**
+
+- [Runtime components](#runtime-components)
+- [Startup sequence](#startup-sequence)
+  - [Offline startup](#offline-startup)
+- [Connection lifecycle](#connection-lifecycle)
+- [Message flow](#message-flow)
+  - [Message handlers](#message-handlers)
+- [State lifetime](#state-lifetime)
+
 Rustik runs one terminal and up to 16 independent IRC sessions on a current-thread Tokio runtime. If you add a command, first decide whether it changes the application, a session or one conversation. That choice determines which state to update and which tests to run.
 
-## Runtime map
+## Runtime components
 
 ```mermaid
 flowchart TD
@@ -22,13 +32,13 @@ flowchart TD
 
 The active session determines what you see. It does not determine which sockets get polled. While you edit a draft on A, the loop can still answer a keepalive on B. [The main loop](../../src/main.rs) rotates the first session it polls and preserves partially completed work.
 
-## Startup
+## Startup sequence
 
 [The entry point](../../src/main.rs) requests Windows process mitigations or drops Linux client capabilities, loads one startup profile, verifies an interactive terminal, and builds a current-thread Tokio runtime.
 
 Inside that runtime, startup prepares certificates and starts the optional [ident service](../settings/identd.md). Linux then collects required resources and installs the [sandbox](../security/linux.md). Only after preparation does the client start the session and terminal loop. Setup failures that would change the identity or weaken required protections stop startup.
 
-### Why startup usually stays offline
+### Offline startup
 
 The profile answers “Which identity and default server should I use?” The network directory answers “Which sessions should I start?” Saving a profile alone never schedules a dial.
 
@@ -37,7 +47,7 @@ The profile answers “Which identity and default server should I use?” The ne
 1. [The network menu](../../src/ui/networks.rs) edits an in-memory directory. Enter saves the selection. Esc drops it. Neither action opens a socket.
 2. [Directory](../../src/servers.rs) reads `servers.json`. A URL array means manual only. An object with `AutoConnect` set to `true` opts in. The first TLS URL wins over plaintext entries.
 3. [Session::startup](../../src/session.rs) resolves each enabled name. The first successful selection reuses the offline session. Each additional selection gets a separate session. More than 16 selections leave the client offline.
-4. Resolution errors appear in the first session. An invalid directory cannot trigger a fallback connection to the profile host. A failed TLS handshake never retries in plaintext. See the [server verification and SASL sequence](../security/transport.md#sasl-and-failure-handling).
+4. Resolution errors appear in the first session. An invalid directory cannot trigger a fallback connection to the profile host. A failed TLS handshake never retries in plaintext. See the [server verification and SASL sequence](../security/transport.md#sasl-outcomes).
 
 **Example.** Enable Office and leave Libera.Chat unchecked. On restart, Office connects even if the profile names Libera.Chat. Office receives the saved login only if its TLS host and port match. [Explicit assignments](../security/credentials.md#endpoint-selection) can supply a separate client identity.
 
@@ -71,7 +81,7 @@ These are conceptual stages. [Session](../../src/session.rs) owns the in-flight 
 
 When a terminal event wins the polling race, the connection future stays in the session. Rebuilding it on every keystroke would restart the dial. [Deferred signing](../../src/tls/deferred.rs) separates blocking hardware interaction from the event loop so other sessions can still answer PING.
 
-## Where a line goes
+## Message flow
 
 ![Received bytes update chat state. Outgoing messages pass batch validation. The network menu stays local.](../security/media/messages.drawio.png)
 
@@ -80,6 +90,8 @@ When a terminal event wins the polling race, the connection future stays in the 
 **Send a reply.** Type `/msg #lab café`. The dispatcher expands aliases and validates the destination. The wire code splits long text at grapheme boundaries. Rustik checks every line before queueing the batch. A local echo confirms queueing. It cannot confirm delivery to the other user.
 
 **Edit a setting.** Type `/networks` instead. The dispatcher opens a local view and sends no IRC command. This is why the menu also works offline.
+
+### Message handlers
 
 | Stage | Owner | Responsibility |
 | --- | --- | --- |

@@ -1,12 +1,23 @@
-# Binary hardening and evidence
+# Binary protections
 
 [Documentation](../README.md) / [Security](README.md)
 
+**Table of contents**
+
+- [Trace an indirect call](#trace-an-indirect-call)
+- [Shared safeguards](#shared-safeguards)
+  - [Release build protections](#release-build-protections)
+- [Windows safeguards](#windows-safeguards)
+  - [Native code safeguards](#native-code-safeguards)
+- [Linux safeguards](#linux-safeguards)
+  - [Compiler safeguards](#compiler-safeguards)
+  - [Control-flow integrity](#control-flow-integrity)
+- [Experimental options](#experimental-options)
+- [Verify release protections](#verify-release-protections)
+
 A bug can change where a program sends the processor next. Rustik's release builds add checks that can stop the program before it follows some damaged instructions or addresses. Losing a chat session is preferable to continuing under someone else's control.
 
-For a release review, separate three questions. What did the [build scripts](../development/build.md#build-rustik) request? What did the compiler and linker put in the executable? Which protections did the operating system and processor activate when the program ran? The [release checks](#release-checks) explain what evidence each test supplies.
-
-[Shared protections](#shared-baseline) · [Windows](#windows) · [Linux](#linux) · [Release checks](#release-checks)
+Compare [build options](../development/build.md), executable metadata and active process protections. Each provides different evidence.
 
 ## Trace an indirect call
 
@@ -20,9 +31,9 @@ An indirect call gets its destination from a function pointer. Suppose a bug cha
 | How does Rustik request it? | `-C control-flow-guard=yes` instruments Rust code. `/GUARD:CF` tells the linker to emit the necessary metadata. | `-Z sanitizer=cfi` and `-C linker-plugin-lto` let LLVM check calls across compiled modules. |
 | What evidence should I look for? | Inspect the PE load configuration with [the MSIX checks](../../tests/msix.py). | Run the [CFI probe](../../examples/cfi_probe.rs) through [its test driver](../../tests/cfi.py). The matching call must pass before the mismatched call traps. |
 
-A pointer can still name a valid destination with unintended behavior. That is why the [sandbox](README.md#where-checks-run) checks the eventual resource request separately.
+A pointer can still name a valid destination with unintended behavior. That is why the [sandbox](README.md#protection-layers) checks the eventual resource request separately.
 
-## Shared baseline
+## Shared safeguards
 
 - [Cargo policy](../../Cargo.toml) denies unsafe code by default. Narrow exceptions isolate platform calls. Unsafe operations inside unsafe functions and undocumented unsafe blocks have separate lint checks.
 - Release overflow checks catch arithmetic errors. Panic abort stops execution after a failed invariant, at the cost of skipping normal destructor cleanup. Zeroization on drop cannot cover an abort.
@@ -32,7 +43,7 @@ A pointer can still name a valid destination with unintended behavior. That is w
 
 A [stack protector](https://doc.rust-lang.org/unstable-book/compiler-flags/stack-protector.html) handles a different failure. The compiler places a marker in a stack frame and checks it before return. An overwrite that changes the marker triggers a failure. Rustik requests `-Z stack-protector=all` for Rust, [`/GS`](https://learn.microsoft.com/en-us/cpp/build/reference/gs-buffer-security-check) for native Windows x64 C and `-fstack-protector-all` for native Linux C.
 
-### What the release build adds
+### Release build protections
 
 These protections apply to the distributed executables. They complement the permissions Windows and Linux enforce when Rustik runs.
 
@@ -44,7 +55,7 @@ These protections apply to the distributed executables. They complement the perm
 
 The release profiles use Cargo's `trim-paths = "object"` and `-Z ub-checks=yes`. The [path check](../../tests/build_paths.py) looks for known build directories and common home-directory source paths in the final bytes. It can't detect every custom path. The PE and ELF tests also look for the pinned Rust library's safety diagnostics. Finding a diagnostic doesn't prove every unsafe operation has a check.
 
-## Windows
+## Windows safeguards
 
 [Windows release script](../../packaging/windows/release.ps1) · [Compiler configuration](../../.cargo/windows-nightly.toml)
 
@@ -56,6 +67,11 @@ The release profiles use Cargo's `trim-paths = "object"` and `-Z ub-checks=yes`.
 | Stack protection | Detect selected stack overwrites | Rust stack-protector flags, native compiler flags, and security cookie |
 | x64 [`/CETCOMPAT`](https://learn.microsoft.com/en-us/cpp/build/reference/cetcompat) | Declare compatibility with hardware shadow stacks | Linker flag and PE inspection. Enforcement depends on Windows and hardware. |
 | ARM64 BTI and PAC-RET | Restrict branch landing sites and sign return addresses using the B key | Inspect emitted landing pads and signed returns. Assembly needs independent review. |
+
+### Native code safeguards
+
+| Mechanism | Purpose | Evidence |
+| --- | --- | --- |
 | Native x64 [`/sdl`](https://learn.microsoft.com/en-us/cpp/build/reference/sdl-enable-additional-security-checks?view=msvc-170) | Catch additional C mistakes and apply stricter stack checks | Inspect the MSVC compilation of AWS-LC |
 | Native ARM64 [automatic initialization](https://clang.llvm.org/docs/UsersManual.html) | Reduce accidental disclosure of old stack contents | Check Clang's `-ftrivial-auto-var-init=zero` option |
 | Native x64 [`/Qspectre`](https://learn.microsoft.com/en-us/cpp/build/reference/qspectre) | Add barriers at selected speculative bounds checks in AWS-LC C code | Check the compiler flags and look for an LFENCE sample in the executable |
@@ -66,7 +82,7 @@ The desktop search includes the application folder, Windows system directory and
 
 Run `python tests/msix.py --desktop` after building both desktop architectures and the bundle. [The test](../../tests/msix.py) compares packaged binaries with the hardened builds and checks the manifest. It cannot establish native ARM64 runtime enforcement on an x64 host.
 
-## Linux
+## Linux safeguards
 
 [Linux release script](../../packaging/linux/release.sh) · [ELF checks](../../tests/elf.py) · [CFI probe](../../tests/cfi.py)
 
@@ -82,9 +98,13 @@ The client and ident worker are separate ELF binaries. Inspect each executable. 
 
 The [ELF test](../../tests/elf.py) also checks for the stack failure handler. It cannot prove that every handwritten assembly routine has a protected stack frame.
 
+### Compiler safeguards
+
 GCC [initializes eligible C variables to zero](https://gcc.gnu.org/onlinedocs/gcc/Optimize-Options.html#index-ftrivial-auto-var-init). This reduces the chance of sending old stack contents when native code forgets to fill in a field. It doesn't wipe a password after use or cover handwritten assembly.
 
 For native C code, [`-fzero-call-used-regs=used-gpr`](https://gcc.gnu.org/onlinedocs/gcc/Optimize-Options.html#index-fzero-call-used-regs) clears eligible caller-saved general-purpose registers used by the function on return. Inspect GCC output separately for x86-64 and ARM64. These flags apply to compiled C functions only.
+
+### Control-flow integrity
 
 LLVM control-flow integrity (CFI) checks types at indirect calls. Rustik enables it by default on both architectures with linker-plugin LTO and LLD. A runtime probe exercises a valid call and a deliberately mismatched one. A successful negative test traps the latter.
 
@@ -92,7 +112,7 @@ LLVM control-flow integrity (CFI) checks types at indirect calls. Rustik enables
 
 x86-64 requests branch and return protection. ARM64 requests [return address signing](https://doc.rust-lang.org/unstable-book/compiler-flags/branch-protection.html) even in leaf functions, which call no other functions. A changed return address is harder to use to redirect execution. Rust and GCC also request branch target identification. Rust requests Guarded Control Stack (GCS) support, and GCC does so when the target compiler accepts it. The final ELF properties depend on all the linked objects. Rustik doesn't require GCS.
 
-## Options under evaluation
+## Experimental options
 
 Keep each experiment separate from production until it passes the release checks.
 
@@ -101,9 +121,9 @@ Keep each experiment separate from production until it passes the release checks
 | Windows [exception continuation protection](https://learn.microsoft.com/en-us/cpp/build/reference/guard-enable-eh-continuation-metadata?view=msvc-170) | Even with the C compiler option, x64 AWS-LC assembly triggers `LNK2047`. Retry after the dependency supplies compatible metadata. Never force the link. |
 | Linux native CFI and ELF sealing | Extending CFI to AWS-LC needs compatible native LLVM objects and provider tests. The bundled LLD rejects `-z memory-seal`. The GNU ld comparison build can emit it but lacks Rust CFI. |
 
-## Release checks
+## Verify release protections
 
-1. Run the [Rust checks](../development/testing.md#check-a-change) for the target platform and feature set.
+1. Run the [Rust checks](../development/testing.md#run-local-checks) for the target platform and feature set.
 2. Build with the release scripts. Inspect the actual PE or ELF files and test the packaged paths.
 3. Run a loopback TLS session and compare **F2** with the server-side result.
 4. Record which checks used a guest, an installed package, a native CPU, and a physical authenticator. Keep skipped hardware checks separate from passed tests.

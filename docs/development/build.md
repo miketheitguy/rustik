@@ -4,7 +4,7 @@
 
 Run the commands from the repository root. Choose the target you intend to deploy. The release scripts rebuild the standard library and apply the [hardening policy](../security/builds.md).
 
-## Build Rustik
+## Install build tools
 
 Install Rustup, CMake, Python 3, and the platform tools for your target. Install the pinned nightly with Rust sources for the release scripts.
 
@@ -12,7 +12,7 @@ Install Rustup, CMake, Python 3, and the platform tools for your target. Install
 rustup toolchain install nightly-2026-10-01 --profile minimal --component rust-src
 ```
 
-### Windows desktop
+## Build the Windows executable
 
 Use PowerShell with Visual Studio C++ Build Tools and the Windows SDK. For ARM64, install the MSVC ARM64 tools and Clang for Windows. AWS-LC uses `clang-cl.exe`. If installed separately, set `CC_aarch64_pc_windows_msvc` to its absolute path.
 
@@ -23,9 +23,9 @@ Use PowerShell with Visual Studio C++ Build Tools and the Windows SDK. For ARM64
 
 Run the matching executable from `target\release\rustik.exe` or `target\release\arm64\rustik.exe`. On the target machine install the matching Visual C++ runtime.
 
-### Isolated Windows bundle
+## Build the MSIX bundle
 
-The [MSIX guide](../../packaging/windows/README.md#build) covers the one-time setup, publisher identity, signing, and [unsigned development installs](../../packaging/windows/README.md#unsigned-development-bundle). Use `-CheckOnly` to check prerequisites.
+The [MSIX guide](../../packaging/windows/README.md#build-the-bundle) covers the one-time setup, publisher identity, signing, and [unsigned development installs](../../packaging/windows/README.md#install-an-unsigned-bundle). Use `-CheckOnly` to check prerequisites.
 
 ```powershell
 ./packaging/windows/build.ps1
@@ -33,7 +33,7 @@ The [MSIX guide](../../packaging/windows/README.md#build) covers the one-time se
 
 Expect `target\msix\rustik.msixbundle` containing verified x64 and ARM64 packages for the unsigned development publisher. After both desktop builds, `python tests/msix.py --desktop` checks all four executables. Test the installed `rustik` alias separately.
 
-### Linux
+## Build the Linux client
 
 Install GCC, GNU binutils, and the usual native build tools. The first command builds for the host. Run the second on an x86-64 host only if you have the GNU ARM64 cross compiler and sysroot.
 

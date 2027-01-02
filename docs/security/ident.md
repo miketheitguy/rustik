@@ -2,6 +2,13 @@
 
 [Documentation](../README.md) / [Security](README.md)
 
+**Table of contents**
+
+- [Trace a callback](#trace-a-callback)
+- [Limit listener exposure](#limit-listener-exposure)
+- [Separate privileges](#separate-privileges)
+- [Router trust](#router-trust)
+
 Most of the time Rustik starts the connection. Some IRC networks also call back to ask which user opened it. This older protocol, [ident](https://www.rfc-editor.org/rfc/rfc1413.html), adds an incoming connection to a client that would otherwise only need to connect out for IRC.
 
 **Leave ident disabled unless the network requires it.** The reply contains a chosen alias in plaintext, even when IRC uses TLS. Anyone who can observe the callback can read that alias. Avoid real account names and secrets. An alias does not prove ownership of an IRC account.
@@ -29,7 +36,7 @@ sequenceDiagram
 
 The arrows show one possible ordering. A callback can arrive before socket confirmation. The [worker](../../src/ident/worker.rs) waits before processing it. On Linux the worker is a separate process. On Windows it runs inside Rustik.
 
-## Minimize listener exposure
+## Limit listener exposure
 
 1. [The dialer](../../src/session.rs) prepares a registration for one numeric peer address. This allows a server to check ident before TLS finishes.
 2. [The worker](../../src/ident/worker.rs) accepts only candidates already pending for the callback source. It waits for the connected IRC socket to confirm the direct peer and local address before doing query I/O. An unrelated source gets no protocol reply.
@@ -53,4 +60,4 @@ Both address families use remote TCP 113. Auto requires local TCP 113 too. This 
 
 PCP can report an outbound port translation. NAT-PMP is an IPv4 fallback for an unsupported PCP version. UPnP IGD provides another path when supported. [Gateway code](../../src/ident/gateway.rs) and [IGD checks](../../src/ident/igd.rs) constrain discovery and control traffic. A mapped port may still admit other hosts, so application peer checks remain mandatory.
 
-A shared public IP, port translation, or firewall can prevent a match. Lease deletion is best effort. Ident failure does not disable TLS or stop ordinary IRC use. See [reachability](../settings/identd.md#reachability) and the [loopback tests](../../tests/ident.py).
+A shared public IP, port translation, or firewall can prevent a match. Lease deletion is best effort. Ident failure does not disable TLS or stop ordinary IRC use. See [reachability](../settings/identd.md#check-network-access) and the [loopback tests](../../tests/ident.py).

@@ -2,13 +2,21 @@
 
 [Documentation](../README.md) / [Security](README.md)
 
+**Table of contents**
+
+- [Startup policies](#startup-policies)
+  - [DLL search rules](#dll-search-rules)
+  - [Executable memory](#executable-memory)
+  - [Invalid handles](#invalid-handles)
+  - [Build safeguards](#build-safeguards)
+
 [Windows isolation](windows.md) limits what the installed package can access. Both builds also ask Windows to restrict how code runs inside the process. These checks have different failure modes.
 
-## Process protections
+## Startup policies
 
 Before reading your profile, Rustik [asks Windows to restrict the running process](../../src/windows_security.rs). If a request fails, Rustik continues startup and tries the other protections.
 
-### DLL loading
+### DLL search rules
 
 Opening a terminal in Downloads doesn't put that folder on Rustik's [library search path](https://learn.microsoft.com/en-us/windows/win32/dlls/dynamic-link-library-security). Putting `rustik.exe` itself there does. Keep the desktop executable in a trusted folder.
 
@@ -34,10 +42,10 @@ Windows gives Rustik a handle when it opens a file. If a bug makes Rustik close 
 
 ![The first close releases the handle for servers.json. The second close raises an exception.](media/windows-handle-lifetime.drawio.png)
 
-### Protections built into the executable
+### Build safeguards
 
-The [release builds](builds.md#windows) use address randomization, non-executable data pages, stack checks, and Control Flow Guard. On supported hardware, x64 can check return addresses against a second copy. ARM64 signs return addresses, including in functions that call no others.
+The [release builds](builds.md#windows-safeguards) use address randomization, non-executable data pages, stack checks, and Control Flow Guard. On supported hardware, x64 can check return addresses against a second copy. ARM64 signs return addresses, including in functions that call no others.
 
-The compiler adds checks for some unsafe Rust operations. Native C code gets stricter stack checks on x64. On ARM64, the compiler clears eligible local variables before use. Linker warnings stop the build. The [binary tests](builds.md#what-the-release-build-adds) also look for personal folder names left over from the build.
+The compiler adds checks for some unsafe Rust operations. Native C code gets stricter stack checks on x64. On ARM64, the compiler clears eligible local variables before use. Linker warnings stop the build. The [binary tests](builds.md#release-build-protections) also look for personal folder names left over from the build.
 
 [Security model](README.md) · [Windows installation](../../packaging/windows/README.md) · [Troubleshooting](../troubleshooting.md)

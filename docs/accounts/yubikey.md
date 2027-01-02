@@ -1,10 +1,18 @@
-# YubiKey enrollment and recovery
+# Set up a YubiKey
 
 [Documentation](../README.md) / [Accounts](README.md)
 
-Use a USB FIDO2 credential to unlock an encrypted IRC signing key on Windows or Linux. You need **both** the authenticator and the matching Rustik file. For YubiKey PIV on Linux, see [PKCS#11](certificates.md#linux-pkcs11).
+**Table of contents**
 
-## Before you begin
+- [Check prerequisites](#check-prerequisites)
+- [Replace a version 1 identity](#replace-a-version-1-identity)
+- [Enroll an identity](#enroll-an-identity)
+- [Back up the certificate](#back-up-the-certificate)
+- [Share an identity explicitly](#share-an-identity-explicitly)
+
+Use a USB FIDO2 credential to unlock an encrypted IRC signing key on Windows or Linux. You need **both** the authenticator and the matching Rustik file. For YubiKey PIV on Linux, see [PKCS#11](certificates.md#configure-pkcs11-on-linux).
+
+## Check prerequisites
 
 Use a USB security key with FIDO2, a configured PIN, and HMAC-secret support. Never enter the PIN in chat or a slash command.
 
@@ -40,7 +48,7 @@ Each additional identity has a fresh signing key and fingerprint. If there is on
 
 With multiple credentials, specify `reuse=NUMBER` or `new`. The number refers to an entry in the certificate catalogue. It is independent of the device number on the Linux PIN screen.
 
-## Back up the same certificate
+## Back up the certificate
 
 1. Attach a separate PIN-configured USB key. On Linux, attach both keys before starting Rustik.
 2. Run `/cert yubikey add-backup 1 new` for a fresh backup credential. To reuse a credential already on the backup key, replace `new` with `reuse=2` using its catalogue number.

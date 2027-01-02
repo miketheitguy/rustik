@@ -2,13 +2,20 @@
 
 [Documentation](../README.md) / [Chat](README.md)
 
+**Table of contents**
+
+- [Messages and conversations](#messages-and-conversations)
+  - [Channel and user commands](#channel-and-user-commands)
+- [Aliases and services](#aliases-and-services)
+- [Channel moderation](#channel-moderation)
+- [CTCP requests](#ctcp-requests)
+- [Server status](#server-status)
+
 Enter slash commands in the input box. Press Enter to submit. Start a message with `//` to send a literal slash. Type `/help` for the in-client list.
 
-Jump to [keys](keyboard.md#keyboard-and-mouse), [messages](#conversations-and-messages), [aliases](#aliases-and-services), [moderation](#channel-moderation), [CTCP](#ctcp), or [status](#server-status).
+See [keyboard controls](keyboard.md) for shortcuts. For network commands such as `/connect` and `/switch`, see [servers and sessions](servers.md#connect-or-switch-servers). For persistent settings, see [profile commands](../settings/configuration.md#edit-your-profile) and [certificate commands](../accounts/certificates.md#certificate-commands).
 
-For network commands such as `/connect` and `/switch`, see [servers and sessions](servers.md#connect-or-switch). For persistent settings, see [profile commands](../settings/configuration.md#edit-settings-in-rustik) and [certificate commands](../accounts/certificates.md#command-reference).
-
-## Conversations and messages
+## Messages and conversations
 
 | Command | Action |
 | --- | --- |
@@ -19,6 +26,11 @@ For network commands such as `/connect` and `/switch`, see [servers and sessions
 | `/go 2`, `/close` | Select a buffer by number or close a query or parted channel |
 | `/notice Ada hello`, `/say hello` | Send a notice or send text to the current conversation |
 | `/whois Ada`, `/whowas Ada`, `/list` | Show replies in the requesting conversation |
+
+### Channel and user commands
+
+| Command | Action |
+| --- | --- |
 | `/nick Juniper`, `/away In a meeting`, `/away` | Request a live nickname, set away, or return |
 | `/names #lobby`, `/topic #lobby` | Request names or the topic explicitly |
 | `/find A*`, `/features` | Count matches and show up to 100 nicknames within 8 KiB, or inspect server features |
@@ -50,7 +62,7 @@ On Libera.Chat, `/ns HELP CERT` and `/nickserv HELP CERT` both send `PRIVMSG Nic
 | `/hs` | `/hostserv` | HostServ |
 | `/bs` | `/botserv` | BotServ |
 
-To change a target or disable a shortcut, see [Service routing](servers.md#service-routing).
+To change a target or disable a shortcut, see [Service routing](servers.md#service-destinations).
 
 ## Channel moderation
 
@@ -69,7 +81,7 @@ Many networks require channel privileges for these commands. Shortcuts accept an
 | `/kick #lobby Ada reason`, `/mode #lobby +o Ada` | Kick a member or set a mode |
 | `/topic #lobby Summer meetup` | Set the channel topic |
 
-## CTCP
+## CTCP requests
 
 Use the client-to-client protocol (CTCP) for actions and client queries.
 

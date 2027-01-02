@@ -1,14 +1,21 @@
-# Certificate providers
+# Manage certificates
 
 [Documentation](../README.md) / [Accounts](README.md)
 
+**Table of contents**
+
+- [Choose a provider](#choose-a-provider)
+- [Select a Windows key](#select-a-windows-key)
+- [Create Linux PEM files](#create-linux-pem-files)
+- [Choose certificate options](#choose-certificate-options)
+- [Configure PKCS#11 on Linux](#configure-pkcs11-on-linux)
+- [Export an eligible key](#export-an-eligible-key)
+- [Certificate commands](#certificate-commands)
+  - [Create and select certificates](#create-and-select-certificates)
+
 Use this guide to create, inspect, or export a client certificate. Register the public fingerprint with the network before you [enable SASL EXTERNAL](authentication.md#set-up-sasl-external). Generated certificates last 20 calendar years. Rotation and revocation remain your responsibility.
 
-Jump to [Windows CNG](#windows-key-storage), [Linux PEM](#linux-pem-files), [Linux PKCS#11](#linux-pkcs11), [export](#export-an-eligible-key), or the [command reference](#command-reference).
-
 Use `/cert create` for help. Adding a provider or Linux identity name starts creation immediately. Commands, provider names, options, and algorithms are case-insensitive. Rustik preserves Linux filenames and subject text as typed, except that country codes are uppercased.
-
-[Windows](#windows-key-storage) · [Linux files](#linux-pem-files) · [Linux tokens](#linux-pkcs11) · [Export](#export-an-eligible-key) · [Commands](#command-reference)
 
 ## Choose a provider
 
@@ -21,7 +28,7 @@ Use `/cert create` for help. Adding a provider or Linux identity name starts cre
 
 Certificate numbers can change between launches. Confirm the fingerprint before selecting one. The subject is visible to servers that receive the certificate. Use a pseudonym if appropriate.
 
-## Windows key storage
+## Select a Windows key
 
 Rustik creates signing keys through Windows Cryptography Next Generation (CNG) and adds certificates to the current user's Personal store, `CurrentUser\My`. Creation leaves trusted roots and the active selection unchanged.
 
@@ -41,7 +48,7 @@ The Software provider can also accept `ML-DSA-44`, `ML-DSA-65`, or `ML-DSA-87` o
 
 To select an existing store certificate, use `/cert select 1` or `/set Thumbprint HEX`. Replace `HEX` with the full SHA-1 (40 hex digits), SHA-256 (64), or SHA-512 (128) digest. Rustik accepts spaces, colons, and hyphens. Exactly one certificate must match, and its CNG key must be accessible.
 
-## Linux PEM files
+## Create Linux PEM files
 
 For a managed identity, choose a unique name and run a command such as the following.
 
@@ -53,14 +60,14 @@ Rustik creates `certificates/Libera/certificate.pem` and `certificates/Libera/pr
 
 For a managed PEM identity, `/cert select` stores `Sasl` as `EXTERNAL`, `ClientCertProvider` as `PEM`, and the SHA-512 digest of the leaf certificate DER in `ClientCertThumbprint`. Existing `ClientCert` and `ClientKey` paths still work for external files and chains. Choose one method per profile. Restart after adding files or inserting a token.
 
-## Key and subject options
+## Choose certificate options
 
 For Windows KSP and Linux PEM creation, put options after the provider or identity name. Support depends on the provider.
 
 - `alg` accepts `P-256`, `P-384`, `P-521`, `RSA-2048`, `RSA-3072`, or `RSA-4096`. Linux also accepts `Ed25519`. See the Windows table for provider defaults.
 - `cn`, `o`, `ou`, `l`, `st`, and a two-letter `c` set subject fields. Quote values that contain spaces. The default common name is `rustik IRC client`.
 
-## Linux PKCS#11
+## Configure PKCS#11 on Linux
 
 Certificates on the same token share one authenticated session. Rustik resolves each signing key separately.
 
@@ -93,9 +100,9 @@ Only private Linux PEM keys and Windows software keys with encrypted export perm
 3. Save both PEM blocks from the local view, including the markers for `ENCRYPTED PRIVATE KEY` and `CERTIFICATE`. Use **Page Up** and **Page Down** to scroll.
 4. Press **Esc** to dismiss the view. Check your backup before relying on it.
 
-Rustik keeps this output out of IRC and chat history. Terminal capture can still retain it. See [export protection](../security/credentials.md#export-protection).
+Rustik keeps this output out of IRC and chat history. Terminal capture can still retain it. See [export protection](../security/credentials.md#key-export-safeguards).
 
-## Command reference
+## Certificate commands
 
 | Command | Result |
 | --- | --- |
@@ -105,6 +112,11 @@ Rustik keeps this output out of IRC and chat history. Terminal capture can still
 | `/cert yubikey` | Show [USB FIDO2 enrollment, backup and unlock commands](yubikey.md) |
 | `/cert show [id]` | Display protection information and the SHA-256 and SHA-512 fingerprints. Omit the ID for the saved selection. |
 | `/cert export [id]` | Prompt twice for a password and display an encrypted PKCS#8 key and its public leaf certificate locally. Omit the ID for the saved selection. |
+
+### Create and select certificates
+
+| Command | Result |
+| --- | --- |
 | `/cert create software` | Windows only. Create a signing identity in the current user’s Personal store. |
 | `/cert create`, then `/cert create Libera` | Linux only. Generate a 20-year self-signed P-256 client certificate and unencrypted PEM key under a new name |
 | `/cert select 1` | Save the identity and enable SASL EXTERNAL. Linux also accepts a unique name such as `/cert select Libera`. |

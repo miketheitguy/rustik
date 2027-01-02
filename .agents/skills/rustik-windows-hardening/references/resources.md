@@ -2,7 +2,7 @@
 
 ## Profile selection and editing
 
-Trace `src/config.rs` and `src/config/{setup,editor,package_registry}.rs`. Reproduce access failures using [package diagnostics](../../../../packaging/windows/README.md#diagnosing-a-registry-denial). Report the operation and Windows error code without profile values.
+Trace `src/config.rs` and `src/config/{setup,editor,package_registry}.rs`. Reproduce access failures using [package diagnostics](../../../../packaging/windows/README.md#diagnose-registry-access-errors). Report the operation and Windows error code without profile values.
 
 | Path | Selection and persistence |
 | --- | --- |

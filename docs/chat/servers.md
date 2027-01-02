@@ -2,9 +2,17 @@
 
 [Documentation](../README.md) / [Chat](README.md)
 
+**Table of contents**
+
+- [Enable automatic connections](#enable-automatic-connections)
+- [Connect or switch servers](#connect-or-switch-servers)
+- [Choose a transport](#choose-a-transport)
+- [Edit the server directory](#edit-the-server-directory)
+- [Service destinations](#service-destinations)
+
 A server session owns its connection, channels, and private conversations. Use `/connections` to find a server and **Tab** to switch conversations within it. Rustik supports up to 16 sessions.
 
-## Autoconnect
+## Enable automatic connections
 
 Rustik starts offline by default. Type `/connect` to use your saved server now. To add a custom server to the menu, use `/servers add Office ircs://irc.example.org:7001`.
 
@@ -14,9 +22,9 @@ Rustik starts offline by default. Type `/connect` to use your saved server now. 
 
 At the next launch Rustik opens one session per checked network in directory order, up to 16. Use `/connections` and `/switch 2` to move between them. Uncheck all networks to start offline again. If you manually enable more than 16, Rustik stays offline until you reduce the selection.
 
-**Debug a missing connection.** Use `/connections` to distinguish an offline session from an inactive one. Check the preferred URL with `/servers show Office` and compare it with `/cert assignments`. A changed endpoint can trigger the [assignment check](../security/credentials.md#endpoint-selection) before Rustik opens a socket. For the implementation, follow [the startup path](../development/architecture.md#startup).
+**Debug a missing connection.** Use `/connections` to distinguish an offline session from an inactive one. Check the preferred URL with `/servers show Office` and compare it with `/cert assignments`. A changed endpoint can trigger the [assignment check](../security/credentials.md#endpoint-selection) before Rustik opens a socket. For the implementation, follow [the startup path](../development/architecture.md#startup-sequence).
 
-## Connect or switch
+## Connect or switch servers
 
 | Command | Action |
 | --- | --- |
@@ -52,7 +60,7 @@ URLs accept bracketed IPv6 addresses and one UTF-8 channel. Rustik rejects embed
 
 The startup password, automatic joins, and SASL settings stay with the configured TLS endpoint. Use [certificate assignments](../accounts/authentication.md#assign-certificates-to-networks) to authenticate elsewhere.
 
-## Edit the directory
+## Edit the server directory
 
 Rustik seeds `servers.json` from the [bundled list](../../servers.json) on first use and rereads it on lookup. Use `/servers show Libera.Chat` to check the order. Rustik keeps the order within each transport and puts TLS first.
 
@@ -73,7 +81,7 @@ An array of URLs keeps the network manual. The menu saves enabled networks with 
 
 On Linux, restart after introducing a port outside the [startup port list](../security/linux.md#network-access). Editing the directory cannot widen the running sandbox.
 
-## Service routing
+## Service destinations
 
 Use `/services` for live destinations and `/config ServiceAliases` for saved mappings. The following command replaces the entire map. Restart to apply it.
 

@@ -9,14 +9,14 @@ Rustik runs on x86-64 and ARM64. On Windows, choose the installed MSIX package f
 
 ## Choose a build
 
-Choose the build for your system. The [release workflow](development/releases.md#publish-a-github-release) produces unsigned Windows packages, Ubuntu packages, and `SHA256SUMS`. If you’re building from source, follow [Build Rustik](development/build.md#build-rustik).
+Choose the build for your system. The [release workflow](development/releases.md#publish-a-github-release) produces unsigned Windows packages, Ubuntu packages, and `SHA256SUMS`. If you’re building from source, follow [Build Rustik](development/build.md).
 
 | Build | Before launch | Start |
 | --- | --- | --- |
-| Windows desktop, built locally | Install the Visual C++ runtime for x64 or ARM64 if needed. | Open the folder containing the [desktop build](development/build.md#build-rustik) in PowerShell and run `.\rustik.exe` |
-| Windows MSIX | Use Windows 11 24H2 with app silo support and the matching VCLibs framework. Install the [unsigned development bundle](../packaging/windows/README.md#unsigned-development-bundle) only if you have verified it. | Open Windows Terminal as the installing user and run `rustik` |
+| Windows desktop, built locally | Install the Visual C++ runtime for x64 or ARM64 if needed. | Open the folder containing the [desktop build](development/build.md) in PowerShell and run `.\rustik.exe` |
+| Windows MSIX | Use Windows 11 24H2 with app silo support and the matching VCLibs framework. Install the [unsigned development bundle](../packaging/windows/README.md#install-an-unsigned-bundle) only if you have verified it. | Open Windows Terminal as the installing user and run `rustik` |
 | Ubuntu | [Install the Debian package](../packaging/linux/README.md#start-a-packaged-build) for amd64 or arm64. It includes the ident worker and both AppArmor profiles. | Run `rustik` as your regular user |
 
-On Windows, use `rustik.msixbundle` for upgrades. It contains both architectures. If you have a [signed bundle](../packaging/windows/README.md#sign-and-verify-on-a-test-system), follow the instructions for that publisher. Back up your profile before changing package families.
+On Windows, use `rustik.msixbundle` for upgrades. It contains both architectures. If you have a [signed bundle](../packaging/windows/README.md#sign-and-verify-the-bundle), follow the instructions for that publisher. Back up your profile before changing package families.
 
 After launch, [create your profile](getting-started.md#create-a-profile).

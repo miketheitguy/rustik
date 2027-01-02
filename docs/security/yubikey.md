@@ -2,6 +2,14 @@
 
 [Documentation](../README.md) / [Security](README.md)
 
+**Table of contents**
+
+- [Derive a key-specific input](#derive-a-key-specific-input)
+- [Enroll with fewer prompts](#enroll-with-fewer-prompts)
+- [Protect the envelope](#protect-the-envelope)
+- [Request consent for signatures](#request-consent-for-signatures)
+- [Limit authorization reuse](#limit-authorization-reuse)
+
 Rustik stores an encrypted signing key in a file called an **envelope**. Copying that file alone leaves the key locked. To unlock it, Rustik asks an enrolled USB authenticator to verify the user. Rustik then uses the decrypted key in computer memory to prove the client's identity during TLS.
 
 This distinction matters on a shared computer. The USB device helps protect a stolen file. A compromised client could still use the key while it is unlocked. [Unplugging the device](#limit-authorization-reuse) does not cancel an authorization already granted.
@@ -23,7 +31,7 @@ The label versions the input calculation independently of the file format. Diffe
 
 [Windows WebAuthn](../../src/vault/windows.rs) consumes the logical input. [Linux libfido2](../../src/vault/linux/ffi.rs) receives the transformed salt. Applying the [WebAuthn PRF transform](https://www.w3.org/TR/webauthn-3/#prf-extension) exactly once keeps the two paths interoperable.
 
-## Enroll without redundant prompts
+## Enroll with fewer prompts
 
 | Available capability | Operation |
 | --- | --- |
@@ -38,7 +46,7 @@ A malformed output fails enrollment.
 
 [Authenticator checks](../../src/vault/auth.rs) require the expected relying-party hash, user presence, user verification, and a device-bound credential. For assertions, Rustik checks the credential ID and verifies ES256 over authenticator data and the hash of fresh client data. It requires exactly 32 PRF bytes and rejects an all-zero value. Rustik does not validate manufacturer attestation.
 
-## Protect the file
+## Protect the envelope
 
 1. Generate a fresh signing seed for P-384 or ML-DSA-87. A backup rewraps the same seed and certificate for a different credential.
 2. Derive a 32-byte wrapping key with HKDF-SHA-256 from the PRF output and a fresh 32-byte salt. The domain string is `rustik.invalid\0IRC EXTERNAL\0FIDO2 PRF\0AES-256-GCM\0v2`.
@@ -48,11 +56,11 @@ A malformed output fails enrollment.
 
 The file contains public metadata. Copies can reveal that identities share a credential. A second copy of the file alone does not provide an independent recovery key.
 
-## Defer authorization until signing
+## Request consent for signatures
 
 Rustls can resolve a certificate request before authenticating the server. [The deferred signer](../../src/tls/deferred.rs) exposes the public certificate and supported signing scheme first. Only the signature callback requests an unlock. A missing request, incompatible signature scheme, or failed server verification should cause zero prompts.
 
-Rustik disables TLS resumption for this provider. If the server accepts TLS without a client signature, Rustik continues to SASL EXTERNAL. A declined unlock or failed signature allows [one fresh TLS connection](../development/happy-eyeballs.md#what-happens-when-you-connect) without a client certificate. Handshake and hardware work run on separate blocking workers. The 120-second authorization budget is separate from the 20-second TLS network budget.
+Rustik disables TLS resumption for this provider. If the server accepts TLS without a client signature, Rustik continues to SASL EXTERNAL. A declined unlock or failed signature allows [one fresh TLS connection](../development/happy-eyeballs.md#connection-sequence) without a client certificate. Handshake and hardware work run on separate blocking workers. The 120-second authorization budget is separate from the 20-second TLS network budget.
 
 ## Limit authorization reuse
 

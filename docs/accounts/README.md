@@ -9,13 +9,13 @@ A **nickname** is the public name people see in chat. An **account** belongs to 
 | What the network gave you | What to do |
 | --- | --- |
 | Guest access | [Connect and join a channel](../getting-started.md). You can add an account later. |
-| An account name and password | Set up [SASL PLAIN and a password source](authentication.md#password-sources). Rustik sends the sign-in exchange over TLS. |
+| An account name and password | Set up [SASL PLAIN and a password source](authentication.md#choose-a-password-source). Rustik sends the sign-in exchange over TLS. |
 | Instructions to register a certificate | [Choose where to keep the private key](certificates.md#choose-a-provider), then [set up SASL EXTERNAL](authentication.md#set-up-sasl-external). |
 | A separate password to enter the server | Configure [the server password](authentication.md). The network may also require an account. |
 
-SASL lets a client sign in while it joins the network. Press **F2** to check the account result. If you see a welcome message but no account, [check the sign-in stage](../troubleshooting.md#network-and-login).
+SASL lets a client sign in while it joins the network. Press **F2** to check the account result. If you see a welcome message but no account, [check the sign-in stage](../troubleshooting.md#resolve-connection-and-login-failures).
 
-## Keep access when something changes
+## Preserve account access
 
 - **Another network** — [Assign certificates by host and port](authentication.md#assign-certificates-to-networks) to control where an identity is used.
 - **Another device** — [Enroll a YubiKey and add a backup](yubikey.md) before losing access to the first device. Keep the matching encrypted file.

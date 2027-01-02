@@ -2,11 +2,19 @@
 
 [Documentation](../README.md) / [Security](README.md)
 
+**Table of contents**
+
+- [Message boundaries](#message-boundaries)
+- [Resource limits](#resource-limits)
+- [Local input](#local-input)
+- [Network delays](#network-delays)
+- [Automatic responses](#automatic-responses)
+
 A terminal uses the same stream for visible text and instructions such as moving the cursor. A remote user who sets a channel topic should have no control over your terminal. Rustik checks message boundaries before decoding text and decides which formatting reaches the screen.
 
 [Follow an example message](message.md) for the design rationale. For an accidental disclosure, start with [what stays in local history](#local-input).
 
-## Incoming bytes
+## Message boundaries
 
 **Test recovery with two lines.** Feed the parser a line containing a NUL, followed by `PING :ok` on its own line. The first line must disappear, including everything after the NUL. The next line must parse normally. [The fuzz fixture](../../fuzz/fuzz_targets/irc.rs) checks this recovery after each generated input.
 
@@ -38,14 +46,14 @@ See [chat state](../../src/chat.rs), [input history](../../src/chat/recall.rs), 
 - Recognized credential commands require TLS and a single recipient. Unknown service syntax or arbitrary server replies can still expose sensitive data.
 - PIN and export dialogs consume input outside the normal chat editor. `/clear` removes the current history and scrollback. It cannot erase terminal recordings, clipboard history, remote logs, or an already sent message.
 
-## Slow connections and delayed replies
+## Network delays
 
 [Each connection](../../src/session.rs) holds at most 1,024 batches and 1 MiB of queued data. A batch has a ten-second write deadline. Rustik retains the byte offset across partial writes so it can poll another session without resending the prefix. On shutdown all connections share two seconds to finish.
 
 - A local echo means the batch entered the queue. A later write can still fail.
 - [Reply routing](../../src/replies.rs) tracks the original conversation. If you close it, a delayed reply goes to the server window even if you reopen a chat with the same name.
 - Use `/names` to refresh an incomplete roster. Check server replies before relying on a stale ban or exception list.
-- [Reconnect](../chat/servers.md#connect-or-switch) preserves drafts for the same destination. Reusing the session for a different host, port or transport resets conversation state.
+- [Reconnect](../chat/servers.md#connect-or-switch-servers) preserves drafts for the same destination. Reusing the session for a different host, port or transport resets conversation state.
 
 ## Automatic responses
 

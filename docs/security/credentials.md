@@ -1,12 +1,22 @@
-# Credential scope and key custody
+# Credentials and key custody
 
 [Documentation](../README.md) / [Security](README.md)
+
+**Table of contents**
+
+- [Endpoint selection](#endpoint-selection)
+  - [Network names and endpoints](#network-names-and-endpoints)
+- [Key providers](#key-providers)
+  - [Windows providers](#windows-providers)
+    - [Windows Hello key storage](#windows-hello-key-storage)
+    - [VBS and trust levels](#vbs-and-trust-levels)
+  - [Linux providers](#linux-providers)
+- [Certificate lifetime and renewal](#certificate-lifetime-and-renewal)
+- [Key export safeguards](#key-export-safeguards)
 
 A client certificate is a public identifier. Its matching private key lets you prove that the certificate belongs to you by signing data during the secure connection. A copy of the public certificate alone cannot produce that signature.
 
 Two decisions protect different parts of your identity. **Endpoint selection** determines which server can ask Rustik to use the identity. **Key custody** determines where the private key lives and which component can sign. Even a key that never leaves a device can identify you across networks if you reuse the same certificate.
-
-[Endpoint rules](#endpoint-selection) · [Windows providers](#windows-providers) · [Linux providers](#linux-providers) · [Export](#export-protection)
 
 ## Endpoint selection
 
@@ -24,9 +34,9 @@ Two decisions protect different parts of your identity. **Endpoint selection** d
 | Assigned network whose preferred endpoint changed | Stop and require review |
 | Explicit `/connectcert` | Allow the selected startup YubiKey identity on named TLS URLs. Reject conflicting assignments. |
 
-The fingerprint pins the **client** certificate. Server validation still uses the [transport trust policy](transport.md#destination-and-trust). A person who can rewrite the profile and replace its pins controls local selection. Keep configuration and backups private.
+The fingerprint pins the **client** certificate. Server validation still uses the [transport trust policy](transport.md#server-identity-and-trust). A person who can rewrite the profile and replace its pins controls local selection. Keep configuration and backups private.
 
-### Why a network rename and an endpoint change differ
+### Network names and endpoints
 
 ```mermaid
 flowchart TD
@@ -43,7 +53,7 @@ flowchart TD
 
 A direct TLS URL can still match the same pinned endpoint after a rename. A matching label alone cannot authorize a changed endpoint. To debug a mismatch, compare `/servers show Office` with `/cert assignments` before editing the pin. [Session::resolve](../../src/session.rs) checks the name before selecting credentials.
 
-## Signing boundaries
+## Key providers
 
 | Provider | What the client handles | Why choose it |
 | --- | --- | --- |
@@ -67,7 +77,7 @@ A direct TLS URL can still match the same pinned endpoint after a rename. A matc
 
 [Certificate lookup](../../src/tls.rs) requires a unique match in `CurrentUser\My`. SHA-1 is a legacy local Windows selector. For SHA-512, Rustik hashes the public DER certificates before acquiring the matching key. Selecting a digest format does not change the TLS signature algorithm.
 
-#### Windows Hello at rest
+#### Windows Hello key storage
 
 Suppose someone copies your disk and knows your PIN. With a TPM-backed Passport key, they still need the original TPM. Copying the public certificate and encrypted files to another computer cannot reproduce the device's signing capability.
 
@@ -77,7 +87,7 @@ If policy permits [software-backed Hello](https://learn.microsoft.com/en-us/wind
 
 [`/cert create hello`](../../src/cert/windows.rs) checks the provider name and non-exportable policy. `/cert show 1` reports the provider's hardware flag when available. Neither check proves that the individual key is TPM-backed.
 
-#### VBS and virtual trust levels
+#### VBS and trust levels
 
 `/cert create vbs` uses the Software provider and [requires virtualization-based security](https://learn.microsoft.com/en-us/windows/win32/api/ncrypt/nf-ncrypt-ncryptcreatepersistedkey). Rustik rejects enrollment if it cannot verify isolation. The ordinary `software` option only prefers it.
 
@@ -91,11 +101,11 @@ If policy permits [software-backed Hello](https://learn.microsoft.com/en-us/wind
 
 A PKCS#11 module is trusted native code. Rustik selects matching certificate and private-key objects, retains a session, and verifies the returned ECDSA signatures. A module that needs new files, devices, or threads after confinement can fail. See [Linux certificate access](../../packaging/linux/README.md#certificate-access).
 
-## Lifetime and rotation
+## Certificate lifetime and renewal
 
 [Generated certificates](../../src/cert.rs) expire on the twentieth UTC anniversary of their validity start. February 29 becomes February 28 if the target year has no leap day. A long lifetime reduces forced fingerprint changes on IRC services. It increases the importance of removing lost or compromised identities promptly. Renewal can change the certificate fingerprint even when the public key stays the same.
 
-## Export protection
+## Key export safeguards
 
 [Export](../../src/cert/export.rs) accepts eligible Linux PEM keys and exportable Windows software keys. The [local dialog](../../src/ui/export.rs) collects the password twice. Rustik encrypts the PKCS#8 private key with PBES2, PBKDF2-HMAC-SHA256 at 600,000 iterations, a fresh salt, and AES-256-CBC with a fresh IV. The certificate is public.
 

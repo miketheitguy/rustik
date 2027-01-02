@@ -2,12 +2,18 @@
 
 [Documentation](../README.md) / [Security](README.md)
 
+**Table of contents**
+
+- [Check enforcement](#check-enforcement)
+- [Allow a custom file](#allow-a-custom-file)
+- [Package upgrades](#package-upgrades)
+
 A custom profile can fail before the first chat window opens. Check which program Ubuntu confined before changing any file permissions. The client and its optional ident helper have different jobs and separate access rules.
 
 The Ubuntu package includes two profiles on both amd64 and arm64. When AppArmor enforces them, the restrictions start as soon as Linux runs each program.
 
 - [`/usr/bin/rustik`](../../packaging/linux/apparmor/usr.bin.rustik) can use your terminal, read and save settings, manage certificates, look up hostnames, and connect to IRC. The only other program it can start is `rustik-ident`.
-- [`/usr/bin/rustik-ident`](../../packaging/linux/apparmor/usr.bin.rustik-ident) can answer [ident requests](linux.md#why-ident-runs-separately). It can't open your profile, keys, passwords, or terminal.
+- [`/usr/bin/rustik-ident`](../../packaging/linux/apparmor/usr.bin.rustik-ident) can answer [ident requests](linux.md#ident-worker-isolation). It can't open your profile, keys, passwords, or terminal.
 
 The client must switch the child process to the worker's profile. If you disable only that profile, ident can fail to start. Rustik reports the problem and you can still use IRC.
 
@@ -58,7 +64,7 @@ For [managed certificates](linux.md#certificates-and-usb-keys), adapt the direct
 
 Keep overrides under administrator control. Never put the PIN or password itself in a rule. The worker has its own override at `/etc/apparmor.d/local/usr.bin.rustik-ident` and needs no access to your credentials.
 
-## Installation and upgrades
+## Package upgrades
 
 On a system with AppArmor enabled, the parser installed, and policy ABI 4.0 available, the [installer](../../packaging/linux/apparmor/postinst) loads the worker profile first, then the client. Both default to enforce mode. The installer respects `disable/` and `force-complain/`. If parsing fails, fix the reported error and run `sudo dpkg --configure rustik`.
 
@@ -69,6 +75,6 @@ On a system with AppArmor enabled, the parser installed, and policy ABI 4.0 avai
 
 The package doesn't enable AppArmor system-wide. If AppArmor is disabled, Rustik still applies its built-in sandbox. An offline install with `DPKG_ROOT` skips policy changes on the running host. Check the target after boot.
 
-For a [custom package](../../packaging/linux/README.md#apparmor), `RUSTIK_APPARMOR=0` leaves out the profiles and installer scripts. It doesn't unload existing rules. See [Ubuntu's AppArmor guide](https://ubuntu.com/server/docs/how-to/security/apparmor/) for system settings.
+For a [custom package](../../packaging/linux/README.md#apparmor-profiles), `RUSTIK_APPARMOR=0` leaves out the profiles and installer scripts. It doesn't unload existing rules. See [Ubuntu's AppArmor guide](https://ubuntu.com/server/docs/how-to/security/apparmor/) for system settings.
 
 </details>

@@ -1,4 +1,4 @@
-# Themes
+# Customize themes
 
 [Documentation](../README.md) / [Settings](README.md)
 
@@ -32,7 +32,7 @@ All seven colors use `#RRGGBB`. The [Harbor palette](../../themes/Harbor.json) p
 
 Rustik preserves explicit IRC colors. It can supply a contrasting background for a sender’s foreground color.
 
-## If a theme is missing
+## Restore a theme
 
 - Use 1–48 letters, numbers, underscores, or hyphens for the name. Avoid Windows device names and theme subcommands.
 - Limit the directory to 128 JSON files including starters, each up to 16 KiB.

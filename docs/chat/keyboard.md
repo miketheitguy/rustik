@@ -2,13 +2,19 @@
 
 [Documentation](../README.md) / [Chat](README.md)
 
+**Table of contents**
+
+- [Keyboard and mouse controls](#keyboard-and-mouse-controls)
+  - [Recall a line](#recall-a-line)
+  - [Copy and paste text](#copy-and-paste-text)
+
 Each conversation has its own draft and history. Switch with **Tab** and return with **Shift+Tab**. Press **Esc** while browsing old input to recover your draft.
 
-## Keyboard and mouse
+## Keyboard and mouse controls
 
 | Input | Action |
 | --- | --- |
-| F4 or `/networks` | [Choose networks for autoconnect](servers.md#autoconnect). Space toggles, Enter saves, Esc cancels |
+| F4 or `/networks` | [Choose networks for autoconnect](servers.md#enable-automatic-connections). Space toggles, Enter saves, Esc cancels |
 | F2 or `/status` | Show the selected server’s live status. Esc or F2 returns to chat |
 | Tab / Shift+Tab | Switch conversations, keeping each draft |
 | Wheel or vertical drag | Scroll chat, the nicklist, F2 status or local certificate output |
@@ -30,7 +36,7 @@ Each server log, channel, and private conversation has its own input history. Pr
 
 Rustik keeps up to 100 lines or 32 KiB per conversation in memory. It skips blank lines, consecutive duplicates, recognized credentials, keyed joins, raw commands, alias definitions, and `/set` changes. Rustik masks keyed JOIN and MODE input, refuses it in aliases and hides parameters of live channel key changes in scrollback. Ordinary messages can still contain secrets. Use `/clear` to clear history and scrollback.
 
-### Copy and paste
+### Copy and paste text
 
 In [Windows Terminal](https://learn.microsoft.com/en-us/windows/terminal/selection), use these [clipboard shortcuts](https://learn.microsoft.com/en-us/windows/terminal/customize-settings/actions).
 
