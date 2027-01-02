@@ -24,7 +24,7 @@ Set passwords outside Rustik before launching it. The account name belongs in th
 | SASL PLAIN | `RUSTIK_SASL_PASSWORD` | `RUSTIK_SASL_PASSWORD_FILE` |
 | Server PASS | `RUSTIK_SERVER_PASSWORD` | `RUSTIK_SERVER_PASSWORD_FILE` |
 
-Use one source per password. On Windows, set the variable in the process that launches Rustik. On Linux, keep [private password files](../packaging/linux/README.md#passwords) outside Rustik’s writable folders. If Ubuntu enforces AppArmor, [allow the client to read each password file](security/linux.md#allow-a-custom-file). A server PASS must fit on one IRC line, so the password can contain at most 504 UTF-8 bytes.
+Use one source per password. On Windows, set the variable in the process that launches Rustik. On Linux, keep [private password files](../packaging/linux/README.md#passwords) outside Rustik’s writable folders. If Ubuntu enforces AppArmor, [allow the client to read each password file](security/apparmor.md#allow-a-custom-file). A server PASS must fit on one IRC line, so the password can contain at most 504 UTF-8 bytes.
 
 For PLAIN, substitute your account for `jun` in `/set Sasl PLAIN jun`. Restart Rustik with the password available. If the server is offline, run `/connect`. Check **F2** for the result.
 

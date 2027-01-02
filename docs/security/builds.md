@@ -1,6 +1,8 @@
 # Binary hardening and evidence
 
-Use this page to review a release candidate. The build scripts, executable metadata, and live process each provide different evidence. Start with [the build instructions](../development.md#build-rustik).
+A bug can change where a program sends the processor next. Rustik's release builds add checks that can stop the program before it follows some damaged instructions or addresses. Losing a chat session is preferable to continuing under someone else's control.
+
+For a release review, separate three questions. What did the [build scripts](../development.md#build-rustik) request? What did the compiler and linker put in the executable? Which protections did the operating system and processor activate when the program ran? The [release checks](#release-checks) explain what evidence each test supplies.
 
 [Security model](README.md) · [Windows isolation](windows.md) · [Linux isolation](linux.md)
 

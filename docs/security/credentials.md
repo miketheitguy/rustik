@@ -1,6 +1,8 @@
 # Credential scope and key custody
 
-A client certificate is a stable public identifier. The security decisions here control where Rustik presents it, which component signs, and what a copied file exposes.
+A client certificate is a public identifier. Its matching private key lets you prove that the certificate belongs to you by signing data during the secure connection. A copy of the public certificate alone cannot produce that signature.
+
+Two decisions protect different parts of your identity. **Endpoint selection** determines which server can ask Rustik to use the identity. **Key custody** determines where the private key lives and which component can sign. Even a key that never leaves a device can identify you across networks if you reuse the same certificate.
 
 [Security model](README.md) · [Configure sign-in](../authentication.md) · [Certificate commands](../certificates.md)
 

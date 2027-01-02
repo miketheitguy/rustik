@@ -2,6 +2,10 @@
 
 [Project home](../README.md) · [First connection](getting-started.md) · [Troubleshooting](troubleshooting.md)
 
+## Understand Rustik's security design
+
+Start with the [security overview](security/README.md). For a deployment review, use the [risk and evidence guide](security/deployment.md). To see how the controls work together, [follow a message from a server to your screen](security/message.md).
+
 ## Follow a change through the code
 
 Start with the behavior you want to change. The examples assume you know how sockets and event loops work. You can follow them without prior IRC experience.
@@ -34,7 +38,7 @@ Press **F2** to check the connection and account.
 | Compare the desktop and sandboxed builds | [Security model](security/README.md) |
 | Check which files, networks, and Windows resources Rustik can use | [Windows MSIX permissions and limits](security/windows.md) |
 | See which files, ports, and system calls each Linux process can use | [Linux Landlock and seccomp diagrams](security/linux.md) |
-| Check Ubuntu package confinement and custom path permissions | [AppArmor on Ubuntu](security/linux.md#apparmor-on-ubuntu) |
+| Check Ubuntu package confinement and custom path permissions | [AppArmor on Ubuntu](security/apparmor.md) |
 | Add an IRC port or change the sandbox mode | [Linux sandbox settings](configuration.md#linux-sandbox-settings) |
 
 ## Manage identities

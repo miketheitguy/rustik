@@ -13,7 +13,7 @@ sudo apt install ./rustik_VERSION_$(dpkg --print-architecture).deb
 rustik
 ```
 
-Only installation needs administrator privileges. The package installs both programs in `/usr/bin` and includes [AppArmor profiles](#apparmor). If you keep settings or keys in custom locations, [check file access](../../docs/security/linux.md#allow-a-custom-file) before upgrading. Only the optional [ident worker](#ident) may need permission to bind TCP 113.
+Only installation needs administrator privileges. The package installs both programs in `/usr/bin` and includes [AppArmor profiles](#apparmor). If you keep settings or keys in custom locations, [check file access](../../docs/security/apparmor.md#allow-a-custom-file) before upgrading. Only the optional [ident worker](#ident) may need permission to bind TCP 113.
 
 [First-run setup](../../docs/getting-started.md#create-a-profile) asks for your IRC identity and a local email address, then lists TLS networks. Press Enter at each prompt to connect to Libera.Chat with a generated guest nickname. Type `/quit` to cancel before saving. The new JSON profile uses mode 0600 under `$XDG_CONFIG_HOME/rustik` or `~/.config/rustik`. New configuration directories use mode 0700. Existing profiles and explicitly configured paths keep their current behavior.
 
@@ -88,7 +88,7 @@ The package installs `/usr/bin/rustik` and `/usr/bin/rustik-ident`, both mode 07
 
 ### AppArmor
 
-The default amd64 and arm64 packages include [AppArmor policy source](apparmor/) for Ubuntu 24.04 and 26.04. Before upgrading, review [custom paths and providers](../../docs/security/linux.md#allow-a-custom-file). A nonstandard profile or token location may require an administrator override.
+The default amd64 and arm64 packages include [AppArmor policy source](apparmor/) for Ubuntu 24.04 and 26.04. Before upgrading, review [custom paths and providers](../../docs/security/apparmor.md#allow-a-custom-file). A nonstandard profile or token location may require an administrator override.
 
 On a host with AppArmor enabled and the 4.0 policy ABI installed, the package compiles and loads `usr.bin.rustik-ident` first, then `usr.bin.rustik`. Both default to enforce mode. The client must transition to the worker's profile to start ident. Disabling the worker profile alone can prevent ident from starting. Normal IRC remains available. The installer respects `disable/` and `force-complain/` entries. It reports parser failures during configuration. Correct the rules and run `sudo dpkg --configure rustik` to retry.
 
@@ -172,7 +172,7 @@ The [Landlock and seccomp guide](../../docs/security/linux.md) illustrates which
 
 ## Passwords
 
-Set `RUSTIK_SASL_PASSWORD_FILE` or `RUSTIK_SERVER_PASSWORD_FILE` to a private UTF-8 file outside Rustik’s writable folders. Use mode 0600. When AppArmor enforces the packaged profile, [allow read access to each file](../../docs/security/linux.md#allow-a-custom-file).
+Set `RUSTIK_SASL_PASSWORD_FILE` or `RUSTIK_SERVER_PASSWORD_FILE` to a private UTF-8 file outside Rustik’s writable folders. Use mode 0600. When AppArmor enforces the packaged profile, [allow read access to each file](../../docs/security/apparmor.md#allow-a-custom-file).
 
 Rustik removes one final LF or CRLF. A SASL PLAIN password can use up to 16 KiB. A server PASS password can use up to 504 UTF-8 bytes because `PASS :` takes six bytes of the 510-byte IRC line. Neither password can contain a NUL. Choose one source per password. If you use an environment variable for the value, the original environment may retain the plaintext.
 

@@ -1,6 +1,8 @@
 # IRC input and terminal privacy
 
-A server controls message text, nicknames, topics, capabilities, and many replies. Rustik treats these values as data. The same principle applies to text pasted by the local user.
+A terminal uses the same stream for visible text and instructions such as moving the cursor. A remote user who sets a channel topic should have no control over your terminal. Rustik checks message boundaries before decoding text and decides which formatting reaches the screen.
+
+[Follow an example message](message.md) for the design rationale. For an accidental disclosure, start with [what stays in local history](#local-input).
 
 [Security model](README.md) · [Controls](../commands.md) · [Protocol coverage](../../COMPATIBILITY.md)
 

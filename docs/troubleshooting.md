@@ -14,7 +14,7 @@ Start with the failing stage. If Rustik opens, use `/config` for the active prof
 | Windows shows `Opening HKCU\Software\rustik` with error 5 at launch | Version 0.1.28 displays a warning. Earlier builds may stop. | Upgrade to 0.1.29 or later. Rustik silently checks for a JSON profile and offers setup if none exists. Desktop setup can create a missing key. MSIX uses its private registry. |
 | Other registry errors | Record the failing operation and whether the profile is private or in HKCU. | Follow [registry diagnostics](../packaging/windows/README.md#diagnosing-a-registry-denial). Avoid broad permissions on HKCU. |
 | Linux stops during sandbox setup | Identify the missing feature or permission in the startup error. | Check [Strict mode requirements](security/linux.md#strict-and-compatibility-modes), procfs, and locked memory. Review the tradeoffs before opting into compatibility mode. |
-| Ubuntu reports permission denied after installation | Check whether AppArmor logged a denial for the client or worker. | Review [custom file rules](security/linux.md#allow-a-custom-file) for the exact path, reload the policy and restart Rustik. |
+| Ubuntu reports permission denied after installation | Check whether AppArmor logged a denial for the client or worker. | Review [custom file rules](security/apparmor.md#allow-a-custom-file) for the exact path, reload the policy and restart Rustik. |
 
 ## Network and login
 

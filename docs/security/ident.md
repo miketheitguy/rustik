@@ -1,6 +1,8 @@
 # Temporary ident access
 
-Ident publishes a chosen alias in plaintext during registration. Rustik keeps it disabled by default. Enable it only when the network needs it. Avoid real account names and secrets.
+Most of the time Rustik starts the connection. Some IRC networks also call back to ask which user opened it. This older protocol, [ident](https://www.rfc-editor.org/rfc/rfc1413.html), adds an incoming connection to a client that would otherwise only need to connect out for IRC.
+
+**Leave ident disabled unless the network requires it.** The reply contains a chosen alias in plaintext, even when IRC uses TLS. Anyone who can observe the callback can read that alias. Avoid real account names and secrets. An alias does not prove ownership of an IRC account.
 
 [Security model](README.md) · [Configuration and reachability](../identd.md)
 

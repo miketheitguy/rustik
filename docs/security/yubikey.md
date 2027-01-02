@@ -1,6 +1,10 @@
 # YubiKey authorization and envelope v2
 
-The authenticator gates access to a software signing key. Its FIDO2 credential and the IRC certificate are different keys. The USB device supplies a pseudorandom function (PRF) result. Rustik signs the TLS transcript in memory.
+Rustik stores an encrypted signing key in a file called an **envelope**. Copying that file alone leaves the key locked. To unlock it, Rustik asks an enrolled USB authenticator to verify the user. Rustik then uses the decrypted key in computer memory to prove the client's identity during TLS.
+
+This distinction matters on a shared computer. The USB device helps protect a stolen file. A compromised client could still use the key while it is unlocked. [Unplugging the device](#limit-authorization-reuse) does not cancel an authorization already granted.
+
+The rest of this page describes the version 2 file format. The device's FIDO2 credential supplies a reproducible secret for a particular input through a pseudorandom function (PRF). The separate IRC signing key signs the TLS handshake.
 
 [Security model](README.md) · [Enroll or recover](../yubikey.md) · [Hardware verification](../../tests/README.md#yubikey-verification)
 

@@ -15,14 +15,14 @@ Start with a small reproduction. Then exercise the same behavior through the ter
 | Endpoint credentials | `cargo test --locked --bin rustik failed_handshakes_send_no_irc` | [Client certificate fixture](../tests/certificates.py) checks the presented identity |
 | Process isolation | [Windows checks](../tests/README.md#windows-native-checks) or [Linux procedures](../tests/README.md#native-terminal-test) | Record the architecture, launch method and active policy |
 
-A passing MSIX-feature unit test exercises conditional Rust code. Use the installed alias to check the token Windows actually issued. Likewise, parsing an AppArmor profile checks its syntax. [Check enforcement](security/linux.md#check-enforcement) on the target host.
+A passing MSIX-feature unit test exercises conditional Rust code. Use the installed alias to check the token Windows actually issued. Likewise, parsing an AppArmor profile checks its syntax. [Check enforcement](security/apparmor.md#check-enforcement) on the target host.
 
 ## Maintain the diagrams
 
 - Edit Mermaid blocks in the Markdown source. Check both the success and failure paths against the referenced implementation.
 - Open the original `.drawio.png` file in draw.io. Export as PNG with the diagram data embedded. A screenshot loses the editable shapes.
 - To update the MSIX walkthrough, edit [the scene list and renderer](../tools/security_walkthrough.py). Run `python tools/security_walkthrough.py` on Windows with Pillow and Segoe UI. The script rebuilds the full GIF, five clips and two still images, then checks frame counts and timing.
-- Update the [incident index](security/windows.md#msix-walkthrough) when changing scene order. Open the rendered output at phone width and check that decision labels remain readable without color. Run `python tests/documentation.py` before committing.
+- Update the [incident index](security/windows-cases.md#incident-index) when changing scene order. Open the rendered output at phone width and check that decision labels remain readable without color. Run `python tests/documentation.py` before committing.
 
 ## Build Rustik
 

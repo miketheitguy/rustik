@@ -1,6 +1,14 @@
 # Transport and IRC registration
 
-Rustik separates reaching a TCP endpoint, authenticating a TLS peer, and signing in to an IRC account. A successful connection at one stage cannot establish the next.
+You can see a welcome message and still be a guest. To understand why, follow the three decisions Rustik and the server make during a secure connection.
+
+| Question | What answers it | What success means |
+| --- | --- | --- |
+| Can we exchange bytes? | TCP, the network connection | A computer answered at the chosen address and port. |
+| Is this the intended server? | TLS, the encrypted connection | Rustik verified the server certificate against the selected name and system trust. The server can also request a client certificate. |
+| Which account can I use? | SASL, the account sign-in exchange during IRC registration | The network accepted your account credentials. Check **F2** for the outcome. |
+
+**If sign-in fails**, the mechanism matters. Rustik stops login when a required password exchange (PLAIN) fails. If certificate-based sign-in (EXTERNAL) fails, Rustik warns you and the server may still welcome you as a guest. Rustik never switches to a password automatically.
 
 [Security model](README.md) · [Server selection](../servers.md) · [Account setup](../authentication.md)
 

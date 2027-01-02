@@ -1,10 +1,24 @@
 # Rustik on Linux
 
-To debug a denial, identify the operation first. Opening a path, using an existing file descriptor and launching a process take different routes through the kernel.
+[Security overview](README.md) · [Ubuntu policy](apparmor.md) · [Strict and Compatibility modes](#strict-and-compatibility-modes)
+
+Rustik needs to read its settings and contact IRC servers. It has no reason to start a shell or read your private SSH key. Linux lets a program give up access it no longer needs. Rustik does this before connecting to IRC, so a bug triggered by network traffic runs with fewer permissions.
+
+## How the kernel limits Rustik
+
+The **kernel** manages the computer's resources. A program asks it to do work through a **system call**, such as opening a file. Several checks can apply to one request.
+
+- **AppArmor** applies the administrator's rules to the installed program when its profile is enforced.
+- **Landlock** lets Rustik limit which files it can open and which TCP ports it can use. The client and the optional ident helper need different permissions.
+- **Seccomp** filters system calls and selected arguments. It can block a request to run another program even if your account can read the program file.
+
+The order matters. When Linux opens a file, it gives the program a number called a **file descriptor**. Rustik can keep using [an open settings file](#saving-settings) after restricting new opens. That lets you save a setting without giving the client general write access to the surrounding directory.
+
+## Identify the active restrictions
 
 | Symptom | Check first | Why |
 | --- | --- | --- |
-| A custom profile fails before the UI appears | [AppArmor](#check-enforcement) and file permissions | These already apply when the process opens the profile. |
+| A custom profile fails before the UI appears | [AppArmor](apparmor.md#check-enforcement) and file permissions | These already apply when the process opens the profile. |
 | A new server port fails after editing `servers.json` | [Startup port set](#network-access) | The running client cannot add a port to its Landlock policy. |
 | A terminal operation returns `ENOSYS` | [Seccomp](#what-seccomp-blocks) | Rustik uses this result for filtered calls, even on kernels that implement them. |
 
@@ -16,7 +30,7 @@ Linux sandbox · strict · Landlock ABI 7 · seccomp
 
 `strict` is the default. Landlock limits which files and ports Rustik can use. Seccomp blocks operations such as starting a shell. The ABI number tells you which Landlock features your kernel supports. For example, ABI 7 can restrict TCP ports but leaves UDP ports unrestricted.
 
-On Ubuntu, [check AppArmor separately](#check-enforcement). It can block access to a file before Rustik even reads your settings.
+On Ubuntu, [check AppArmor separately](apparmor.md#check-enforcement). It can block access to a file before Rustik even reads your settings.
 
 Even with all three protections, a compromised client can read your chats, change writable settings, and send data over the network.
 
@@ -32,74 +46,7 @@ Install PKCS#11 modules and libfido2 in system directories. Rustik resolves dist
 
 ## AppArmor on Ubuntu
 
-The Ubuntu package includes two profiles on both amd64 and arm64. When AppArmor enforces them, the restrictions start as soon as Linux runs each program.
-
-- [`/usr/bin/rustik`](../../packaging/linux/apparmor/usr.bin.rustik) can use your terminal, read and save settings, manage certificates, look up hostnames, and connect to IRC. The only other program it can start is `rustik-ident`.
-- [`/usr/bin/rustik-ident`](../../packaging/linux/apparmor/usr.bin.rustik-ident) can answer [ident requests](#why-ident-runs-separately). It can't open your profile, keys, passwords, or terminal.
-
-The client must switch the child process to the worker's profile. If you disable only that profile, ident can fail to start. Rustik reports the problem and you can still use IRC.
-
-### Check enforcement
-
-With Rustik running, open a second terminal.
-
-```sh
-sudo aa-status
-sudo ps -C rustik,rustik-ident -o pid,comm,label
-```
-
-`aa-status` lists the profiles loaded on the system. Check the `LABEL` column from `ps` to see which one a running process uses. Look for `rustik (enforce)`. You'll see `rustik-ident (enforce)` only if you enabled ident and the worker started.
-
-A profile in `complain` mode logs missing permissions and usually allows the operation. A copy of Rustik that you run from a build directory won't match the installed path.
-
-### Allow a custom file
-
-If Rustik stopped opening your configuration after an upgrade, check the kernel log first.
-
-```sh
-sudo journalctl -k -b --grep='apparmor="DENIED".*profile="rustik(-ident)?"'
-```
-
-Look for the profile name, file path, and operation. The client expects `~/.config/rustik/config.json` and `~/.rustik/`. If you set `RUSTIK_CONFIG` or `XDG_CONFIG_HOME`, your file may be elsewhere. Changing Rustik to Compatibility mode won't fix an AppArmor denial.
-
-This example lets Rustik edit `work.json` and read a private server password file. Ask an administrator to add only the rules you need.
-
-1. Create `/etc/apparmor.d/local/` if it doesn't exist.
-2. Add the following rules to `/etc/apparmor.d/local/usr.bin.rustik`. Substitute the paths from your installation.
-
-   ```text
-   owner @{HOME}/.config/chat/work.json rwk,
-   owner @{HOME}/.config/rustik/server-password r,
-   ```
-
-   `owner` limits each rule to files owned by the account running Rustik. The profile needs read (`r`), write (`w`), and lock (`k`) access. The password file needs only read access. Set `RUSTIK_SERVER_PASSWORD_FILE` to the full path of `server-password` before launching Rustik. For SASL PLAIN, use a separate file and `RUSTIK_SASL_PASSWORD_FILE`.
-
-3. Reload the client profile.
-
-   ```sh
-   sudo apparmor_parser -r -T -W /etc/apparmor.d/usr.bin.rustik
-   ```
-
-4. Restart Rustik, run `/config`, and retry the operation.
-
-For [managed certificates](#certificates-and-usb-keys), adapt the directory rules in the [client profile](../../packaging/linux/apparmor/usr.bin.rustik) to the folder beside your configuration file. A password or PIN file needs read access only. For a trusted PKCS#11 module, grant `mr` only on the module and the libraries it needs. This lets Linux read the files and map their code into memory.
-
-Keep overrides under administrator control. Never put the PIN or password itself in a rule. The worker has its own override at `/etc/apparmor.d/local/usr.bin.rustik-ident` and needs no access to your credentials.
-
-### Installation and upgrades
-
-On a system with AppArmor enabled, the parser installed, and policy ABI 4.0 available, the [installer](../../packaging/linux/apparmor/postinst) loads the worker profile first, then the client. Both default to enforce mode. The installer respects `disable/` and `force-complain/`. If parsing fails, fix the reported error and run `sudo dpkg --configure rustik`.
-
-`dpkg` tracks the two profiles and their [shared rules](../../packaging/linux/apparmor/rustik-runtime) as configuration files. Removing the package keeps these files. Purging it removes them and their caches, but keeps your overrides in `local/`. Loaded rules can stay in effect until reboot to protect sessions that are still running.
-
-<details>
-<summary>Offline installs and custom builds</summary>
-
-The package doesn't enable AppArmor system-wide. If AppArmor is disabled, Rustik still applies its built-in sandbox. An offline install with `DPKG_ROOT` skips policy changes on the running host. Check the target after boot.
-
-For a [custom package](../../packaging/linux/README.md#apparmor), `RUSTIK_APPARMOR=0` leaves out the profiles and installer scripts. It doesn't unload existing rules. See [Ubuntu's AppArmor guide](https://ubuntu.com/server/docs/how-to/security/apparmor/) for system settings.
-
-</details>
+AppArmor lets an administrator set limits from the moment Linux launches the installed program. This covers an important interval while Rustik reads settings and prepares its own restrictions. A later Landlock rule cannot undo an AppArmor denial. See [how to check enforcement](apparmor.md#check-enforcement) and [allow a custom path](apparmor.md#allow-a-custom-file).
 
 ## What Landlock protects
 

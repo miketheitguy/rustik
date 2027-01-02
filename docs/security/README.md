@@ -1,31 +1,37 @@
 # Security architecture
 
-Rustik's security design aims to protect your messages and credentials in transit, keep each identity tied to the servers you choose, and limit what a compromised IRC client can do on your computer. It combines checks in the application with operating system restrictions and processor protections.
+Rustik is a terminal client for Internet Relay Chat (IRC). Its security design starts with a practical problem. Anyone in a public channel can send data to your computer, but joining that channel should give them no access to your other files.
 
-TLS protects the connection to the IRC server. The server can still read and retain messages. A sandbox limits access to local resources, but a compromised client can still misuse the messages and network connections it needs to operate.
+**The IRC server can read the conversation.** Transport Layer Security (TLS) protects messages on the way to that server. The operator can log them, and recipients can copy them. If your organization requires a conversation to stay private from the server operator, this connection cannot meet that requirement.
 
-[Documentation](../README.md) · [Client architecture](../architecture.md) · [Security troubleshooting](../troubleshooting.md)
+[Documentation](../README.md) · [Deployment review](deployment.md) · [Troubleshooting](../troubleshooting.md)
 
-## Connections, identities, and messages
+## Start with a decision
 
-| Guide | Design questions |
-| --- | --- |
-| [Transport and IRC registration](transport.md) | How does Rustik verify the server using system trust? Why can TLS succeed while SASL fails? |
-| [Credential scope and key custody](credentials.md) | Which host and port can use a credential? Where do private keys live, and which providers can sign or export them? |
-| [YubiKey authorization](yubikey.md) | What does the authenticator unlock? When can Rustik request or reuse authorization? |
-| [IRC input and terminal privacy](input.md) | How does Rustik handle malformed messages, bound resource use, and keep sensitive input out of history? |
-| [Temporary ident access](ident.md) | Who can request an alias, when is the listener open, and what does a router mapping expose? |
+- **Can we use Rustik for this team?** Review [data exposure, deployment choices and evidence](deployment.md).
+- **What happens when someone posts a malicious message?** Follow [one message through the client](message.md), then see [Windows incident examples](windows-cases.md).
+- **Why can I connect but still appear as a guest?** Check [server trust and account sign-in](transport.md).
 
 ## Where checks run
 
-The application checks incoming data. Compiler and processor protections can stop some invalid operations if a bug corrupts memory. The operating system controls which resources the process can access.
+A **process** is a running copy of a program. A **sandbox** limits what that process can do, even if a programming error gives someone control over it. The operating system enforces those limits independently of Rustik's message handling.
 
-| Guide | Scope |
-| --- | --- |
-| [Binary hardening](builds.md) | Compiler, linker, and CPU protections for x86-64 and ARM64, their coverage limits, and how to inspect a release binary. |
-| [Windows MSIX](windows.md) | AppContainer isolation, package permissions, profile and certificate access, and the in-process ident listener. |
-| [Windows desktop](../../packaging/windows/README.md#process-hardening) | Process protections in the desktop build, which retains the user's normal file access. |
-| [Linux](linux.md) | Landlock file and port rules, seccomp filters, Ubuntu AppArmor profiles, and the separate ident worker. |
+| Protection | Design goal | Remaining exposure |
+| --- | --- | --- |
+| [Server verification](transport.md) | Check the server name and certificate using the operating system's trust settings. | A trusted server can send bad data. Explicit plaintext connections lack these checks. |
+| [Account selection](credentials.md) | Keep saved credentials tied to an approved server name and port. | Reusing a public certificate can link identities across networks. |
+| [Message handling](input.md) | Discard malformed lines and keep terminal commands out of displayed text. | A convincing impersonation can use ordinary text. |
+| [Binary hardening](builds.md) | Detect some attempts to redirect program execution after memory corruption. | Coverage varies by code, processor and operating system. |
+| [Windows](windows.md) and [Linux](linux.md) isolation | Restrict access to unrelated files and system operations. | The running client still needs chat text and network access. |
+
+## Connections, identities, and messages
+
+Start with [how a connection becomes a signed-in session](transport.md). Then choose the question that matters for your deployment.
+
+- [Who can use or copy a private key?](credentials.md#signing-boundaries) Compare Windows providers, Linux key files and tokens.
+- [What does a YubiKey unlock?](yubikey.md) Trace when Rustik needs user approval and how long it can reuse that approval.
+- [Which text stays in history?](input.md#local-input) Check what happens to chat, pasted text and passwords.
+- [Why would a chat client accept an incoming connection?](ident.md) Review the optional ident service and router exposure.
 
 ## Verify the protections
 

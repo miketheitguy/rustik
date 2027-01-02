@@ -21,7 +21,7 @@ If Windows denies access when Rustik first opens `HKCU\Software\rustik`, Rustik 
 - **Desktop** tries to create the registry key when you save. It checks for existing settings before writing and reads back the saved profile before connecting.
 - **MSIX** saves a separate private profile. Your desktop settings stay where they are.
 
-If you use a custom Linux path, check the [Ubuntu AppArmor rules](security/linux.md#allow-a-custom-file) before upgrading or changing the profile location.
+If you use a custom Linux path, check the [Ubuntu AppArmor rules](security/apparmor.md#allow-a-custom-file) before upgrading or changing the profile location.
 
 On unpackaged builds, `RUSTIK_CONFIG` must name an existing file by absolute path. MSIX uses the package state directory under `%LOCALAPPDATA%\Packages\PACKAGE_FAMILY_NAME\LocalState`. Find the family name with `Get-AppxPackage Rustik.Client | Select-Object PackageFamilyName`.
 
