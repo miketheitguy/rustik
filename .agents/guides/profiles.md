@@ -14,7 +14,7 @@ Follow the [repository instructions](../../AGENTS.md). Code paths and commands s
 
 ## Servers and connections
 
-- `src/servers.rs` loads editable `servers.json` under `~/.rustik` on ordinary builds and LocalState on MSIX. Seed only when missing. `/servers` manages the list. `tools/networks.py` refreshes the bundled [netsplit.de](https://netsplit.de/networks/) snapshot with operator-documented TLS ports. Review the diff and retain Libera.Chat support.
+- `src/servers.rs` loads editable `servers.json` under `~/.rustik` on ordinary builds and LocalState on MSIX. Seed only when missing. Start offline by default. F4 or `/networks` edits opt-in `AutoConnect` settings alongside `Servers` in each directory entry. URL arrays mean manual connections. Start at most 16 enabled networks through normal named endpoint resolution, with no implicit profile connection. `/servers` manages the list. `tools/networks.py` refreshes the bundled [netsplit.de](https://netsplit.de/networks/) snapshot with operator-documented TLS ports. Review the diff and retain Libera.Chat support.
 - Accept network names, hostnames and full IRC URLs including bracketed IPv6 and an optional UTF-8 channel. Reject embedded credentials. Prefer the first TLS endpoint in directory order. Profiles and bare hosts use TLS. Explicit `irc://` or plaintext-only directory entries use visibly labeled plaintext without profile credentials. URL defaults are 6697 and 6667. A bare startup hostname inherits its saved port. Other bare hosts default to 6697. Never retry TLS failure as plaintext.
 
 ## Service commands and themes

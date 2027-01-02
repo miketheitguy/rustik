@@ -1,5 +1,6 @@
 mod export;
 mod history;
+pub(crate) mod networks;
 mod nicklist;
 mod pointer;
 mod status;
@@ -111,6 +112,11 @@ impl Terminal {
             self.screen.draw(crate::vault::linux::draw)?;
             return Ok(());
         }
+        if let Some(menu) = &mut session.menu {
+            self.screen
+                .draw(|f| menu.draw(f, &session.themes.current))?;
+            return Ok(());
+        }
         // Leave the terminal's selected cells untouched. Network processing
         // and scrollback continue independently of this snapshot.
         if self.selection == Selection::Frozen {
@@ -168,6 +174,19 @@ impl Terminal {
     pub fn event(&mut self, session: &mut Session, event: Event) -> Option<String> {
         let c = &mut session.chat;
         let theme = &session.themes.current;
+        if let Some(menu) = &mut session.menu {
+            if let Event::Key(key) = event
+                && key.kind != KeyEventKind::Release
+            {
+                if key.code == KeyCode::Esc {
+                    session.menu = None;
+                } else if menu.handle(key) {
+                    session.menu = None;
+                    c.info("Network settings saved · apply at next startup");
+                }
+            }
+            return None;
+        }
         let selecting = self.selection != Selection::Live;
         let toggle = matches!(&event, Event::Key(k) if k.kind == KeyEventKind::Press
             && (k.code == KeyCode::F(3) || (selecting && k.code == KeyCode::Esc)));
@@ -258,6 +277,9 @@ impl Terminal {
                 _ => {}
             }
             return None;
+        }
+        if key.code == KeyCode::F(4) {
+            return Some("/networks".into());
         }
         if key.code == KeyCode::F(2) {
             c.status.open = !c.status.open;
@@ -478,7 +500,7 @@ fn render(
             "offline" => bar(
                 theme,
                 theme.ink,
-                " /servers   /connect [network or URL]   /reconnect   /help   /quit",
+                " F4 Networks   /connect [network or URL]   /servers   /help   /quit",
             ),
             "connecting" => bar(theme, theme.ink, " /disconnect to cancel   /quit to exit"),
             _ if c.active == 0 => bar(

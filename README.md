@@ -7,8 +7,9 @@ Rustik is a UTF-8 IRC client for Windows and Linux. Its Ratatui interface suppor
 ## First connection
 
 1. [Install or build Rustik](docs/getting-started.md#choose-a-build) for x64 or ARM64.
-2. Start `rustik` in Windows Terminal or `./rustik` in a UTF-8 Linux terminal. On first launch, press **Enter** at each prompt to join Libera.Chat over TLS as a guest, or choose your own nicknames and network.
-3. Press **F2** to check the connection. Press **Esc**, then enter `/join #rust` to join a channel.
+2. Start `rustik` in Windows Terminal or `./rustik` in a UTF-8 Linux terminal. On first launch, press **Enter** at each prompt to save Libera.Chat as your default TLS server, or choose your own nicknames and network.
+3. Rustik starts offline. Enter `/connect` to connect now or press **F4** to [choose networks for startup](docs/servers.md#autoconnect).
+4. Press **F2** to check the connection. Press **Esc**, then enter `/join #rust` to join a channel.
 
 Use **Tab** to switch conversations, **↑** to recall input, and `/help` to see commands. Rustik takes no command-line arguments.
 

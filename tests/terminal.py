@@ -53,6 +53,7 @@ def type_line(terminal, line):
 def exchange(listener, terminal, context, version, group):
     startup = expect_screen(terminal, b"rustik")
     assert b"\x1b[?1002h" in startup and b"\x1b[?1006h" in startup, startup[:350]
+    type_line(terminal, "/connect")
     exercise = version == "TLSv1.3" and not group and context.verify_mode == ssl.CERT_NONE
     for stage in (["disconnect", "reconnect", "url", "chat"] if exercise else ["chat"]):
         server, _ = listener.accept()
@@ -470,6 +471,8 @@ def check_untrusted(binary, home, context):
         profile = dict(Server="127.0.0.1", Nick="Tester", Port=listener.getsockname()[1])
 
         def exercise(term):
+            expect_screen(term, b"offline")
+            type_line(term, "/connect")
             conn, _ = listener.accept()
             with conn:
                 conn.settimeout(8)
@@ -479,14 +482,74 @@ def check_untrusted(binary, home, context):
                 except ssl.SSLError as err:
                     assert err.reason in ("TLSV1_ALERT_UNKNOWN_CA", "SSLV3_ALERT_BAD_CERTIFICATE",
                                           "SSLV3_ALERT_CERTIFICATE_UNKNOWN"), err
-            expect_screen(term, b"offline")
+            expect_screen(term, b"reconnect")
             type_line(term, "/quit")
 
         launch(binary, home, profile, exercise)
         print("Release client rejected an untrusted TLS issuer")
 
 
+def network_preferences(binary):
+    with tempfile.TemporaryDirectory() as tmp, loopback() as first, loopback() as second, loopback() as manual:
+        home = Path(tmp)
+        directory = home / ".rustik" / "servers.json"
+        directory.parent.mkdir(mode=0o700)
+        entries = {name: [f"irc://127.0.0.1:{sock.getsockname()[1]}"]
+                   for name, sock in zip(("Alpha", "Beta", "Manual"), (first, second, manual))}
+        directory.write_text(json.dumps(entries))
+        profile = dict(Server="127.0.0.1", Port=manual.getsockname()[1], Nick="Tester")
+
+        def cancel(term):
+            expect_screen(term, b"offline")
+            if os.name == "nt":
+                term.write("\x1bOS")
+            else:
+                os.write(term, b"\x1bOS")
+            expect_screen(term, b"Autoconnect")
+            if os.name == "nt":
+                term.write("manual \x1b")
+            else:
+                os.write(term, b"manual \x1b")
+            expect_screen(term, b"offline")
+            type_line(term, "/quit")
+
+        launch(binary, home, profile, cancel)
+        assert json.loads(directory.read_text()) == entries
+
+        def configure(term):
+            expect_screen(term, b"offline")
+            type_line(term, "/networks")
+            expect_screen(term, b"Autoconnect")
+            assert not select.select([first, second, manual], [], [], 0.25)[0]
+            type_line(term, " \x1b[B ")
+            expect_screen(term, b"saved")
+            assert not select.select([first, second, manual], [], [], 0.25)[0]
+            type_line(term, "/quit")
+
+        launch(binary, home, profile, configure)
+        saved = json.loads(directory.read_text())
+        for name in ("Alpha", "Beta"):
+            assert saved[name] == dict(Servers=entries[name], AutoConnect=True)
+        assert saved["Manual"] == entries["Manual"]
+
+        def verify(term):
+            first.settimeout(6)
+            second.settimeout(6)
+            with first.accept()[0] as a, second.accept()[0] as b:
+                for client in (a, b):
+                    client.settimeout(5)
+                    with client.makefile("rb") as reader:
+                        assert reader.readline() == b"CAP LS 302\r\n"
+                assert not select.select([manual], [], [], 0.25)[0]
+                type_line(term, "/quit")
+
+        launch(binary, home, profile, verify)
+        print("PASS offline startup and two opt-in networks after restart")
+
+
 def main(binary):
+    with patch.dict(os.environ):
+        network_preferences(binary)
     os.environ.pop("NO_COLOR", None)
     os.environ["RUSTIK_SASL_PASSWORD"] = "test-秘密"
     openssl = shutil.which("openssl") or r"C:\Program Files\Git\usr\bin\openssl.exe"

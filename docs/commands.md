@@ -10,6 +10,7 @@ Jump to [keys](#keyboard-and-mouse), [messages](#conversations-and-messages), [a
 
 | Input | Action |
 | --- | --- |
+| F4 or `/networks` | [Choose networks for autoconnect](servers.md#autoconnect). Space toggles, Enter saves, Esc cancels |
 | F2 or `/status` | Show the selected server’s live status. Esc or F2 returns to chat |
 | Tab / Shift+Tab | Switch conversations, keeping each draft |
 | Wheel or vertical drag | Scroll chat, the nicklist, F2 status or local certificate output |

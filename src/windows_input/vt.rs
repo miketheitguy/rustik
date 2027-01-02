@@ -158,6 +158,7 @@ fn navigation(seq: &str) -> Option<Event> {
         "Z" => KeyCode::BackTab,
         "Q" | "12~" => KeyCode::F(2),
         "R" | "13~" => KeyCode::F(3),
+        "S" | "14~" => KeyCode::F(4),
         _ => return None,
     }))
 }

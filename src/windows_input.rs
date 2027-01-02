@@ -15,8 +15,8 @@ use winapi::um::{
         RIGHT_CTRL_PRESSED, SHIFT_PRESSED,
     },
     winuser::{
-        VK_BACK, VK_DELETE, VK_DOWN, VK_END, VK_ESCAPE, VK_F2, VK_F3, VK_HOME, VK_LEFT, VK_MENU,
-        VK_NEXT, VK_PRIOR, VK_RETURN, VK_RIGHT, VK_TAB, VK_UP,
+        VK_BACK, VK_DELETE, VK_DOWN, VK_END, VK_ESCAPE, VK_F2, VK_F3, VK_F4, VK_HOME, VK_LEFT,
+        VK_MENU, VK_NEXT, VK_PRIOR, VK_RETURN, VK_RIGHT, VK_TAB, VK_UP,
     },
 };
 
@@ -106,6 +106,7 @@ impl Input {
         let code = match vk {
             VK_F2 => KeyCode::F(2),
             VK_F3 => KeyCode::F(3),
+            VK_F4 => KeyCode::F(4),
             VK_ESCAPE => KeyCode::Esc,
             VK_UP => KeyCode::Up,
             VK_DOWN => KeyCode::Down,

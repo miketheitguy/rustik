@@ -228,7 +228,7 @@ fn prompt(input: &mut impl BufRead, output: &mut impl Write) -> Result<Values> {
     )?;
     writeln!(
         output,
-        "Rustik will save your settings in {LABEL} and connect over TLS."
+        "Rustik will save your settings in {LABEL}. Use /connect for TLS or /networks for autoconnect."
     )?;
     writeln!(
         output,

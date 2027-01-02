@@ -31,7 +31,7 @@ On first launch, press **Enter** at each prompt to use the suggestions. Type `/q
 | Email | For privacy, keep the generated address ending in `@example.invalid`. You can enter another address. Rustik saves it locally and never sends it during IRC registration. |
 | Network | Press **Enter** for **Libera.Chat** (recommended), type another listed number or name, or enter `0` for a custom TLS host and port. |
 
-Rustik saves the profile and connects. Press **F2** to check the network, TLS version and registration status. Press **Esc** to return to chat. Use `/go 0` for server replies.
+Rustik saves the profile and stays offline. Type `/connect` to connect to the saved server. Use **F4** or `/networks` to [choose networks for future launches](servers.md#autoconnect). Press **F2** to check the network, TLS version and registration status. Press **Esc** to return to chat. Use `/go 0` for server replies.
 
 ## Join a channel
 

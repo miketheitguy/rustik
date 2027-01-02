@@ -1,7 +1,7 @@
 //! A local directory. No service is contacted to browse or change the list.
 use anyhow::{Context, Result, bail, ensure};
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, BTreeSet},
     fs,
     io::Write,
     net::Ipv6Addr,
@@ -108,10 +108,23 @@ fn decode_channel(path: &str) -> Result<String> {
     Ok(name)
 }
 
+#[derive(serde::Deserialize, serde::Serialize)]
+#[serde(untagged, deny_unknown_fields)]
+enum Network {
+    Manual(Vec<String>),
+    Configured {
+        #[serde(rename = "Servers")]
+        servers: Vec<String>,
+        #[serde(rename = "AutoConnect")]
+        auto_connect: bool,
+    },
+}
+
 #[derive(Debug)]
 pub struct Directory {
     path: PathBuf,
     original: String,
+    enabled: BTreeSet<String>,
     networks: BTreeMap<String, Vec<String>>,
 }
 
@@ -167,8 +180,25 @@ impl Directory {
     }
 
     pub(crate) fn parse(path: &Path, data: String) -> Result<Self> {
-        let mut networks: BTreeMap<String, Vec<String>> =
+        let entries: BTreeMap<String, Network> =
             serde_json::from_str(data.trim_start_matches('\u{feff}'))?;
+        let mut enabled = BTreeSet::new();
+        let mut networks = BTreeMap::new();
+        for (name, entry) in entries {
+            let urls = match entry {
+                Network::Manual(urls) => urls,
+                Network::Configured {
+                    servers,
+                    auto_connect,
+                } => {
+                    if auto_connect {
+                        enabled.insert(name.clone());
+                    }
+                    servers
+                }
+            };
+            networks.insert(name, urls);
+        }
         let mut keys = std::collections::BTreeSet::new();
         for (name, urls) in &mut networks {
             valid_name(name)?;
@@ -182,6 +212,7 @@ impl Directory {
         Ok(Self {
             path: path.into(),
             original: data,
+            enabled,
             networks,
         })
     }
@@ -227,18 +258,55 @@ impl Directory {
         matching.next().is_none().then_some(name.as_str())
     }
 
-    fn save(&self) -> Result<()> {
+    pub fn automatic(&self) -> impl Iterator<Item = &str> {
+        self.enabled.iter().map(String::as_str)
+    }
+
+    pub fn rows(&self) -> impl Iterator<Item = (&str, &str, bool)> {
+        self.networks
+            .iter()
+            .map(|(name, urls)| (name.as_str(), urls[0].as_str(), self.enabled.contains(name)))
+    }
+
+    pub fn toggle(&mut self, name: &str) -> Result<()> {
+        ensure!(self.networks.contains_key(name), "Unknown network");
+        if !self.enabled.remove(name) {
+            ensure!(
+                self.enabled.len() < 16,
+                "Turn off another network first (16 maximum)"
+            );
+            self.enabled.insert(name.to_owned());
+        }
+        Ok(())
+    }
+
+    pub fn save(&self) -> Result<()> {
         let _lock = crate::config::lock_store(&self.path)?;
         ensure!(
             crate::config::read_json(&self.path)? == self.original,
-            "Server directory changed externally. Retry /servers"
+            "Server directory changed externally. Reopen the directory"
         );
         let tmp = self
             .path
             .with_extension(format!("{}.tmp", std::process::id()));
         let mut file = fs::File::create_new(&tmp)?;
         let result = (|| -> Result<()> {
-            serde_json::to_writer_pretty(&mut file, &self.networks)?;
+            let entries: BTreeMap<_, _> = self
+                .networks
+                .iter()
+                .map(|(name, urls)| {
+                    let entry = if self.enabled.contains(name) {
+                        Network::Configured {
+                            servers: urls.clone(),
+                            auto_connect: true,
+                        }
+                    } else {
+                        Network::Manual(urls.clone())
+                    };
+                    (name, entry)
+                })
+                .collect();
+            serde_json::to_writer_pretty(&mut file, &entries)?;
             writeln!(file)?;
             file.flush()?;
             ensure!(
@@ -308,7 +376,7 @@ impl Directory {
                     }
                 }
                 rows.push(format!(
-                    "{} networks · /servers show name · /connect name",
+                    "{} networks · /networks for autoconnect · /servers show name · /connect name",
                     rows.len()
                 ));
                 Ok(rows)
@@ -324,6 +392,34 @@ fn prefer_tls(urls: &mut [String]) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn autoconnect_is_opt_in_and_bounded() -> Result<()> {
+        let mut dir = Directory::parse(Path::new("unused"), BUNDLED.into())?;
+        assert_eq!(dir.automatic().count(), 0);
+        let names: Vec<_> = dir
+            .rows()
+            .take(17)
+            .map(|(name, _, _)| name.to_owned())
+            .collect();
+        assert_eq!(names.len(), 17);
+        for name in &names[..16] {
+            dir.toggle(name)?;
+        }
+        assert!(dir.toggle(&names[16]).is_err());
+        dir.toggle(&names[0])?;
+        dir.toggle(&names[16])?;
+        assert_eq!(dir.automatic().count(), 16);
+        assert!(dir.toggle("not a network").is_err());
+        for data in [
+            r#"{"Lab":{"AutoConnect":"false","Servers":["ircs://one.invalid"]}}"#,
+            r#"{"Lab":{"AutoConnect":true,"Servers":[]}}"#,
+            r#"{"Lab":{"AutoConnect":true,"Servers":["ircs://one.invalid"],"Extra":true}}"#,
+        ] {
+            assert!(Directory::parse(Path::new("unused"), data.into()).is_err());
+        }
+        Ok(())
+    }
+
     #[test]
     fn mutated_server_urls_keep_authority_and_channel_separate() {
         crate::mutations::exercise(b"ircs://[2001:db8::1]:6697/%23caf%C3%A9", |data| {

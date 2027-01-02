@@ -15,7 +15,7 @@ Inside that runtime, startup prepares certificates and starts the optional [iden
 ```mermaid
 stateDiagram-v2
     [*] --> Offline
-    Offline --> Dialing: startup or connect
+    Offline --> Dialing: enabled network or manual connect
     Dialing --> Handshake: TLS endpoint
     Dialing --> Registering: explicit plaintext policy
     Handshake --> Registering: TLS succeeds

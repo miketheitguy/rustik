@@ -10,7 +10,7 @@ import sys
 import tempfile
 import time
 
-from terminal import launch, loopback, tls_fixture, type_line
+from terminal import expect_screen, launch, loopback, tls_fixture, type_line
 
 
 PORT = int(os.environ.get("RUSTIK_TEST_IDENT_PORT", "9113"))
@@ -129,6 +129,8 @@ def main(binary):
             settings["LinuxSandbox"] = {"ExtraPorts": [b, c]}
 
         def exercise(term):
+            expect_screen(term, b"offline")
+            type_line(term, "/connect")
             conn, source = first.accept()
             unrelated_callback(source[1], a)
             ident("127.0.0.1", 1, a, "ERROR : NO-USER")

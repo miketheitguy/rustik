@@ -99,7 +99,7 @@ Your account may be able to read both `~/.rustik/servers.json` and `~/.ssh/id_ed
 
 ![Landlock allows Rustik to read servers.json and denies access to the SSH key. Seccomp blocks a shell launch.](linux-access-checks.drawio.png)
 
-The [client](../../src/main.rs) drops inherited capabilities before it reads your profile. It opens the profile, prepares keys and providers, and starts the optional ident worker before applying its own Landlock and seccomp rules. It then connects to IRC. AppArmor, when enforced, covers that startup work too.
+The [client](../../src/main.rs) drops inherited capabilities before it reads your profile. It opens the profile, prepares keys and providers, and starts the optional ident worker before applying its own Landlock and seccomp rules. It connects only on request or for networks with [autoconnect](../servers.md#autoconnect) enabled. AppArmor, when enforced, covers that startup work too.
 
 ## File access
 

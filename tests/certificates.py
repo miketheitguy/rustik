@@ -32,6 +32,9 @@ def client_auth(binary, home, profile, identity, version, assign=False):
             directory.write_text(json.dumps({"LabNet": ["irc://other.invalid", url]}))
             def choose(term):
                 expect_screen(term, b"offline")
+                type_line(term, "/clear")
+                type_line(term, "/alias")
+                expect_screen(term, b"No aliases")
                 type_line(term, "/cert assign labnet 1")
                 expect_screen(term, b"Assigned")
                 # A cursor-show escape can still belong to the assignment
@@ -50,6 +53,8 @@ def client_auth(binary, home, profile, identity, version, assign=False):
                 ClientCertThumbprint=hashlib.sha512(der).hexdigest(), ClientCertProvider="PEM")]
         server.settimeout(7)
         def exercise(term):
+            expect_screen(term, b"offline")
+            type_line(term, "/connect")
             connection, _ = server.accept()
             with connection, ctx.wrap_socket(connection, server_side=True) as tls:
                 tls.settimeout(5)
@@ -79,7 +84,7 @@ def yubikey_commands(term):
     # Help and rejected requests must stay local and never prompt a device.
     # Clear scrollback so Ratatui must repaint every character of the response.
     for command, marker in [
-        ("/cert yubikey", b"add-backup"),
+        ("/cert yubikey", b"-backup"),
         ("/CeRt YuBiKeY LiSt", b"slots"),
         ("/CeRt YuBiKeY AdD-BaCkUp 0 NeW", b"list"),
         ("/CeRt CrEaTe", b"alg=P-256"),

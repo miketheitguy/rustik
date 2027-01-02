@@ -252,7 +252,7 @@ async fn dispatch(
 }
 
 async fn run(session: Session, mut editor: config::Editor) -> Result<()> {
-    let mut sessions = vec![session];
+    let mut sessions = session.startup(servers::Directory::open());
     let mut active = 0;
     let mut first = 0;
     let mut term = Terminal::enter()?;

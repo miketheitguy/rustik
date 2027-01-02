@@ -24,6 +24,7 @@ const HELP: &str = "\x02Connections\x02
 /features
 /quit [reason]
 \x02Server list\x02
+/networks  (F4)
 /servers [filter]
 /servers show name
 /servers add name URL
@@ -121,6 +122,7 @@ PgUp/PgDn  More commands";
 #[derive(Debug, PartialEq, Eq)]
 pub enum Action {
     Settings(String, String),
+    Networks,
     Servers(String),
     Theme(String),
     Connect(Option<(String, Option<u16>)>),
@@ -252,6 +254,7 @@ impl Chat {
                     return Ok(Action::Settings(op.into(), args.into()));
                 }
                 "THEME" => return Ok(Action::Theme(args.into())),
+                "NETWORKS" => return Ok(Action::Networks),
                 "SERVERS" => return Ok(Action::Servers(args.into())),
                 "SWITCH" | "CONNECTIONS" | "DROPSERVER" => anyhow::bail!("Local session command"),
                 "CONNECTCERT" => anyhow::bail!("Type /connectcert directly to share an identity"),

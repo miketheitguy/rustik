@@ -4,6 +4,16 @@ A server session owns its connection, channels, and private conversations. Use `
 
 [Documentation](README.md) · [Commands](commands.md) · [Connection security](security/transport.md)
 
+## Autoconnect
+
+Rustik starts offline by default. Type `/connect` to use your saved server now. To add a custom server to the menu, use `/servers add Office ircs://irc.example.org:7001`.
+
+1. Press **F4** or enter `/networks`. Type part of a network name to filter the list. Backspace removes a character.
+2. Use **↑** and **↓** or **Page Up** and **Page Down** to move. Press **Space** to toggle each network. Check the preferred URL before enabling a network. **PLAIN** connections are unencrypted.
+3. Press **Enter** to save or **Esc** to discard changes. Current sessions stay open.
+
+At the next launch Rustik opens one session per checked network in directory order, up to 16. Use `/connections` and `/switch 2` to move between them. Uncheck all networks to start offline again. If you manually enable more than 16, Rustik stays offline until you reduce the selection.
+
 ## Connect or switch
 
 | Command | Action |
@@ -46,11 +56,12 @@ Rustik seeds `servers.json` from the [bundled list](../servers.json) on first us
 | Windows MSIX | `LocalState\servers.json` in the package |
 | Linux | `~/.rustik/servers.json` |
 
-Each entry maps a network name to an array of URLs. For example, this is a complete one-network directory.
+An array of URLs keeps the network manual. The menu saves enabled networks with `AutoConnect` and `Servers` in the same file. This example connects to Libera.Chat on startup and leaves Office offline.
 
 ```json
 {
-  "Libera.Chat": ["ircs://irc.libera.chat:6697"]
+  "Libera.Chat": {"AutoConnect": true, "Servers": ["ircs://irc.libera.chat:6697"]},
+  "Office": ["ircs://irc.example.org:7001"]
 }
 ```
 

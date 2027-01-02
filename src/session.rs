@@ -132,6 +132,7 @@ enum State {
 
 pub struct Session {
     pub chat: Chat,
+    pub menu: Option<crate::ui::networks::Menu>,
     pub themes: Themes,
     setup: crate::cert::Setup,
     profile: Rc<Config>,
@@ -181,9 +182,47 @@ impl Session {
         root: Result<std::path::PathBuf>,
         ident: Option<Client>,
     ) -> Result<Self> {
-        let mut session = Self::offline_session(Rc::new(profile), root, ident)?;
-        session.start();
-        Ok(session)
+        Self::offline_session(Rc::new(profile), root, ident)
+    }
+
+    pub fn startup(mut self, directory: Result<Directory>) -> Vec<Self> {
+        let directory = match directory {
+            Ok(d) => d,
+            Err(e) => {
+                self.chat
+                    .info(style::clean(&format!("Autoconnect unavailable · {e:#}")));
+                return vec![self];
+            }
+        };
+        if directory.automatic().count() > 16 {
+            self.chat
+                .info("More than 16 networks enabled · review /networks");
+            return vec![self];
+        }
+        let mut sessions = vec![self];
+        for name in directory.automatic() {
+            let result = (|| -> Result<()> {
+                let target = sessions[0].resolve(name, None, Some(&directory))?;
+                if !sessions[0].offline_now() {
+                    let next = Self::offline_session(
+                        sessions[0].profile.clone(),
+                        crate::config::data_dir(),
+                        sessions[0].ident.clone(),
+                    )?;
+                    sessions.push(next);
+                }
+                let session = sessions.last_mut().context("Missing session")?;
+                session.target = target;
+                session.start();
+                Ok(())
+            })();
+            if let Err(e) = result {
+                sessions[0]
+                    .chat
+                    .info(style::clean(&format!("Skipped {name} · {e:#}")));
+            }
+        }
+        sessions
     }
 
     fn offline_session(
@@ -194,6 +233,7 @@ impl Session {
         let (themes, notices) = Themes::open(root, &profile.theme)?;
         let mut session = Self {
             themes,
+            menu: None,
             setup: Default::default(),
             chat: Chat::new(&profile.nick, Login::default()),
             target: profile.clone(),
@@ -572,6 +612,10 @@ impl Session {
                 }
                 Err(e) => self.chat.info(style::clean(&format!("{e:#}"))),
             },
+            Ok(Action::Networks) => match Directory::open() {
+                Ok(dir) => self.menu = Some(crate::ui::networks::Menu::new(dir)),
+                Err(e) => self.chat.info(style::clean(&format!("{e:#}"))),
+            },
             Ok(Action::Servers(args)) => match Directory::open().and_then(|d| d.command(&args)) {
                 Ok(rows) => {
                     for row in rows {
@@ -820,6 +864,34 @@ fn join_requests(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn startup_only_uses_enabled_networks() -> Result<()> {
+        let new = || {
+            Session::new(
+                crate::config::test_profile(
+                    r#"{"Server":"saved.invalid","UseServerPassword":true,"Nick":"Tester"}"#,
+                ),
+                Err(anyhow::anyhow!("test")),
+            )
+        };
+        let directory = || {
+            Directory::parse(std::path::Path::new("unused"),r#"{"Manual":["ircs://saved.invalid"],"Other":["irc://plain.invalid","ircs://other.invalid"]}"#.into())
+        };
+        let manual = new()?.startup(directory());
+        assert_eq!(manual.len(), 1);
+        assert!(manual[0].offline_now());
+        assert!(new()?.startup(Err(anyhow::anyhow!("bad directory")))[0].offline_now());
+        let mut dir = directory()?;
+        dir.toggle("Other")?;
+        let sessions = new()?.startup(Ok(dir));
+        assert_eq!(sessions.len(), 1);
+        assert_eq!(sessions[0].status(), "connecting");
+        assert_eq!(sessions[0].host(), "other.invalid");
+        assert!(sessions[0].target.tls && !sessions[0].target.use_server_password);
+        assert_eq!(sessions[0].target.network.as_deref(), Some("Other"));
+        Ok(())
+    }
 
     fn online(capacity: usize) -> Result<(Session, tokio::io::DuplexStream)> {
         let mut s = Session::new(

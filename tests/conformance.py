@@ -224,6 +224,8 @@ def main(binary):
         results = []
 
         def exercise(terminal):
+            expect_screen(terminal, b"offline")
+            type_line(terminal, "/connect")
             raw, _ = listener.accept()
             raw.settimeout(8)
             with raw, context.wrap_socket(raw, server_side=True) as stream, stream.makefile("rb") as reader:

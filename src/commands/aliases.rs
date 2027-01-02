@@ -14,6 +14,7 @@ const RESERVED: &[&str] = &[
     "CONNECT",
     "CONNECTCERT",
     "SERVERS",
+    "NETWORKS",
     "SERVICES",
     "STATUS",
     "THEME",
